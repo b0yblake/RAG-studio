@@ -1,11 +1,12 @@
 //! HTTP router and shared state.
 
+use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use axum::Router;
-use axum::extract::{Request, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
@@ -19,6 +20,17 @@ use rag_store::Store;
 use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
+use crate::limiter::LoginLimiter;
+use crate::site::{Profile, Site};
+
+/// Largest request body the API accepts.
+pub const MAX_BODY_BYTES: usize = 64 * 1024;
+
+/// Address of the TCP peer, set by the accept loop. Absent in in-process
+/// tests.
+#[derive(Debug, Clone, Copy)]
+pub struct PeerAddr(pub SocketAddr);
+
 #[derive(Clone)]
 enum StoreSlot {
     Starting,
@@ -29,6 +41,8 @@ enum StoreSlot {
 
 struct Inner {
     build: BuildInfo,
+    site: Site,
+    login_limiter: LoginLimiter,
     slot: RwLock<StoreSlot>,
     shutting_down: AtomicBool,
 }
@@ -40,14 +54,24 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn new(build: BuildInfo) -> Self {
+    pub fn new(build: BuildInfo, site: Site) -> Self {
         Self {
             inner: Arc::new(Inner {
                 build,
+                site,
+                login_limiter: LoginLimiter::default(),
                 slot: RwLock::new(StoreSlot::Starting),
                 shutting_down: AtomicBool::new(false),
             }),
         }
+    }
+
+    pub fn site(&self) -> &Site {
+        &self.inner.site
+    }
+
+    pub(crate) fn login_limiter(&self) -> &LoginLimiter {
+        &self.inner.login_limiter
     }
 
     fn slot(&self) -> StoreSlot {
@@ -104,8 +128,65 @@ impl AppState {
     }
 }
 
-#[derive(Clone)]
-struct RequestId(String);
+#[derive(Debug, Clone)]
+pub(crate) struct RequestId(pub(crate) String);
+
+/// Per-request facts every handler may need. Never fails.
+#[derive(Debug, Clone)]
+pub(crate) struct Ctx {
+    pub(crate) request_id: String,
+    pub(crate) peer: Option<IpAddr>,
+}
+
+impl Ctx {
+    pub(crate) fn from_parts(parts: &axum::http::request::Parts) -> Self {
+        Self {
+            request_id: parts
+                .extensions
+                .get::<RequestId>()
+                .map(|id| id.0.clone())
+                .unwrap_or_default(),
+            peer: parts
+                .extensions
+                .get::<PeerAddr>()
+                .map(|peer| peer.0.ip().to_canonical()),
+        }
+    }
+
+    pub(crate) fn error(&self, status: StatusCode, code: &str, message: &str) -> Response {
+        api_error(&self.request_id, status, code, message)
+    }
+}
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Ctx {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Self::from_parts(parts))
+    }
+}
+
+pub(crate) fn api_error(
+    request_id: &str,
+    status: StatusCode,
+    code: &str,
+    message: &str,
+) -> Response {
+    (
+        status,
+        Json(ApiError {
+            error: ErrorBody {
+                code: code.to_owned(),
+                message: message.to_owned(),
+            },
+            request_id: request_id.to_owned(),
+        }),
+    )
+        .into_response()
+}
 
 /// Builds the Hub router. `web_dir` is the built React app (`dist`); when it
 /// is absent the API still works and `/` explains the UI is not installed.
@@ -114,6 +195,7 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         .route(HEALTH_PATH, get(health))
         .route(READY_PATH, get(ready))
         .route(VERSION_PATH, get(version))
+        .merge(crate::routes::api_routes(state.clone()))
         .route(api::API_PREFIX, any(api_not_found))
         .route("/api/{*rest}", any(api_not_found));
 
@@ -124,7 +206,11 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         }
         None => app.fallback(no_web_ui),
     };
-    app.layer(middleware::from_fn(common_headers))
+    app.layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            common_headers,
+        ))
         .with_state(state)
 }
 
@@ -180,17 +266,7 @@ fn error_response(status: StatusCode, code: &str, message: &str, request: &Reque
         .get::<RequestId>()
         .map(|id| id.0.clone())
         .unwrap_or_default();
-    (
-        status,
-        Json(ApiError {
-            error: ErrorBody {
-                code: code.to_owned(),
-                message: message.to_owned(),
-            },
-            request_id,
-        }),
-    )
-        .into_response()
+    api_error(&request_id, status, code, message)
 }
 
 async fn api_not_found(request: Request) -> Response {
@@ -247,15 +323,55 @@ async fn static_file(serve: ServeDir, request: Request) -> Response {
 
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
-async fn common_headers(mut request: Request, next: Next) -> Response {
+/// The `Host` the client addressed: the header, or the URI authority of an
+/// absolute-form request line.
+fn requested_host(request: &Request) -> Option<String> {
+    request
+        .headers()
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+        .or_else(|| {
+            request
+                .uri()
+                .authority()
+                .map(|authority| authority.as_str().to_owned())
+        })
+}
+
+/// Runs first for every request: assigns the request ID, refuses requests
+/// addressed to a name the Hub does not serve (DNS rebinding, wrong
+/// virtual host), then sets the security headers. No CORS header is ever
+/// set: the Web app is same-origin only.
+async fn common_headers(
+    State(state): State<AppState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
     let request_id = uuid::Uuid::new_v4().to_string();
     request
         .extensions_mut()
         .insert(RequestId(request_id.clone()));
     let path = request.uri().path().to_owned();
 
-    let mut response = next.run(request).await;
+    let host_ok = requested_host(&request).is_some_and(|host| state.site().host_allowed(&host));
+    let mut response = if host_ok {
+        next.run(request).await
+    } else {
+        api_error(
+            &request_id,
+            StatusCode::MISDIRECTED_REQUEST,
+            error_code::INVALID_HOST,
+            "this Hub does not answer for the requested host",
+        )
+    };
     let headers = response.headers_mut();
+    if state.site().profile() == Profile::Lan {
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        );
+    }
     if let Ok(value) = HeaderValue::from_str(&request_id) {
         headers.insert(HeaderName::from_static("x-request-id"), value);
     }

@@ -178,3 +178,115 @@ fn killed_hub_restarts_on_the_same_data_root_with_an_intact_database() {
     assert_eq!(status, 200, "{body}");
     assert!(started.elapsed() < Duration::from_secs(20));
 }
+
+const LAB_PASSWORD: &str = "lab only passphrase 0001";
+
+fn create_operator(
+    data_root: &std::path::Path,
+    login: &str,
+    stdin_text: &str,
+) -> (i32, String, String) {
+    use std::io::Write;
+    let mut child = Command::new(EXE)
+        .args([
+            "admin",
+            "create-operator",
+            "--password-stdin",
+            "--login",
+            login,
+            "--data-root",
+        ])
+        .arg(data_root)
+        .env_remove("RAG_HUB_DATA_ROOT")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn admin");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(stdin_text.as_bytes())
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("admin output");
+    (
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn create_operator_needs_a_strong_password_and_a_stopped_hub() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("hub");
+    let (code, _, err) = create_operator(&root, "operator", "short\n");
+    assert_eq!(code, 2, "weak password refused: {err}");
+    let (code, _, err) = create_operator(&root, "operator", "\n");
+    assert_eq!(code, 2, "empty password refused: {err}");
+    let (code, out, err) = create_operator(&root, "operator", &format!("{LAB_PASSWORD}\r\n"));
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("created operator operator ("), "{out}");
+    assert!(!out.contains(LAB_PASSWORD) && !err.contains(LAB_PASSWORD));
+    let (code, _, err) = create_operator(&root, "OPERATOR", &format!("{LAB_PASSWORD}\n"));
+    assert_eq!(code, 2, "duplicate login refused: {err}");
+
+    let _hub = spawn_hub(&root);
+    let (code, _, err) = create_operator(&root, "second-op", &format!("{LAB_PASSWORD}\n"));
+    assert_eq!(code, 3, "the running Hub holds the data root: {err}");
+}
+
+#[test]
+fn logs_never_contain_passwords_cookies_or_csrf_tokens() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("hub");
+    assert_eq!(
+        create_operator(&root, "operator", &format!("{LAB_PASSWORD}\n")).0,
+        0
+    );
+    let log_path = dir.path().join("hub.log");
+    let log = std::fs::File::create(&log_path).expect("log file");
+    let hub = spawn_hub_with(&root, |command| {
+        command.env("RAG_HUB_LOG", "trace").stderr(Stdio::from(log));
+    });
+    assert_eq!(common::wait_until_settled(hub.addr).0, 200, "hub ready");
+    let mut browser = common::Browser::dev(hub.addr);
+    assert_eq!(
+        browser.login("operator", "wrong passphrase 98765").status,
+        401
+    );
+    let reply = browser.login("operator", LAB_PASSWORD);
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let token = browser.session.clone().expect("token");
+    let csrf = browser.csrf.clone().expect("csrf");
+    assert_eq!(browser.request("GET", "/api/v1/me", None).status, 200);
+    let body = serde_json::json!({ "current_password": LAB_PASSWORD, "new_password": "next lab passphrase 0002" }).to_string();
+    assert_eq!(
+        browser
+            .request("POST", "/api/v1/me/password", Some(&body))
+            .status,
+        204
+    );
+    assert_eq!(
+        browser.request("POST", "/api/v1/auth/logout", None).status,
+        204
+    );
+    drop(hub);
+
+    let text = std::fs::read_to_string(&log_path).expect("read log");
+    assert!(text.contains("hub listening"), "the log was captured");
+    for secret in [
+        LAB_PASSWORD,
+        "wrong passphrase 98765",
+        "next lab passphrase 0002",
+        token.as_str(),
+        csrf.as_str(),
+    ] {
+        assert!(!text.contains(secret), "log holds a secret");
+    }
+    assert!(
+        !text.to_ascii_lowercase().contains("cookie:"),
+        "no raw Cookie header in logs"
+    );
+}

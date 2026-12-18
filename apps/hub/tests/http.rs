@@ -9,8 +9,13 @@ use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use rag_core::api::{self, REGISTERED_ROUTES};
+use rag_hub::runtime::NetProfile;
 use rag_hub::server::{AppState, router};
+use rag_hub::site::Site;
 use rag_hub::{Hub, HubConfig, HubError, build_info};
+
+/// Port the in-process router believes it serves; requests name it in `Host`.
+const TEST_PORT: u16 = 8640;
 use rag_store::rusqlite::params;
 use rag_store::{DataRootLock, Store};
 use tower::ServiceExt;
@@ -26,6 +31,7 @@ async fn call(
             Request::builder()
                 .method(method)
                 .uri(path)
+                .header(header::HOST, format!("127.0.0.1:{TEST_PORT}"))
                 .body(Body::empty())
                 .expect("request"),
         )
@@ -50,7 +56,7 @@ fn ready_state(dir: &std::path::Path) -> (AppState, Arc<Store>, DataRootLock) {
     let root = common::data_root(dir);
     let lock = DataRootLock::acquire(&root).expect("lock");
     let store = Arc::new(Store::open(&root, &lock).expect("store"));
-    let state = AppState::new(build_info());
+    let state = AppState::new(build_info(), Site::dev(TEST_PORT));
     state.set_ready(Arc::clone(&store));
     (state, store, lock)
 }
@@ -92,7 +98,7 @@ async fn health_is_status_only_and_leaks_no_configuration() {
 
 #[tokio::test]
 async fn readiness_fails_while_database_is_starting() {
-    let app = router(AppState::new(build_info()), None);
+    let app = router(AppState::new(build_info(), Site::dev(TEST_PORT)), None);
     let (status, _, body) = call(&app, Method::GET, api::READY_PATH).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body, r#"{"status":"not_ready","reason":"db_starting"}"#);
@@ -100,7 +106,7 @@ async fn readiness_fails_while_database_is_starting() {
 
 #[tokio::test]
 async fn readiness_fails_when_database_failed_to_open() {
-    let state = AppState::new(build_info());
+    let state = AppState::new(build_info(), Site::dev(TEST_PORT));
     state.set_failed();
     let app = router(state, None);
     let (status, _, body) = call(&app, Method::GET, api::READY_PATH).await;
@@ -130,7 +136,7 @@ async fn readiness_follows_the_store() {
 
 #[tokio::test]
 async fn version_endpoint_reports_the_real_build() {
-    let app = router(AppState::new(build_info()), None);
+    let app = router(AppState::new(build_info(), Site::dev(TEST_PORT)), None);
     let (status, _, body) = call(&app, Method::GET, api::VERSION_PATH).await;
     assert_eq!(status, StatusCode::OK);
     let json: serde_json::Value = serde_json::from_str(&body).expect("json");
@@ -159,8 +165,11 @@ async fn chat_and_ask_routes_do_not_exist() {
     let dir = tempfile::tempdir().expect("tempdir");
     let web = web_dir(dir.path());
     for app in [
-        router(AppState::new(build_info()), None),
-        router(AppState::new(build_info()), Some(&web)),
+        router(AppState::new(build_info(), Site::dev(TEST_PORT)), None),
+        router(
+            AppState::new(build_info(), Site::dev(TEST_PORT)),
+            Some(&web),
+        ),
     ] {
         for path in [
             "/ask",
@@ -190,7 +199,7 @@ async fn chat_and_ask_routes_do_not_exist() {
 
 #[tokio::test]
 async fn unknown_api_path_is_a_json_404_with_request_id() {
-    let app = router(AppState::new(build_info()), None);
+    let app = router(AppState::new(build_info(), Site::dev(TEST_PORT)), None);
     let (status, headers, body) = call(&app, Method::GET, "/api/v1/nothing-here").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     let json: serde_json::Value = serde_json::from_str(&body).expect("json");
@@ -203,7 +212,10 @@ async fn unknown_api_path_is_a_json_404_with_request_id() {
 async fn built_web_app_is_served_without_vite() {
     let dir = tempfile::tempdir().expect("tempdir");
     let web = web_dir(dir.path());
-    let app = router(AppState::new(build_info()), Some(&web));
+    let app = router(
+        AppState::new(build_info(), Site::dev(TEST_PORT)),
+        Some(&web),
+    );
 
     let (status, headers, body) = call(&app, Method::GET, "/").await;
     assert_eq!(status, StatusCode::OK);
@@ -236,7 +248,7 @@ async fn built_web_app_is_served_without_vite() {
 
 #[tokio::test]
 async fn root_explains_when_web_ui_is_not_installed() {
-    let app = router(AppState::new(build_info()), None);
+    let app = router(AppState::new(build_info(), Site::dev(TEST_PORT)), None);
     let (status, _, body) = call(&app, Method::GET, "/").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert!(body.contains("web_ui_unavailable"));
@@ -247,6 +259,7 @@ fn config(dir: &std::path::Path, bind: &str) -> HubConfig {
         data_root: common::data_root(dir),
         bind: bind.parse().expect("bind"),
         web_dir: None,
+        net: NetProfile::Dev,
     }
 }
 

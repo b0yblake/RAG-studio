@@ -7,9 +7,38 @@ pub const READY_PATH: &str = "/readyz";
 pub const VERSION_PATH: &str = "/api/v1/version";
 pub const API_PREFIX: &str = "/api";
 
-/// Every route the Hub registers in L01. A router test checks that each one
+// Accounts, sessions, projects (L02, ADR 0002).
+pub const LOGIN_PATH: &str = "/api/v1/auth/login";
+pub const LOGOUT_PATH: &str = "/api/v1/auth/logout";
+pub const ME_PATH: &str = "/api/v1/me";
+pub const ME_PASSWORD_PATH: &str = "/api/v1/me/password";
+pub const USERS_PATH: &str = "/api/v1/users";
+pub const USER_PATH: &str = "/api/v1/users/{user_id}";
+pub const PROJECTS_PATH: &str = "/api/v1/projects";
+pub const PROJECT_PATH: &str = "/api/v1/projects/{project_id}";
+pub const MEMBERS_PATH: &str = "/api/v1/projects/{project_id}/members";
+pub const MEMBER_PATH: &str = "/api/v1/projects/{project_id}/members/{user_id}";
+
+/// Header carrying the CSRF token on state-changing requests.
+pub const CSRF_HEADER: &str = "x-csrf-token";
+
+/// Every route the Hub registers. A router test checks that each one
 /// answers and that nothing else under `/api` does.
-pub const REGISTERED_ROUTES: &[&str] = &[HEALTH_PATH, READY_PATH, VERSION_PATH];
+pub const REGISTERED_ROUTES: &[&str] = &[
+    HEALTH_PATH,
+    READY_PATH,
+    VERSION_PATH,
+    LOGIN_PATH,
+    LOGOUT_PATH,
+    ME_PATH,
+    ME_PASSWORD_PATH,
+    USERS_PATH,
+    USER_PATH,
+    PROJECTS_PATH,
+    PROJECT_PATH,
+    MEMBERS_PATH,
+    MEMBER_PATH,
+];
 
 /// Studio has no chat and generates no answers (PLAN 4.6). No route may
 /// contain one of these path segments.
@@ -27,6 +56,19 @@ pub mod error_code {
     pub const NOT_FOUND: &str = "not_found";
     pub const WEB_UI_UNAVAILABLE: &str = "web_ui_unavailable";
     pub const INTERNAL: &str = "internal";
+    /// The request named a host this Hub does not serve (421).
+    pub const INVALID_HOST: &str = "invalid_host";
+    /// State-changing request without an allowed `Origin` (403).
+    pub const ORIGIN_REJECTED: &str = "origin_rejected";
+    /// State-changing request without the session's CSRF token (403).
+    pub const CSRF_REJECTED: &str = "csrf_rejected";
+    pub const UNAUTHENTICATED: &str = "unauthenticated";
+    pub const INVALID_CREDENTIALS: &str = "invalid_credentials";
+    pub const RATE_LIMITED: &str = "rate_limited";
+    pub const INVALID_REQUEST: &str = "invalid_request";
+    pub const PAYLOAD_TOO_LARGE: &str = "payload_too_large";
+    /// The store could not answer; the request is denied (fail closed).
+    pub const UNAVAILABLE: &str = "unavailable";
 }
 
 pub mod readiness_reason {

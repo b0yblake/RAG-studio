@@ -4,12 +4,17 @@
 //! Windows Service mode (`rag-hub service`). Web, and later REST and MCP,
 //! go through the same router and state.
 
+pub mod admin;
 pub mod config;
+pub mod limiter;
 pub mod logging;
+pub mod routes;
 pub mod runtime;
 pub mod server;
 #[cfg(windows)]
 pub mod service;
+pub mod site;
+pub mod tls;
 
 pub use runtime::{Hub, HubConfig, HubError, RunningHub};
 
