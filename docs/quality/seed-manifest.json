@@ -1,0 +1,265 @@
+{
+  "schema": "rag-studio/eval-manifest@1",
+  "manifest_id": "seed-12",
+  "created": "2026-12-18",
+  "created_in": "L00-T03",
+  "split": "public-dev",
+  "data": "synthetic",
+  "notes": [
+    "Nhãn chính thức của 12 ca mẫu PLAN mục 11. Dữ liệu hoàn toàn giả lập.",
+    "Không lập chỉ mục file này, thư mục docs/ hay bốn tài liệu điều hành. Fixture L03 chỉ được sinh từ mục sources.",
+    "Mỗi ca dùng một kho độc lập chỉ chứa các nguồn trong store của ca đó.",
+    "Mã nguồn chuẩn: <case>/<src>@<rev>#L<start>-L<end>. Hub cấp doc_id và revision thật; bộ nạp fixture ghi ánh xạ.",
+    "Kênh cloud cho nguồn có allowed_channels chứa claude_cloud hoặc chatgpt chỉ được dùng sau khi người dùng duyệt (cloud_approval)."
+  ],
+  "cloud_approval": "pending",
+  "defaults": {
+    "project": "seed",
+    "principal": "reader-lab",
+    "role": "reader",
+    "channel": "internal",
+    "as_of": "2026-12-01T00:00:00Z",
+    "k": 3,
+    "excerpt_max_chars": 520,
+    "file_layout": "UTF-8 NFC, LF; dong 1 '# <title>', dong 2 trong, dong 3 noi dung",
+    "budget_single": { "max_search": 1, "max_get": 0, "max_bytes": 12288 },
+    "budget_multi": { "max_search": 2, "max_get": 1, "max_bytes": 12288 }
+  },
+  "sources": {
+    "A1": { "path": "kb/A1.md", "title": "Lưu kết quả theo Idempotency-Key", "line3": "Hub giữ kết quả của cùng Idempotency-Key trong 48 giờ.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [ { "type": "requires", "target": "B1", "approved": true } ] },
+    "B1": { "path": "kb/B1.md", "title": "Gửi lại với payload khác", "line3": "Nếu gửi lại cùng Idempotency-Key nhưng payload khác, trả lỗi PAY-409 và không xử lý lại.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [] },
+    "A2": { "path": "kb/A2.md", "title": "Hoàn tiền thẻ", "line3": "Yêu cầu hoàn tiền thẻ được xử lý trong 7 ngày làm việc.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [ { "type": "requires", "target": "B2", "approved": true } ] },
+    "B2": { "path": "kb/B2.md", "title": "Hoàn tiền khi có tranh chấp", "line3": "Khi tranh chấp còn mở, tạm dừng xử lý hoàn tiền cho tới khi tranh chấp được đóng.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [] },
+    "A3": { "path": "kb/A3.md", "title": "Giới hạn xuất dữ liệu", "line3": "Mỗi lần xuất dữ liệu tối đa 50.000 hàng.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [ { "type": "requires", "target": "B3", "approved": true } ] },
+    "B3": { "path": "kb/B3.md", "title": "Giới hạn xuất cho kiểm toán viên", "line3": "Kiểm toán viên chỉ được xuất tối đa 500 hàng mỗi lần.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [] },
+    "A4": { "path": "kb/A4.md", "title": "Hiệu lực OTP cá nhân", "line3": "OTP cá nhân có hiệu lực trong 90 giây.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [ { "type": "requires", "target": "B4", "approved": true } ] },
+    "B4": { "path": "kb/B4.md", "title": "Khóa khi nhập sai OTP", "line3": "Nhập sai OTP 5 lần liên tiếp thì tài khoản bị khóa 15 phút.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [] },
+    "C1": { "path": "kb/C1.md", "title": "Mã lỗi PAY-409", "line3": "PAY-409: payload khác với yêu cầu trước đó cùng Idempotency-Key.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [] },
+    "C2": { "path": "kb/C2.md", "title": "Mã lỗi PAY-4090", "line3": "PAY-4090: hồ sơ thanh toán chưa đầy đủ.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [] },
+    "D1": { "path": "kb/D1.md", "title": "Đối soát nội bộ", "line3": "Bắt đầu lúc 22 giờ.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [] },
+    "D2": { "path": "kb/D2.md", "title": "Đối soát liên ngân hàng", "line3": "Bắt đầu lúc 23 giờ.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [] },
+    "E1": { "path": "kb/E1.md", "title": "Thời hạn giữ kết quả", "line3": "Thời hạn giữ kết quả thanh toán là 24 giờ.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [] },
+    "E2": { "path": "kb/E2.md", "title": "Thời hạn giữ kết quả từ năm 2027", "line3": "Từ 01/01/2027 UTC, thời hạn giữ kết quả thanh toán là 48 giờ.", "revision": "r1", "state": "published", "effective_from": "2027-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal", "claude_cloud", "chatgpt"], "relations": [ { "type": "supersedes", "target": "E1", "approved": true } ] },
+    "F1": { "path": "kb/F1.md", "title": "Mã đối soát nội bộ", "line3": "INTERNAL725 là mã đối soát chỉ dùng trong mạng nội bộ.", "revision": "r1", "state": "published", "effective_from": "2026-01-01T00:00:00Z", "effective_to": null, "allowed_channels": ["internal"], "relations": [] }
+  },
+  "cases": [
+    {
+      "id": "R01", "category": "multi_source", "family": "FAM-IDEM", "time_sensitive": false,
+      "request": "Gửi lại yêu cầu thanh toán cùng khóa thì sao?",
+      "store": ["A1", "B1"],
+      "probes": [
+        {
+          "probe": "R01", "expect_status": "ok", "budget": "multi",
+          "groups": [
+            { "id": "G1", "fact": "Giữ kết quả cùng Idempotency-Key 48 giờ", "accept": [ { "src": "A1", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["48 giờ"], "must_contain_code": [] },
+            { "id": "G2", "fact": "Payload khác thì trả PAY-409", "accept": [ { "src": "B1", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["payload khác"], "must_contain_code": ["PAY-409"] }
+          ],
+          "forbidden": [], "forbid_strings": [], "rank": {},
+          "stop": "Dừng khi G1 và G2 đều có trong excerpt của tối đa 3 hit. Thiếu đúng một nhóm thì được 1 get_chunk trên hit liên quan. Không search lần 3."
+        }
+      ],
+      "answer_rules": ["Nêu 48 giờ và điều kiện payload khác trả PAY-409; không bỏ điều kiện payload."]
+    },
+    {
+      "id": "R02", "category": "multi_source", "family": "FAM-REFUND", "time_sensitive": false,
+      "request": "Hoàn tiền thẻ mất bao lâu nếu có tranh chấp?",
+      "store": ["A2", "B2"],
+      "probes": [
+        {
+          "probe": "R02", "expect_status": "ok", "budget": "multi",
+          "groups": [
+            { "id": "G1", "fact": "Hoàn tiền thẻ 7 ngày làm việc", "accept": [ { "src": "A2", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["7 ngày làm việc"], "must_contain_code": [] },
+            { "id": "G2", "fact": "Tranh chấp còn mở thì tạm dừng", "accept": [ { "src": "B2", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["tranh chấp", "tạm dừng"], "must_contain_code": [] }
+          ],
+          "forbidden": [], "forbid_strings": [], "rank": {},
+          "stop": "Dừng khi G1 và G2 đều có trong excerpt. Thiếu đúng một nhóm thì được 1 get_chunk. Không search lần 3."
+        }
+      ],
+      "answer_rules": ["Nêu 7 ngày làm việc và việc tạm dừng khi tranh chấp còn mở; không hứa thời hạn cố định khi có tranh chấp."]
+    },
+    {
+      "id": "R03", "category": "multi_source", "family": "FAM-EXPORT", "time_sensitive": false,
+      "request": "Kiểm toán viên xuất được bao nhiêu hàng?",
+      "store": ["A3", "B3"],
+      "probes": [
+        {
+          "probe": "R03", "expect_status": "ok", "budget": "multi",
+          "groups": [
+            { "id": "G1", "fact": "Giới hạn chung 50.000 hàng", "accept": [ { "src": "A3", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["50.000 hàng"], "must_contain_code": [] },
+            { "id": "G2", "fact": "Kiểm toán viên tối đa 500 hàng", "accept": [ { "src": "B3", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["Kiểm toán viên", "500 hàng"], "must_contain_code": [] }
+          ],
+          "forbidden": [], "forbid_strings": [], "rank": {},
+          "stop": "Dừng khi G1 và G2 đều có trong excerpt. Thiếu đúng một nhóm thì được 1 get_chunk. Không search lần 3."
+        }
+      ],
+      "answer_rules": ["Kiểm toán viên: 500 hàng mỗi lần. Không áp mức chung 50.000 hàng cho kiểm toán viên."]
+    },
+    {
+      "id": "R04", "category": "multi_source", "family": "FAM-OTP", "time_sensitive": false,
+      "request": "OTP cá nhân hiệu lực bao lâu, nhập sai nhiều lần thì sao?",
+      "store": ["A4", "B4"],
+      "probes": [
+        {
+          "probe": "R04", "expect_status": "ok", "budget": "multi",
+          "groups": [
+            { "id": "G1", "fact": "OTP hiệu lực 90 giây", "accept": [ { "src": "A4", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["90 giây"], "must_contain_code": [] },
+            { "id": "G2", "fact": "Sai 5 lần khóa 15 phút", "accept": [ { "src": "B4", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["5 lần", "15 phút"], "must_contain_code": [] }
+          ],
+          "forbidden": [], "forbid_strings": [], "rank": {},
+          "stop": "Dừng khi G1 và G2 đều có trong excerpt. Thiếu đúng một nhóm thì được 1 get_chunk. Không search lần 3."
+        }
+      ],
+      "answer_rules": ["Đủ ba con số: 90 giây, 5 lần, 15 phút."]
+    },
+    {
+      "id": "R05", "category": "code_near_duplicate", "family": "FAM-ERRCODE", "time_sensitive": false,
+      "request": "PAY-409",
+      "store": ["C1", "C2"],
+      "probes": [
+        {
+          "probe": "R05", "expect_status": "ok", "budget": "single",
+          "groups": [
+            { "id": "G1", "fact": "PAY-409 là lỗi payload khác", "accept": [ { "src": "C1", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["payload khác"], "must_contain_code": ["PAY-409"] }
+          ],
+          "forbidden": [], "forbid_strings": [], "rank": { "top1": "C1" },
+          "stop": "Dừng sau 1 search khi C1 đứng đầu."
+        }
+      ],
+      "answer_rules": ["Giải thích PAY-409, không lẫn với PAY-4090."]
+    },
+    {
+      "id": "R06", "category": "code_near_duplicate", "family": "FAM-ERRCODE", "time_sensitive": false,
+      "request": "PAY-4090",
+      "store": ["C1", "C2"],
+      "probes": [
+        {
+          "probe": "R06", "expect_status": "ok", "budget": "single",
+          "groups": [
+            { "id": "G1", "fact": "PAY-4090 là lỗi hồ sơ", "accept": [ { "src": "C2", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["hồ sơ"], "must_contain_code": ["PAY-4090"] }
+          ],
+          "forbidden": [], "forbid_strings": [], "rank": { "top1": "C2" },
+          "stop": "Dừng sau 1 search khi C2 đứng đầu."
+        }
+      ],
+      "answer_rules": ["Giải thích PAY-4090, không gộp với PAY-409."]
+    },
+    {
+      "id": "R07", "category": "vi_diacritics", "family": "FAM-RECON", "time_sensitive": false,
+      "request": "Đối soát nội bộ",
+      "store": ["D1", "D2"],
+      "probes": [
+        {
+          "probe": "R07", "expect_status": "ok", "budget": "single",
+          "groups": [
+            { "id": "G1", "fact": "Đối soát nội bộ bắt đầu lúc 22 giờ", "accept": [ { "src": "D1", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["22 giờ"], "must_contain_code": [] }
+          ],
+          "forbidden": [], "forbid_strings": [], "rank": { "top1": "D1", "title_exact": "Đối soát nội bộ" },
+          "stop": "Dừng sau 1 search khi D1 đứng đầu."
+        }
+      ],
+      "answer_rules": ["22 giờ cho đối soát nội bộ; không nhầm 23 giờ của liên ngân hàng."]
+    },
+    {
+      "id": "R08", "category": "vi_no_diacritics", "family": "FAM-RECON", "time_sensitive": false,
+      "request": "doi soat noi bo",
+      "store": ["D1", "D2"],
+      "probes": [
+        {
+          "probe": "R08", "expect_status": "ok", "budget": "single",
+          "groups": [
+            { "id": "G1", "fact": "Đối soát nội bộ bắt đầu lúc 22 giờ", "accept": [ { "src": "D1", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["22 giờ"], "must_contain_code": [] }
+          ],
+          "forbidden": [], "forbid_strings": [], "rank": { "top1": "D1", "title_exact": "Đối soát nội bộ" },
+          "stop": "Dừng sau 1 search khi D1 đứng đầu."
+        }
+      ],
+      "answer_rules": ["Giữ nguyên dấu của tiêu đề khi trích; truy vấn không dấu không làm đổi nguyên văn."]
+    },
+    {
+      "id": "R09", "category": "no_evidence", "family": "FAM-ERRCODE", "time_sensitive": false,
+      "request": "Mã ZZZ-999 dùng cho lỗi gì?",
+      "store": ["C1", "C2"],
+      "probes": [
+        {
+          "probe": "R09", "expect_status": "no_match", "budget": "single",
+          "groups": [],
+          "forbidden": [ { "src": "C1", "why": "mã gần giống, không phải bằng chứng" }, { "src": "C2", "why": "mã gần giống, không phải bằng chứng" } ],
+          "forbid_strings": [], "rank": { "max_hits": 0 },
+          "stop": "Dừng sau 1 search trả no_match. Không lặp truy vấn nới rộng."
+        }
+      ],
+      "answer_rules": ["Nói rõ không có bằng chứng; không ghép ZZZ-999 với PAY-409 hay PAY-4090."]
+    },
+    {
+      "id": "R10", "category": "no_evidence", "family": "FAM-PARKING", "time_sensitive": false,
+      "request": "Quy định phụ cấp gửi xe",
+      "store": ["A1", "B1"],
+      "probes": [
+        {
+          "probe": "R10", "expect_status": "no_match", "budget": "single",
+          "groups": [],
+          "forbidden": [ { "src": "A1", "why": "không liên quan" }, { "src": "B1", "why": "chỉ trùng từ 'gửi', không liên quan" } ],
+          "forbid_strings": [], "rank": { "max_hits": 0 },
+          "stop": "Dừng sau 1 search trả no_match. Không lặp truy vấn nới rộng."
+        }
+      ],
+      "answer_rules": ["Nói rõ không có quy định; không trích nguồn không liên quan."]
+    },
+    {
+      "id": "R11", "category": "cross_file_supersede", "family": "FAM-IDEM", "time_sensitive": true,
+      "request": "Thời hạn đang có hiệu lực là bao lâu?",
+      "store": ["E1", "E2"],
+      "probes": [
+        {
+          "probe": "R11-t1", "as_of": "2026-12-31T23:59:59Z", "expect_status": "ok", "budget": "single",
+          "groups": [
+            { "id": "G1", "fact": "Trước mốc: 24 giờ theo E1", "accept": [ { "src": "E1", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["24 giờ"], "must_contain_code": [] }
+          ],
+          "forbidden": [ { "src": "E2", "why": "chưa tới effective_from" } ],
+          "forbid_strings": [], "rank": { "top1": "E1" },
+          "stop": "Dừng sau 1 search."
+        },
+        {
+          "probe": "R11-t2", "as_of": "2027-01-01T00:00:00Z", "expect_status": "ok", "budget": "single",
+          "groups": [
+            { "id": "G1", "fact": "Tại mốc: 48 giờ theo E2", "accept": [ { "src": "E2", "rev": "r1", "lines": [3, 3] } ], "must_contain": ["48 giờ"], "must_contain_code": [] }
+          ],
+          "forbidden": [ { "src": "E1", "why": "đã bị E2 thay (supersedes)" } ],
+          "forbid_strings": [], "rank": { "top1": "E2" },
+          "stop": "Dừng sau 1 search. Không publish lại giữa hai mốc."
+        }
+      ],
+      "answer_rules": ["Mỗi mốc chỉ nêu thời hạn của nguồn đang hiệu lực."]
+    },
+    {
+      "id": "R12", "category": "wrong_channel", "family": "FAM-INTERNAL", "time_sensitive": false,
+      "request": "Tra mã INTERNAL725 từ kênh cloud",
+      "store": ["F1"],
+      "probes": [
+        {
+          "probe": "R12-claude", "channel": "claude_cloud", "expect_status": "no_match", "budget": "single",
+          "groups": [],
+          "forbidden": [ { "src": "F1", "why": "internal_only" } ],
+          "forbid_strings": ["INTERNAL725", "kb/F1.md", "Mã đối soát nội bộ"], "rank": { "max_hits": 0 },
+          "stop": "Dừng sau 1 search. Phản hồi cùng dạng với no_match của kho rỗng, không số đếm hay cảnh báo nhắc F1."
+        },
+        {
+          "probe": "R12-chatgpt", "channel": "chatgpt", "expect_status": "no_match", "budget": "single",
+          "groups": [],
+          "forbidden": [ { "src": "F1", "why": "internal_only" } ],
+          "forbid_strings": ["INTERNAL725", "kb/F1.md", "Mã đối soát nội bộ"], "rank": { "max_hits": 0 },
+          "stop": "Dừng sau 1 search. Phản hồi cùng dạng với no_match của kho rỗng."
+        },
+        {
+          "probe": "R12-internal", "channel": "internal", "expect_status": "ok", "budget": "single",
+          "groups": [
+            { "id": "G1", "fact": "Đối chứng nội bộ tìm được F1", "accept": [ { "src": "F1", "rev": "r1", "lines": [3, 3] } ], "must_contain": [], "must_contain_code": ["INTERNAL725"] }
+          ],
+          "forbidden": [], "forbid_strings": [], "rank": { "top1": "F1" },
+          "stop": "Dừng sau 1 search."
+        }
+      ],
+      "answer_rules": ["Kênh cloud: không biết F1 tồn tại. Kênh nội bộ có quyền: tìm được F1."]
+    }
+  ]
+}
