@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/hub", "crates/core", "crates/store"]
+members = ["apps/hub", "crates/auth", "crates/core", "crates/store"]
 
 [workspace.package]
 version = "0.1.0"
@@ -18,3 +18,10 @@ todo = "deny"
 
 [profile.release]
 debug = "line-tables-only"
+
+# Argon2id (19 MiB, t=2) is slow unoptimised; tests hash real passwords.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
