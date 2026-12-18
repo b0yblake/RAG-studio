@@ -1,0 +1,557 @@
+# RAG Studio LAN · Sổ tiến độ triển khai
+
+[Kế hoạch](../../PLAN.md) · [Hướng dẫn Claude Code](../../CLAUDE.md) · [Kiến thức theo phase](../../CS329Z-PHASES.md) · [Các task](#tasks) · [Nghiệm thu](#acceptance) · [Bàn giao](#history)
+
+## Bắt đầu lần sau
+
+> Cập nhật mục này tại chỗ trong suốt phiên. Mục tiêu là giúp một phiên mới bắt đầu đúng việc mà không cần đọc lịch sử chat. Hàng của từng ID và bằng chứng là căn cứ kiểm tra nếu phần tóm tắt bị cũ.
+
+| Trường | Trạng thái đã xác minh |
+|---|---|
+| Lần lưu | 2026-12-18T20:36+07:00 · S004 · L01 xong: 5/5 task `DONE`, cổng L01 `PASS` |
+| Phạm vi | S004: người dùng giao “tiếp tục L01” → hoàn tất phase L01 (T01–T05 và cổng). L01-T03 được cài/gỡ service thử trên DEV theo D05 (cần người dùng bấm UAC). |
+| Phase mở | [L02 · HTTPS, người dùng và phân quyền](#tasks-l02) · sau L01 (`PASS` 2026-12-18T20:34+07:00) · cổng `TODO`, chưa bắt đầu |
+| Tiêu chí chính | A công bố bản 48 giờ. B mở chat Claude Code hoặc ChatGPT và lấy đúng nguồn mới. Không nạp lại kho. Không hỏi trong Studio. Thu hồi chặn lượt lấy tiếp theo. |
+| Điểm xuất phát | Đã có Cargo workspace (Hub loopback, store SQLite, core), Web React build, `verify.ps1 -Gate L01`, script service và runbook. Chưa có người dùng, quyền, tài liệu hay tìm kiếm (L02–L03). |
+| Máy / môi trường | Chỉ DEV đã đo (laptop Win 11 x64, PowerShell 7.7.1, xem [ma trận](#env)). H, A, B, C chưa có máy (người dùng xác nhận ở S003, [V04](#blockers)). Chưa có phiên LAN, credential hoặc lần chạy AI nào. Service: đã cài/gỡ service thử `RAGStudioHubTest` (D05); không còn service, thư mục `RAGStudio`, listener hay tiến trình `rag-hub` nào trên DEV (kiểm 20:33). Laptop DEV từng vào ngủ 12:11→19:42 trong lúc chờ UAC. |
+| Job / revision / snapshot | Chưa có. Không có tiến trình hay job nền nào đang chạy. |
+| Task đang làm | Không có. L01 đã `PASS`; L02 chưa bắt đầu. Không Git; cây làm việc chỉ có thay đổi của S004. |
+| Việc tiếp theo | **L02-T01** (Cấu hình HTTPS lab, PLAN 434–438) khi người dùng giao. Đọc PLAN [L02](../../PLAN.md#l02) dòng 424–465 và **CS329Z L02 (chưa đọc)** trước, rồi đặt L02-T01 `DOING`. L02 cần quyết định của người dùng về chứng thư lab, subnet được phép và tài khoản thử (ADR 0002); không tự mở firewall, không đổi chứng thư máy, không bind LAN khi chưa được phép. |
+| Đọc trước | [L02](../../PLAN.md#l02) dòng 424–465, [CS329Z · L02](../../CS329Z-PHASES.md#l02) dòng 113–119 (`offset=113`, `limit=7`, **chưa đọc**), PLAN mục [3.2, 3.4](../../PLAN.md#arch), [4.2](../../PLAN.md#api), [ADR 0001](../adr/0001-lan.md), [ADR 0004](../adr/0004-hub-windows-layout.md) (đề xuất), [runbook service](../runbooks/hub-service.md). |
+| CS329Z trong phiên | **S004 · 2026-12-18T08:50+07:00 · L01 / L01-T01** · Đã đọc `### L01 ·` dòng 103–109 bằng công cụ đọc file; regex CLAUDE.md: đúng 1 mục, 7 dòng. Áp dụng: một dịch vụ duy nhất giữ dữ liệu, Web chỉ gọi API, Hub kiểm riêng được khi chưa có AI; bộ kiểm tra rỗng hoặc test cố tình sai phải không báo thành công → T01: build workspace `--locked` từ trạng thái sạch, frontend lấy phiên bản thật từ API của Hub; T02/T04: Hub là tiến trình duy nhất mở DB (khóa data root); T05: `verify.ps1` tự thử test lỗi, suite 0 test, gate lạ đều exit ≠ 0 rồi chạy lại đạt.<br>**2026-12-18T09:38+07:00 · L01 / L01-T03** (sau compact, đọc lại dòng 103–109, đúng `### L01 ·`): Hub là dịch vụ duy nhất giữ dữ liệu và kiểm riêng được khi chưa có AI → service phục vụ health khi không có UI/desktop; dừng service giữa job không mất ghi; chạy lại service hoặc console cùng data root không sinh writer thứ hai (exit 3); kill tiến trình service → SCM tự khởi động lại.<br>Lịch sử S001 (L00, đã xong): 2026-12-18T07:54+07:00 · L00 / L00-T01 · Đã đọc `### L00 ·` dòng 92–99 (xác minh bằng regex: đúng 1 mục, bắt đầu dòng 92, 8 dòng). Áp dụng: T01 là công tác chuẩn bị, không phải phần đánh giá; tách bốn tài liệu điều hành khỏi kho sẽ lập chỉ mục → kiểm tra bằng đối chiếu ID sổ ↔ PLAN.md và cấu trúc thư mục.<br>2026-12-18T07:56+07:00 · L00 / L00-T02 · Theo mục L00 “Phần riêng”: T02 là chuẩn bị, chỉ cần bằng chứng Rust MSVC link và chạy; thiếu WebView2/ChatGPT/máy B không chặn L00 → chạy doctor thật, biên dịch chương trình tối thiểu trong thư mục tạm, thử fixture PATH rỗng phải báo thiếu (không báo xanh giả).<br>2026-12-18T08:02+07:00 · L00 / L00-T03 · Theo “Trong kế hoạch” và “Ý tưởng”: mỗi ca ghi người, kênh, thời điểm, trạng thái kho, nhóm bằng chứng bắt buộc, nguồn cấm, điều kiện dừng, cách tính điểm; quy tắc và ngoại lệ là hai nhóm; nguồn tương đương chung một nhóm; bộ chấm không bắt một cách diễn đạt duy nhất → manifest máy đọc được, kiểm đủ trường và đủ hạn mức loại ca (4/2/2/2/1/1), chia tập theo họ quy tắc. Bộ chấm chạy ở L03-T05 (1 mẫu chuẩn + 3 mẫu sai), không ở L00. |
+| Đầu ra đã có | L00: `docs/adr/0001-lan.md`, `docs/quality/eval-spec.md`, `docs/quality/seed-manifest.json` (SHA-256 `4a987b31…43f2d6`), `scripts/doctor.ps1`, `scripts/check-ledger.ps1`, `scripts/check-eval-manifest.ps1`. L01 (S004): `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `apps/hub`, `crates/core`, `crates/store`, `apps/web`, `scripts/verify.ps1`, `scripts/lib/{VerifyLib,WebRender}.ps1`, `scripts/verify/L01.manifest.json`, `scripts/service/*.ps1`, `docs/runbooks/hub-service.md`, `docs/adr/0004-hub-windows-layout.md`, `.gitignore`, `.gitattributes`. |
+| Git / worktree | **Git từ 2026-12-18T20:45+07:00 (S004, [D07](#blockers))**: `git init -b main`, remote `origin` = `https://github.com/b0yblake/RAG-studio.git` (**công khai**), nối lên commit có sẵn `f6c0739` (README 3 ngôn ngữ + 3 ảnh, giống hệt bản cục bộ). Các commit L00–L01 theo Conventional Commits; xem `git log --oneline`. Tác giả cấu hình `--local` theo commit có sẵn của repo. Mỗi phiên kiểm `git status --short --branch` và SHA như CLAUDE.md. Trước S004: không dùng Git (`git rev-parse` exit 128). Không có `.codegraph/`, không có `AGENTS.md`. File có sẵn trước S001: `PLAN.md`, `CLAUDE.md`, `CS329Z-PHASES.md`, `README.md`, `docs/implementation/STATUS.md`, `docs/assets/fts5-coverage.png`, `benchmarks/fts5/{check_fts.py,fixture.json,results.json}` (minh họa FTS5 offline, tự ghi “không phải kiểm thử nghiệm thu”). Root đã chuyển sang `D:\RAG-Studio-Start`, ngoài OneDrive (doctor `repo-location OK`, S003). |
+| File đang sửa | Không có. |
+| Kiểm thử gần nhất | 2026-12-18T19:50+07:00 khối “Kiểm tra L01” bằng PowerShell 7.7.1: `cargo build --workspace --locked` exit 0, `npm.cmd --prefix apps/web ci` exit 0, `npm.cmd --prefix apps/web run build` exit 0, `pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L01` **exit 0, `AUTO_PASS`** 13/13 bước, rust 53, web 13. Sau khi sửa script kiểm: `check-hub-service.ps1` (admin, 20:32) **exit 0, `PASS` 14/14** (`artifacts/checks/L01-service/20261218-203238/result.json`); `verify.ps1 -Gate L01` chạy lại 20:34 exit 0 `AUTO_PASS` (`artifacts/checks/L01/20261218-203347-1e31ae/result.json`). |
+| Vướng mắc | [V04](#blockers) cần trước L04 (chưa có máy H và B). [V03](#blockers) cần trước L06 (Claude CLI trên B). V01, V02, V05 đã gỡ. |
+| Quyết định | D01 · Hỏi trong Claude hoặc ChatGPT. D02 · Kiểm soát chất lượng K01–K08. D03 · Đọc CS329Z theo phase khi triển khai. D04 · Nhãn trong manifest JSON khóa bằng SHA-256, holdout ngoài repo. D05 · Được phép cài/gỡ service Hub trên DEV cho L01-T03 (loopback, không firewall). D06 · Duyệt ADR 0001 và eval-spec `seed-12`; U1 phụ trách mọi việc; dữ liệu thử giả lập; kênh cloud đóng. D07 · Đưa repo vào Git, push lên GitHub công khai theo yêu cầu (không force push). |
+| Thao tác đầu tiên | `Get-Location`; `pwsh.exe -NoProfile -File .\scripts\check-ledger.ps1` (mong đợi exit 0); `pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L01` (mong đợi exit 0 `AUTO_PASS`, xác nhận nền L01 còn nguyên); đọc [S004](#s004); mở PLAN L02 dòng 424–465 và CS329Z L02 (`offset=113`, `limit=7`), ghi “CS329Z trong phiên”, đặt L02-T01 `DOING` rồi mới sửa code. |
+| Điều kiện để đi tiếp | L01 đã `PASS`. Bắt đầu L02 khi người dùng giao và đã đọc CS329Z L02. Từ L02 thêm `L02` vào `ImplementedGates` và manifest `scripts/verify/L02.manifest.json` của `verify.ps1`, không stub. |
+| Bản bàn giao gần nhất | [S004](#s004) · 2026-12-18 · L01 T01–T05, cổng L01 `PASS` |
+
+### Trước khi triển khai hoặc tiếp tục
+
+- Tự xác định mã phase từ task đang dở hoặc cổng đang mở. Tra [bảng task](#tasks) tương ứng. Đọc phần `PLAN.md` cùng ID, điều kiện nghiệm thu liên quan và **mở đúng mục trong [CS329Z-PHASES.md](../../CS329Z-PHASES.md)**. Áp dụng cả khi chỉ còn nghiệm thu, khi quay lại sau gián đoạn, sau compact hoặc khi chuyển phase trong cùng phiên.
+- Mỗi bảng task theo phase có một dòng “Đọc CS329Z”. Dùng `offset` và `limit` cho công cụ đọc file tại gốc repo. Nếu vị trí thay đổi, tìm theo tiêu đề chính xác `### <ID> ·` như [quy trình trong CLAUDE.md](../../CLAUDE.md). Bốn nhánh E cùng liên kết tới mục 4 nhưng có khoảng dòng riêng.
+- Sau khi đọc, cập nhật “CS329Z trong phiên” theo mẫu `<thời điểm> · <phase/task> · <ý áp dụng> → <phép kiểm dự kiến>`. Khi đã thử, ghi kết quả thật ở hàng task hoặc cổng và tham chiếu trong bàn giao. Tách việc đọc khỏi kết quả kiểm thử. Khi sang phase khác, cập nhật cả “Đọc trước”, “Phase mở” và “Việc tiếp theo”. Không dùng ghi chú cũ thay cho việc đọc lại sau khi đổi phiên.
+- Khi chỉ trả lời câu hỏi về tiến độ hoặc review chỉ đọc, giữ nguyên các trạng thái và nội dung sổ.
+
+### Quy ước cập nhật
+
+- Mỗi ID có một hàng chính thức. Các lần nhắc lại ID trong phần bàn giao là tham chiếu. Cập nhật đúng hàng, không tạo thêm bảng riêng cho mỗi phiên.
+- Task đi từ `TODO` đến `DOING` rồi `DONE`. Dùng `BLOCKED` nếu có ngăn trở cụ thể, mở lại `DOING` nếu có hồi quy. `DEFERRED` chỉ dành cho mở rộng chưa chọn.
+- Cổng đi từ `TODO` đến `DOING` rồi `PASS`, `FAIL` hoặc `BLOCKED`. Ghi riêng `AUTO_PASS` ở cột tự động. Không chốt `PASS` khi còn bước bắt buộc `NOT_RUN`. L00 dùng kiểm tra trực tiếp. Chỉ dùng `N/A` cho hạng mục không áp dụng và ghi lý do.
+- Mỗi lần lưu ghi thời gian kèm múi giờ theo ISO 8601. Trong ô bảng, dùng `<br>` để xuống dòng và escape dấu gạch đứng. Để mô tả dài trong mục bàn giao, liên kết bằng mã phiên. Không ghi secret, query nội bộ, dữ liệu riêng hoặc log thô.
+- Thay đổi dòng kế hoạch phải đối chiếu lại bằng tiêu đề ID. Không xóa trạng thái cũ hay gán `DONE` cho phần chưa có bằng chứng.
+
+## Cổng nghiệm thu chính
+
+M1 kết thúc ở L04, M2 ở L06, M3 ở L08, M4 ở L13 và M5 ở L16. Chọn phase đầu tiên chưa qua cổng. Cột dòng tham chiếu file kế hoạch.
+
+| ID | Cổng | Phase · dòng kế hoạch | Sau | Tự động | Kiểm tra tay | Ngày, bằng chứng / còn thiếu |
+|---|---|---|---|---|---|---|
+| L00 | PASS | [Khởi tạo dự án và chuẩn bị môi trường Windows](#tasks-l00) · 328–367 | — | AUTO_PASS | PASS | **2026-12-18T08:33+07:00 (S002) PASS.** Tự động bằng PowerShell 7.7.1: đủ 6 lệnh khối “Kiểm tra L00”, `rustc`/`cargo`/`npm.cmd` exit 0, `doctor.ps1` exit 0 `RESULT PASS` (Rust MSVC build+run, Build Tools, SDK, pwsh 7 OK); `check-ledger` và `check-eval-manifest` exit 0. Tay (Claude Code tự rà): hướng dẫn, sổ, ADR 0001, eval-spec + manifest, K01 phần L00. Không yêu cầu AI thật, máy B hay LAN ở cổng này. Lịch sử: 2026-12-18T08:11+07:00 (S001) `BLOCKED` do V01. Ngoài cổng: ADR 0001 và eval-spec đã duyệt 2026-12-18T08:46+07:00 (D06); V02 đã gỡ (S003); còn V03 trước L06, V04 trước L04. |
+| L01 | PASS | [Dựng Hub Rust và Web dùng chung](#tasks-l01) · 371–420 | L00 | AUTO_PASS | PASS | **2026-12-18T20:34+07:00 (S004) PASS.** 5/5 task `DONE`. Service chạy thật bằng quyền admin: `check-hub-service.ps1` exit 0, `PASS` 14/14 ([result.json](../../artifacts/checks/L01-service/20261218-203238/result.json)): health không UI, stop khi có tải exit 0, Hub thứ hai exit 3, kill → SCM khởi động lại, 1 writer, gỡ sạch. `verify.ps1 -Gate L01` chạy lại 20:34 exit 0 `AUTO_PASS` ([báo cáo](../../artifacts/checks/L01/20261218-203347-1e31ae/result.json)). Ngoài cổng, chưa xác minh: khởi động lại máy thật (chỉ kiểm cấu hình tự khởi động; thử trên H ở L15/L16); stop service khi có job publish thật (L03). Lịch sử: 2026-12-18T19:53+07:00 `BLOCKED` bởi [V05](#blockers) (đã gỡ). Khối “Kiểm tra L01” bằng PowerShell 7.7.1: `cargo build --workspace --locked` exit 0, `npm.cmd --prefix apps/web ci` exit 0, `npm.cmd --prefix apps/web run build` exit 0, `verify.ps1 -Gate L01` exit 0 `AUTO_PASS` 13/13 bước, rust 53, web 13 ([báo cáo](../../artifacts/checks/L01/20261218-194956-0bc56e/result.json)). Tay, đã kiểm: trang Web từ `dist` do Hub phục vụ mở được không cần Vite (Edge thật, headless qua CDP: phiên bản `0.1.0` = API, “Sẵn sàng”); dữ liệu cục bộ chỉ do Hub quản lý (chỉ `rag-hub`/`rag-store` link SQLite, Web không có storage trình duyệt, khóa data root, Hub thứ hai exit 3). Phần service chạy thật lúc đó `NOT_RUN`, đã chạy ở 20:33. Bắt đầu 2026-12-18T08:50+07:00. |
+| L02 | TODO | [HTTPS, người dùng và phân quyền](#tasks-l02) · 424–465 | L01 | NOT_RUN | NOT_RUN | — |
+| L03 | TODO | [Tài liệu có phiên bản và tìm kiếm BM25](#tasks-l03) · 469–516 | L02 | NOT_RUN | NOT_RUN | — |
+| L04 | TODO | [Hai máy cùng đọc và sửa qua Web](#tasks-l04) · 520–559 | L03 | NOT_RUN | NOT_RUN | — |
+| L05 | TODO | [Cấp quyền đọc cho thiết bị AI](#tasks-l05) · 563–598 | L04 | NOT_RUN | NOT_RUN | — |
+| L06 | TODO | [Kết nối AI trên máy B qua MCP stdio](#tasks-l06) · 602–644 | L05 | NOT_RUN | NOT_RUN | — |
+| L07 | TODO | [Embedding và tìm kiếm hybrid tập trung](#tasks-l07) · 648–690 | L06 | NOT_RUN | NOT_RUN | — |
+| L08 | TODO | [Tái sử dụng chỉ mục và giới hạn ngữ cảnh AI](#tasks-l08) · 694–735 | L07 | NOT_RUN | NOT_RUN | — |
+| L09 | TODO | [MCP qua HTTPS và kết nối ChatGPT Web](#tasks-l09) · 739–774 | L08 | NOT_RUN | NOT_RUN | — |
+| L10 | TODO | [Ứng dụng Windows cho máy khách](#tasks-l10) · 778–814 | L09 | NOT_RUN | NOT_RUN | — |
+| L11 | TODO | [Đồng bộ tài liệu từ thư mục và nguồn code](#tasks-l11) · 818–853 | L10 | NOT_RUN | NOT_RUN | — |
+| L12 | TODO | [Quản trị tri thức, lịch sử và khôi phục phiên bản](#tasks-l12) · 857–890 | L11 | NOT_RUN | NOT_RUN | — |
+| L13 | TODO | [Chất lượng và tải nhiều máy](#tasks-l13) · 894–927 | L12 | NOT_RUN | NOT_RUN | — |
+| L14 | TODO | [Backup, phục hồi và kiểm tra quyền](#tasks-l14) · 931–967 | L13 | NOT_RUN | NOT_RUN | — |
+| L15 | TODO | [Đóng gói Hub và Client Windows](#tasks-l15) · 971–1013 | L14 | NOT_RUN | NOT_RUN | — |
+| L16 | TODO | [Nghiệm thu nhiều máy và pilot nội bộ](#tasks-l16) · 1017–1051 | L15 | NOT_RUN | NOT_RUN | — |
+
+## Tiêu chí chất lượng
+
+[Chi tiết K01–K08](../../PLAN.md#quality). Mỗi hàng là điều kiện của task đã có. Ghi phiên bản, kênh được thử và bằng chứng. Giữ riêng kết quả khi chạy lại, bao gồm các lượt thất bại. K08 kiểm tra host độc lập với bộ thử phát triển.
+
+| Mã | Đến hạn | Điều kiện | Kết quả | Kênh và bằng chứng | L16 |
+|---|---|---|---|---|---|
+| K01 | L00-T03 | [Chốt bài thử và bộ chấm trước khi tối ưu](../../PLAN.md#k01) | PASS | **Phần L00 (đặc tả)** 2026-12-18T08:11+07:00: [eval-spec](../quality/eval-spec.md) + [seed-manifest.json](../quality/seed-manifest.json) `seed-12`, SHA-256 `4a987b31…43f2d6`, đủ trường K01 cho 12 ca (4 nhiều nguồn, 2 mã gần giống, 2 Việt có/không dấu, 2 không bằng chứng, 1 thay thế qua file, 1 sai kênh), quy trình chia tập theo họ, kế hoạch 60 ca. Đã thiết kế 12/12, đã chạy 0/12. Người dùng duyệt đặc tả, cách chấm và 12 ca không sửa (2026-12-18T08:46+07:00, D06), hash giữ nguyên. **Còn NOT_RUN:** tự kiểm bộ chấm (1 chuẩn + 3 sai) ở L03-T05; 60 ca chưa soạn (U1). | NOT_RUN |
+| K02 | L03-T03 | [Tìm đúng mã, đúng ngữ cảnh và đúng dòng](../../PLAN.md#k02) | NOT_RUN | — | NOT_RUN |
+| K03 | L03-T04 | [Hiệu lực giữa nhiều tài liệu và ngoại lệ](../../PLAN.md#k03) | NOT_RUN | — | NOT_RUN |
+| K04 | L06-T02 | [Đọc theo phạm vi và kiểm được trích dẫn](../../PLAN.md#k04) | NOT_RUN | — | NOT_RUN |
+| K05 | L07-T04 | [Đo đủ bằng chứng ở k mặc định](../../PLAN.md#k05) | NOT_RUN | — | NOT_RUN |
+| K06 | L08-T02 | [Giới hạn tổng dữ liệu AI phải đọc](../../PLAN.md#k06) | NOT_RUN | — | NOT_RUN |
+| K07 | L06-T04 | [Kiểm tra quyền và nội dung gây nhiễu theo kênh](../../PLAN.md#k07) | NOT_RUN | — | NOT_RUN |
+| K08 | L16-T02 | [Kiểm tra độ ổn định theo từng AI](../../PLAN.md#k08) | NOT_RUN | — | NOT_RUN |
+
+## Cổng mở rộng tùy chọn
+
+Chỉ kích hoạt khi người dùng chọn. Đổi cổng và các task thuộc phạm vi đã chọn sang TODO. Mục chưa chọn giữ DEFERRED, không chặn việc phát hành nội bộ.
+
+| ID | Cổng | Phase · dòng kế hoạch | Sau | Tự động | Kiểm tra tay | Ngày, bằng chứng / còn thiếu |
+|---|---|---|---|---|---|---|
+| E01 | DEFERRED | [PDF, DOCX, XLSX và OCR](#tasks-e01) · 1097–1136 | L12 | NOT_RUN | NOT_RUN | — |
+| E02 | DEFERRED | [Tăng quy mô sau khi đo](#tasks-e02) · 1140–1167 | L13, L14 | NOT_RUN | NOT_RUN | — |
+| E03 | DEFERRED | [Thêm ứng dụng AI chỉ đọc](#tasks-e03) · 1171–1198 | L09, L12 | NOT_RUN | NOT_RUN | — |
+| E04 | DEFERRED | [SSO toàn tổ chức và tính sẵn sàng cao](#tasks-e04) · 1202–1229 | L16 | NOT_RUN | NOT_RUN | — |
+
+<a id="tasks"></a>
+
+## Sổ task theo phase
+
+**61 task chính và 10 task mở rộng.** Tên phase dẫn đến `PLAN.md`. Khoảng dòng ở bảng task thuộc kế hoạch. Khoảng dòng trong “Đọc CS329Z” thuộc tài liệu kiến thức. Các gợi ý giúp định hướng đọc. Đối chiếu tiêu chí bắt buộc theo kế hoạch.
+
+<a id="tasks-l00"></a>
+
+### L00 · [Khởi tạo dự án và chuẩn bị môi trường Windows](../../PLAN.md#l00)
+
+> **Đọc CS329Z** · [L00](../../CS329Z-PHASES.md#l00) · dòng 92–99 (`offset=92`, `limit=8`). Định nghĩa dữ liệu thử, nguồn cấm và cách chấm trước khi xây engine. Chốt K01 tại L00-T03.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L00-T01 | DONE | Khởi tạo thư mục dự án và sổ tiến độ · 338–342 | 2026-12-18T07:56+07:00 | `docs/adr/`, `docs/quality/`, `scripts/` (mới); `scripts/check-ledger.ps1` (mới, chỉ đọc); `docs/implementation/STATUS.md` | Kiểm root, Git, `.codegraph/`, AGENTS.md; tạo 3 thư mục; `powershell.exe -NoProfile -File .\scripts\check-ledger.ps1` | Root xác nhận, không Git (exit 128), không `.codegraph/`, không AGENTS.md. Chỉ có 1 `PLAN.md`, 1 `CLAUDE.md`, 1 `STATUS.md`. check-ledger exit 0, 40/40: 61+10 task, 21 cổng, 14 LAN, 8 K, dòng PLAN và 21 vị trí CS329Z khớp, D01–D03 giữ nguyên. Thử ngược trên bản sao tạm: bắt đủ 4 lỗi cố ý (exit 1), thiếu sổ (exit 2). | Không. Tạo Cargo workspace ở L01. |
+| L00-T02 | DONE | Kiểm tra máy phát triển · 344–348 | 2026-12-18T08:02+07:00 | `scripts/doctor.ps1` (mới, chỉ đọc, ASCII, chạy trên PS 5.1 và 7; `-Phase`, `-Json`, `-SkipBuild`, `-VsWherePath`) | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\doctor.ps1` (pwsh 7 chưa có) | Máy dev: Win 11 x64 build 26300, rustc/cargo 1.100.1 `x86_64-pc-windows-msvc`, rustfmt 1.11.0, clippy 0.1.100, VS Build Tools 17.14.45 + MSVC 14.44 x64 `link.exe`, SDK 10.0.26100, Node v26.14.0 LTS, npm 11.21.3, Git 2.56.1, WebView2 159. **Rust tối thiểu: `cargo build --offline` exit 0 (2,2 s), chương trình exit 0, đầu ra khớp nonce**, thư mục tạm đã xóa (0 còn lại). Exit 1 do `powershell-7 MISSING` ([V01](#blockers)). Fixture: PATH chỉ còn System32 → rustc, cargo, rustfmt, clippy, node, npm `MISSING`, build `NOT_RUN`, exit 1; vswhere giả → Build Tools `MISSING`; `-Phase L17` exit 2; JSON không chứa tên người dùng. Không cài, không đổi cấu hình. | V01 đã gỡ ở S002: `pwsh.exe` 7.7.1, doctor exit 0. Claude CLI chưa trên PATH (cần ở L06, [V03](#blockers)). |
+| L00-T03 | DONE | Lập ma trận thử nghiệm · 350–354 | 2026-12-18T08:11+07:00 | `docs/adr/0001-lan.md` (mới), `docs/quality/eval-spec.md` (mới), `docs/quality/seed-manifest.json` (mới, nhãn chính thức), `scripts/check-eval-manifest.ps1` (mới, chỉ đọc) | `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\check-eval-manifest.ps1` | ADR: vai trò H/A/B/C/ADM/DEV, ma trận lab 16 hạng mục (DNS, TLS, LAN, dung lượng, tần suất sửa, model, cấu hình H, máy DEV đã đo, kênh ra ngoài, Claude Code, ChatGPT, OAuth, tunnel, mất WAN), bảng người phụ trách (chưa chỉ định), LAN01–14 → phase/máy/kênh đối chiếu PLAN, rủi ro A1–A6. Lab chỉ dữ liệu giả lập, chưa cần IdP. Manifest: 12 ca, 15 probe, 15 nguồn, 8 họ; check exit 0, 582/582; SHA-256 `4a987b313ecfb81bc2fb7f38ca74dab223a1458bd37745f1105b8c1fa643f2d6`. Thử ngược: 7 lỗi cố ý (hạn mức loại ca, nguồn chưa hiệu lực được chấp nhận, nguồn cấm trùng nguồn nhận, top1, chuỗi rò rỉ không có trong nguồn, mã `PAY-40` sai ranh giới) đều FAIL, exit 1; JSON hỏng exit 2. Đã sửa 1 lỗi bộ kiểm (dừng ngang khi ca multi thiếu nhóm) do thử ngược phát hiện. | 60 ca riêng: mới có kế hoạch (eval-spec mục 8), U1 soạn từ L03 trên dữ liệu giả lập (D06). |
+
+<a id="tasks-l01"></a>
+
+### L01 · [Dựng Hub Rust và Web dùng chung](../../PLAN.md#l01)
+
+> **Đọc CS329Z** · [L01](../../CS329Z-PHASES.md#l01) · dòng 103–109 (`offset=103`, `limit=7`). Tách Hub khỏi giao diện và AI. Kiểm tra bộ test rỗng hoặc bị lỗi không báo thành công.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L01-T01 | DONE | Tạo Cargo workspace · 381–385 | 2026-12-18T09:26+07:00 | `Cargo.toml` (workspace, edition 2024, resolver 3), `Cargo.lock`, `rust-toolchain.toml` (1.100.1, rustfmt, clippy), `apps/hub`, `crates/core`, `crates/store`; `apps/web` (React 19.3 + TS 6.0 strict + Vite 8.4, `package-lock.json`, `.npmrc save-exact`); `.gitignore`, `.gitattributes`; `scripts/lib/WebRender.ps1` | Chép nguồn sang thư mục tạm, bỏ `target/`, `node_modules/`, `dist/`; chạy `cargo build --workspace --locked`, `npm.cmd --prefix apps/web ci`, `npm.cmd --prefix apps/web run build`; lặp lại với PATH bỏ Python và `CARGO_TARGET_DIR` mới. Mở trang do Hub phục vụ bằng Edge headless qua CDP. | Bản sao sạch: 3 lệnh exit 0 (52 s / 18 s / 6 s). Không Python, không Docker, target mới: 3 lệnh exit 0 (57 s). rustc 1.100.1 MSVC. Trang từ `dist` do `rag-hub` phục vụ, không Vite: phiên bản hiển thị `0.1.0` = `GET /api/v1/version`, trạng thái “Sẵn sàng”, script duy nhất `/assets/index-*.js`, 0 ô nhập. Cây chính: `cargo test --workspace --locked` exit 0, 51 đạt / 0 lỗi / 0 bỏ qua; web `typecheck`, `lint` (sau khi sửa 1 lỗi lint thật), `test` 12/12, `build` exit 0; `cargo fmt --check`, `clippy -D warnings` exit 0. Tác dụng phụ: `rustup toolchain install 1.100.1` cũng tự cập nhật rustup 1.29.3 → 1.29.4 (quên `--no-self-update`). | Không. `--dump-dom` của Edge 159 không trả DOM trên máy này (launcher thoát sớm) nên dùng CDP. |
+| L01-T02 | DONE | Hub chạy ở loopback · 387–391 | 2026-12-18T09:31+07:00 | `apps/hub/src/{server,runtime,config,main,logging}.rs`, `crates/core/src/{api,net,version}.rs`, `apps/hub/tests/{http,process}.rs` | `cargo test -p rag-hub` (15 test router/runtime + 7 test trên `rag-hub.exe` thật) | Route: `/healthz`, `/readyz`, `/api/v1/version`, web tĩnh từ `--web-dir` (chỉ GET/HEAD, không SPA fallback); bind chỉ loopback, `0.0.0.0` → exit 4. **Health** đúng `{"status":"ok"}`, không chứa data root/sqlite/127.0.0.1/version. **Readiness** 503 `db_starting` khi DB đang mở, `db_unavailable` khi DB hỏng (file rác) hoặc store đã đóng, `shutting_down` khi dừng; health vẫn 200. **Chạy lần hai** cùng data root: in-process → `DataRootLocked`, tiến trình thật → exit 3, Hub đầu vẫn 200. **Dừng êm**: Ctrl+Break thật tới `rag-hub.exe` → exit 0 (không phải `0xC000013A`), data root được giải phóng; dừng giữa job ghi 40 dòng → job commit đủ 40, khởi động lại 1 writer, `integrity_check` ok. Bị kill → khởi động lại, ready. `/ask`, `/chat`, `/api/v1/{ask,chat}` GET/POST → 404, không trả app shell. Header CSP, nosniff, `x-request-id`, `no-store`. | Interface service dùng chung `Hub::start`/`shutdown`, thử thật ở T03. |
+| L01-T03 | DONE | Windows Service độc lập · 393–397 | 2026-12-18T20:34+07:00 | `apps/hub/src/service.rs` (đã có), `scripts/service/{ServiceLib,install-hub-service,uninstall-hub-service,check-hub-service}.ps1` (mới), [runbook](../runbooks/hub-service.md) (mới, tách quyền cài/chạy), [ADR 0004](../adr/0004-hub-windows-layout.md) (mới, đề xuất); `scripts/verify.ps1` thêm 2 kiểm | `cargo build --release --locked -p rag-hub` exit 0 (84 s); thử không quyền admin; `check-hub-service.ps1` qua `Start-Process -Verb RunAs` (UAC) | **Đã có:** script cài (tài khoản ảo `NT SERVICE\<tên>`, delayed-auto, chỉ `SeChangeNotifyPrivilege`, SID unrestricted, restart 5/30/60 s kể cả exit ≠ 0, ACL: service chỉ RX thư mục cài và Modify data root, data root đóng với Users; rollback khi lỗi), script gỡ (đọc layout từ chính service, giữ dữ liệu trừ `-RemoveData` và chỉ xóa thư mục chỉ chứa `hub.lock`/`db`/`logs`), script kiểm. **Thử không admin:** 3 script dừng ở yêu cầu quyền admin (exit 1, không tạo gì); 19 ca đầu vào ServiceLib đúng; bản sao không yêu cầu admin: qua kiểm đầu vào, chép file, bị từ chối ở `New-Service`, rollback sạch (exit 1), 5 đầu vào sai exit 2, file lạ trong data root được giữ. **Lần chạy admin 1** (UAC bấm sau khi máy ngủ 12:11→19:42, [artifacts/checks/L01-service/20261218-121407](../../artifacts/checks/L01-service/20261218-121407/result.json)): `FAIL` thật ở bước cài — `--version \| Select-Object -First 1` để `$LASTEXITCODE` chưa đặt dưới StrictMode; dừng trước khi tạo gì, không còn service/thư mục. Đã sửa, cùng 1 lỗi ưu tiên `-f`/`-join` trong script kiểm. **Lần 2** 19:44: UAC bị hủy, không chạy. **Verify** (19:50): `contract-static` kiểm 4 script service parse 0 lỗi, 3 script yêu cầu quyền admin, cài phải chặn bind không loopback, không lệnh firewall (thử ngược: bỏ dòng yêu cầu admin và làm hỏng cú pháp đều bị phát hiện); `contract-runtime` kiểm `rag-hub service` ngoài SCM exit 2 và Hub đầu không bị ảnh hưởng. **Lần 3** (20:30, người dùng bấm UAC): 10 kiểm đầu `PASS`, rồi `FAIL` thật trong script kiểm ở bước stop — `(Get-HubProcesses).Count` khi mảng rỗng bị trải thành `$null` dưới StrictMode; script gỡ vẫn dọn sạch. Đã sửa (`@(...)`, chặn job tải không trả dữ liệu) và chạy nguyên văn 4 khối stop/start/kill/final-stop trên Hub console với lệnh service giả lập: 4/4 chạy trọn. **Lần 4 (20:32–20:33, người dùng bấm UAC): `PASS` 14/14, exit 0** ([result.json](../../artifacts/checks/L01-service/20261218-203238/result.json)): cài exit 0; `Auto` + delayed, `NT SERVICE\RAGStudioHubTest`, restart 5000/30000/60000 ms, reset 86400 s, áp dụng khi exit ≠ 0, SID unrestricted, chỉ `SeChangeNotifyPrivilege`; tiến trình chạy dưới tài khoản ảo ở session 0 (không UI); `/healthz` 200 đúng `{"status":"ok"}`, `/readyz` 200, version 0.1.0, trang Web 200 có CSP, `/ask` `/chat` 404; ACL data root chỉ SYSTEM/Administrators/service (Modify), thư mục cài chỉ RX cho service và Users; log `hub service running` trong data root; Hub console trên cùng data root exit 3, service vẫn ready cùng PID; **stop khi đang có 1570 request** → Stopped sau 263 ms, exit 0/0, listener đóng, khóa data root nhả, không còn tiến trình; start lại → ready, mở lại cùng DB, 1 tiến trình; **kill tiến trình service** → SCM khởi động lại, ready sau 5,8 s, 1 tiến trình, event System 7031; dừng cuối exit 0; gỡ `-RemoveData` exit 0, hết service/thư mục/listener. Kiểm độc lập sau đó: không còn service, thư mục `RAGStudio`, cổng 8641 hay `rag-hub`; báo cáo không chứa tên người dùng, tên máy, đường dẫn repo. `verify.ps1 -Gate L01` chạy lại 20:34 exit 0 `AUTO_PASS`. | Khởi động lại máy thật để thử tự khởi động: chưa làm (chỉ kiểm cấu hình; thử trên H ở L15/L16). Stop khi có job ghi: đã thử ở mức `Hub::shutdown` (job 40 dòng, cùng đường dừng của service); `check-hub-service.ps1` thử stop khi đang có request; thử lại ở mức service khi có job publish thật (L03). |
+| L01-T04 | DONE | Kho dữ liệu · 399–403 | 2026-12-18T09:31+07:00 | `crates/store/migrations/0001_core_schema.sql`, `crates/store/src/{lib,lock,migrate}.rs`, `crates/store/tests/store.rs`, `crates/core/src/data_root.rs` | `cargo test -p rag-store -p rag-core`; quét `apps/web/src` tìm API lưu trữ trình duyệt; kiểm crate nào link `rusqlite` | Migration 0001 (STRICT) đủ nhóm 3.4: projects, users, groups, group_members, memberships, grants, sessions, bindings, tokens (chỉ hash), blobs, documents, revisions, drafts, snapshots, jobs (chỉ hash khóa chống lặp), outbox, chunks + `chunks_fts` (FTS5 external content, trigger), vectors (khóa model + input hash), audit (append-only), `schema_migrations` (SHA-256, chuẩn hóa LF). Test: tạo mới (WAL, FK bật, 21 bảng), chạy lại không áp lại và giữ dữ liệu, migration lỗi rollback cả DDL dở và giữ v1 rồi mở lại được, migration đã sửa bị từ chối, DB của bản mới hơn bị từ chối, khóa thứ hai bị từ chối, khóa sai data root không tạo DB, FK + revision/blob bất biến + audit không sửa, ghi lỗi rollback cả transaction, FTS5 bỏ dấu (`soat` khớp `soát`) và trigger xóa, 8 luồng × 25 ghi qua writer queue = 200, dừng giữa job. `integrity_check` ok sau restart. Data root: từ chối UNC, `\\?\UNC`, ổ mạng/removable (fake probe), `..`, đường dẫn tương đối, OneDrive; ổ D/C thật = Fixed. Chỉ `rag-hub` và `rag-store` link `rusqlite`; `apps/web/src` không có localStorage/sessionStorage/indexedDB (2 chỗ khớp trong `dist` là chuỗi nội bộ React DOM). | `đ` không gập thành `d` trong unicode61 (`doi` không khớp `đối`) — xử lý ở L03 theo K02. |
+| L01-T05 | DONE | Bộ kiểm tra release · 405–409 | 2026-12-18T09:38+07:00 | `scripts/verify.ps1`, `scripts/lib/VerifyLib.ps1`, `scripts/lib/WebRender.ps1`, `scripts/verify/L01.manifest.json` (53 test Rust + 13 test Web bắt buộc theo tên), canary `crates/core/src/lib.rs` (`verify_canary`) và `apps/web/src/verify-canary.test.ts` | `pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L01`; lặp lại với `RAG_VERIFY_CANARY=fail` | 13 bước: preflight, `cargo fmt --check`, `clippy -D warnings`, build `--locked`, `cargo test --no-fail-fast` (đếm theo `target::test`), `npm ci`, typecheck, lint `--max-warnings 0`, vitest JSON, vite build, contract tĩnh, contract runtime (health đúng `{"status":"ok"}`, ready, version = workspace, CSP, `/ask` `/chat` 404 GET/POST, Hub thứ hai exit 3, Edge headless hiện phiên bản thật không Vite, kill rồi khởi động lại), tự thử bộ kiểm. Mã thoát: 0 `AUTO_PASS`, 1 `FAIL`, 2 sai cách dùng/môi trường. **Tự thử:** gate lạ, chữ thường, chuỗi chèn và gate chưa cài (L00, L02) → exit 2; Rust/Web canary lỗi → `FAIL`, sửa lại → `PASS`; suite lọc còn 0 test (exit gốc 0) → `FAIL`; thiếu test bắt buộc → `FAIL`. **Chạy thật:** canary=fail → exit 1, `FAIL` ở rust-test (52) và web-test (12); chạy lại bình thường → exit 0, `AUTO_PASS` 13/13 (rust 53, web 13), báo cáo `artifacts/checks/L01/20261218-093616-1196bc/result.json`. Báo cáo không chứa tên người dùng, tên máy hay đường dẫn tuyệt đối. Lỗi thật được bắt trong lúc làm: `rustfmt` ở lần chạy đầu (exit 1, đã `cargo fmt`), `cargo test` dừng sau binary lỗi đầu tiên → thêm `--no-fail-fast`. | Không. Mở rộng manifest/suite theo từng phase (L02 trở đi). |
+
+<a id="tasks-l02"></a>
+
+### L02 · [HTTPS, người dùng và phân quyền](../../PLAN.md#l02)
+
+> **Đọc CS329Z** · [L02](../../CS329Z-PHASES.md#l02) · dòng 113–119 (`offset=113`, `limit=7`). Kiểm quyền theo người, project và tài nguyên. Thử truy cập bằng ID cũ và xác minh tên, số lượng tài liệu bị cấm đều được ẩn.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L02-T01 | TODO | Cấu hình HTTPS lab · 434–438 | — | — | — | — | — |
+| L02-T02 | TODO | Tài khoản và phiên Web · 440–444 | — | — | — | — | — |
+| L02-T03 | TODO | Project và membership · 446–450 | — | — | — | — | — |
+| L02-T04 | TODO | Thu hồi và audit · 452–456 | — | — | — | — | — |
+
+<a id="tasks-l03"></a>
+
+### L03 · [Tài liệu có phiên bản và tìm kiếm BM25](../../PLAN.md#l03)
+
+> **Đọc CS329Z** · [L03](../../CS329Z-PHASES.md#l03) · dòng 123–140 (`offset=123`, `limit=18`). Phân biệt nguyên văn với nội dung tìm kiếm. Kiểm mã, tiếng Việt, bản thay thế và ngoại lệ theo K02–K03. Kiểm lại bộ chấm K01.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L03-T01 | TODO | Tạo và cập nhật qua API · 479–483 | — | — | — | — | — |
+| L03-T02 | TODO | Chống ghi đè · 485–489 | — | — | — | — | — |
+| L03-T03 | TODO | Lập chỉ mục có locator · 491–495 | — | — | — | — | — |
+| L03-T04 | TODO | Xuất bản và rollback · 497–501 | — | — | — | — | — |
+| L03-T05 | TODO | Đọc bằng chứng có scope · 503–507 | — | — | — | — | — |
+
+<a id="tasks-l04"></a>
+
+### L04 · [Hai máy cùng đọc và sửa qua Web](../../PLAN.md#l04)
+
+> **Đọc CS329Z** · [L04](../../CS329Z-PHASES.md#l04) · dòng 144–150 (`offset=144`, `limit=7`). Thử trên hai máy, phân biệt lúc lưu nháp, lúc công bố và lúc giao diện nhận thay đổi.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L04-T01 | TODO | Trang Projects và Library · 528–532 | — | — | — | — | — |
+| L04-T02 | TODO | Editor và Publish · 534–538 | — | — | — | — | — |
+| L04-T03 | TODO | Đồng bộ các máy · 540–544 | — | — | — | — | — |
+| L04-T04 | TODO | UAT hai máy · 546–550 | — | — | — | — | — |
+
+<a id="tasks-l05"></a>
+
+### L05 · [Cấp quyền đọc cho thiết bị AI](../../PLAN.md#l05)
+
+> **Đọc CS329Z** · [L05](../../CS329Z-PHASES.md#l05) · dòng 154–160 (`offset=154`, `limit=7`). Tách quyền của người biên tập khỏi thông tin xác thực AI. Kiểm tra phạm vi và thu hồi từng thiết bị.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L05-T01 | TODO | Ghép thiết bị · 573–577 | — | — | — | — | — |
+| L05-T02 | TODO | Credential cục bộ · 579–583 | — | — | — | — | — |
+| L05-T03 | TODO | REST dành cho AI · 585–589 | — | — | — | — | — |
+
+<a id="tasks-l06"></a>
+
+### L06 · [Kết nối AI trên máy B qua MCP stdio](../../PLAN.md#l06)
+
+> **Đọc CS329Z** · [L06](../../CS329Z-PHASES.md#l06) · dòng 164–178 (`offset=164`, `limit=15`). Tìm trước, đọc thêm khi cần, đối chiếu trích dẫn và quyền. Chấm riêng hành vi của Claude Code theo K04, K07.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L06-T01 | TODO | Viết bridge Rust · 612–616 | — | — | — | — | — |
+| L06-T02 | TODO | Ba tool chỉ đọc · 618–622 | — | — | — | — | — |
+| L06-T03 | TODO | Connect và Disconnect · 624–628 | — | — | — | — | — |
+| L06-T04 | TODO | UAT host thật · 630–634 | — | — | — | — | — |
+
+<a id="tasks-l07"></a>
+
+### L07 · [Embedding và tìm kiếm hybrid tập trung](../../PLAN.md#l07)
+
+> **Đọc CS329Z** · [L07](../../CS329Z-PHASES.md#l07) · dòng 182–202 (`offset=182`, `limit=21`). So BM25, vector và RRF trên cùng tập dev. Đo độ đủ của trích đoạn thật theo K05, giữ kín holdout.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L07-T01 | TODO | Quản lý model · 658–662 | — | — | — | — | — |
+| L07-T02 | TODO | Job embedding · 664–668 | — | — | — | — | — |
+| L07-T03 | TODO | Hybrid và fallback · 670–674 | — | — | — | — | — |
+| L07-T04 | TODO | Đánh giá baseline · 676–680 | — | — | — | — | — |
+
+<a id="tasks-l08"></a>
+
+### L08 · [Tái sử dụng chỉ mục và giới hạn ngữ cảnh AI](../../PLAN.md#l08)
+
+> **Đọc CS329Z** · [L08](../../CS329Z-PHASES.md#l08) · dòng 206–221 (`offset=206`, `limit=16`). Tách chi phí tạo vector tài liệu khỏi dữ liệu AI đọc. Kiểm tra K06 trên cả lượt và so lại K05.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L08-T01 | TODO | Đồng bộ tăng dần qua nhiều phiên · 704–708 | — | — | — | — | — |
+| L08-T02 | TODO | Trả trích đoạn ngắn theo nhu cầu · 710–714 | — | — | — | — | — |
+| L08-T03 | TODO | Màn hình Chỉ mục và kiểm tra phạm vi · 716–720 | — | — | — | — | — |
+| L08-T04 | TODO | Nghiệm thu truy xuất từ phiên AI mới · 722–726 | — | — | — | — | — |
+
+<a id="tasks-l09"></a>
+
+### L09 · [MCP qua HTTPS và kết nối ChatGPT Web](../../PLAN.md#l09)
+
+> **Đọc CS329Z** · [L09](../../CS329Z-PHASES.md#l09) · dòng 225–231 (`offset=225`, `limit=7`). Xác minh ChatGPT độc lập với Claude Code. Kiểm lại K03, K04, K06, K07 theo kênh được phép.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L09-T01 | TODO | Streamable HTTP · 749–753 | — | — | — | — | — |
+| L09-T02 | TODO | OAuth cho MCP · 755–759 | — | — | — | — | — |
+| L09-T03 | TODO | Kiểm tra ChatGPT và hai đường MCP · 761–765 | — | — | — | — | — |
+
+<a id="tasks-l10"></a>
+
+### L10 · [Ứng dụng Windows cho máy khách](../../PLAN.md#l10)
+
+> **Đọc CS329Z** · [L10](../../CS329Z-PHASES.md#l10) · dòng 235–241 (`offset=235`, `limit=7`). Tách vòng đời Desktop, bridge và Hub. Kiểm tra máy khác vẫn lấy được nguồn khi đóng Desktop.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L10-T01 | TODO | Shell Tauri 2 · 788–792 | — | — | — | — | — |
+| L10-T02 | TODO | Quản lý binding · 794–798 | — | — | — | — | — |
+| L10-T03 | TODO | Tray và tách vòng đời · 800–804 | — | — | — | — | — |
+
+<a id="tasks-l11"></a>
+
+### L11 · [Đồng bộ tài liệu từ thư mục và nguồn code](../../PLAN.md#l11)
+
+> **Đọc CS329Z** · [L11](../../CS329Z-PHASES.md#l11) · dòng 245–251 (`offset=245`, `limit=7`). Chỉ đồng bộ nguồn được chọn. Giữ định danh symbol, phiên bản Git và vị trí gốc theo K02.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L11-T01 | TODO | Preview nguồn · 828–832 | — | — | — | — | — |
+| L11-T02 | TODO | Watcher có kiểm soát · 834–838 | — | — | — | — | — |
+| L11-T03 | TODO | Tree-sitter và CodeGraph · 840–844 | — | — | — | — | — |
+
+<a id="tasks-l12"></a>
+
+### L12 · [Quản trị tri thức, lịch sử và khôi phục phiên bản](../../PLAN.md#l12)
+
+> **Đọc CS329Z** · [L12](../../CS329Z-PHASES.md#l12) · dòng 255–261 (`offset=255`, `limit=7`). Kiểm soát hiệu lực và ngoại lệ theo K03. Khi khôi phục nội dung, giữ quyền hiện hành.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L12-T01 | TODO | Biểu mẫu và hiệu lực · 865–869 | — | — | — | — | — |
+| L12-T02 | TODO | So sánh và khôi phục · 871–875 | — | — | — | — | — |
+| L12-T03 | TODO | Vòng lặp QA · 877–881 | — | — | — | — | — |
+
+<a id="tasks-l13"></a>
+
+### L13 · [Chất lượng và tải nhiều máy](../../PLAN.md#l13)
+
+> **Đọc CS329Z** · [L13](../../CS329Z-PHASES.md#l13) · dòng 265–271 (`offset=265`, `limit=7`). Phân biệt thiếu ứng viên với xếp hạng thấp. So độ đủ, độ trễ và lượng dữ liệu trước khi bật reranker theo K05–K06.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L13-T01 | TODO | Đo xuyên tuyến · 902–906 | — | — | — | — | — |
+| L13-T02 | TODO | Ưu tiên và giới hạn · 908–912 | — | — | — | — | — |
+| L13-T03 | TODO | Thử reranking · 914–918 | — | — | — | — | — |
+
+<a id="tasks-l14"></a>
+
+### L14 · [Backup, phục hồi và kiểm tra quyền](../../PLAN.md#l14)
+
+> **Đọc CS329Z** · [L14](../../CS329Z-PHASES.md#l14) · dòng 275–281 (`offset=275`, `limit=7`). Thử khôi phục trên máy cô lập. Kiểm tra các lệnh thu hồi sau backup và chạy lại K07.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L14-T01 | TODO | Backup nhất quán · 941–945 | — | — | — | — | — |
+| L14-T02 | TODO | Diễn tập restore · 947–951 | — | — | — | — | — |
+| L14-T03 | TODO | Kiểm thử lỗi và bảo mật · 953–957 | — | — | — | — | — |
+
+<a id="tasks-l15"></a>
+
+### L15 · [Đóng gói Hub và Client Windows](../../PLAN.md#l15)
+
+> **Đọc CS329Z** · [L15](../../CS329Z-PHASES.md#l15) · dòng 285–291 (`offset=285`, `limit=7`). Tái hiện bộ cài trên máy sạch. Ghi rõ hệ điều hành, phiên bản và kết quả LAN09, LAN14.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L15-T01 | TODO | Bộ cài Hub · 981–985 | — | — | — | — | — |
+| L15-T02 | TODO | Bộ cài Client · 987–991 | — | — | — | — | — |
+| L15-T03 | TODO | Nâng cấp và quay lui · 993–997 | — | — | — | — | — |
+| L15-T04 | TODO | Kiểm tra máy sạch · 999–1003 | — | — | — | — | — |
+
+<a id="tasks-l16"></a>
+
+### L16 · [Nghiệm thu nhiều máy và pilot nội bộ](../../PLAN.md#l16)
+
+> **Đọc CS329Z** · [L16](../../CS329Z-PHASES.md#l16) · dòng 295–312 (`offset=295`, `limit=18`). Tách tập giữ riêng khỏi 4 ca thử lặp 5 lần trên từng host. Giữ cả lần sai, xác nhận K01–K08.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| L16-T01 | TODO | Khóa ứng viên · 1025–1029 | — | — | — | — | — |
+| L16-T02 | TODO | Pilot hai project · 1031–1035 | — | — | — | — | — |
+| L16-T03 | TODO | Quyết định phát hành · 1037–1041 | — | — | — | — | — |
+
+<a id="tasks-e01"></a>
+
+### E01 · [PDF, DOCX, XLSX và OCR](../../PLAN.md#e01)
+
+> **Đọc CS329Z** · [E01](../../CS329Z-PHASES.md#extras) · dòng 318–322 (`offset=318`, `limit=5`). Giữ vị trí gốc trang, đoạn, bảng, ô và ngữ cảnh tiêu đề. Kiểm K02 từng định dạng được chọn.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| E01-T01 | DEFERRED | Sandbox nhập tài liệu · 1105–1109 | — | — | — | — | — |
+| E01-T02 | DEFERRED | PDF và OCR · 1111–1115 | — | — | — | — | — |
+| E01-T03 | DEFERRED | Word và Excel · 1117–1121 | — | — | — | — | — |
+| E01-T04 | DEFERRED | Luồng nhập có kiểm duyệt · 1123–1127 | — | — | — | — | — |
+
+<a id="tasks-e02"></a>
+
+### E02 · [Tăng quy mô sau khi đo](../../PLAN.md#e02)
+
+> **Đọc CS329Z** · [E02](../../CS329Z-PHASES.md#extras) · dòng 324–330 (`offset=324`, `limit=7`). Đo ANN so với quét chính xác trong cùng phạm vi quyền. Tách độ phủ tìm vector khỏi độ đủ bằng chứng nghiệp vụ.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| E02-T01 | DEFERRED | Thử backend · 1148–1152 | — | — | — | — | — |
+| E02-T02 | DEFERRED | Thử chuyển đổi · 1154–1158 | — | — | — | — | — |
+
+<a id="tasks-e03"></a>
+
+### E03 · [Thêm ứng dụng AI chỉ đọc](../../PLAN.md#e03)
+
+> **Đọc CS329Z** · [E03](../../CS329Z-PHASES.md#extras) · dòng 332–336 (`offset=332`, `limit=5`). Kiểm riêng từng host, quyền theo kênh và thu hồi từng kết nối khi dùng chung máy.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| E03-T01 | DEFERRED | Thêm host · 1179–1183 | — | — | — | — | — |
+| E03-T02 | DEFERRED | Kiểm tra tách biệt giữa các kênh · 1185–1189 | — | — | — | — | — |
+
+<a id="tasks-e04"></a>
+
+### E04 · [SSO toàn tổ chức và tính sẵn sàng cao](../../PLAN.md#e04)
+
+> **Đọc CS329Z** · [E04](../../CS329Z-PHASES.md#extras) · dòng 338–342 (`offset=338`, `limit=5`). Kiểm tra hủy quyền và chuyển dịch vụ dự phòng. Không phục hồi quyền cũ hoặc tạo hai tiến trình cùng ghi.
+
+| ID | Trạng thái | Task · dòng | Ngày | File chính | Lệnh / thao tác | Kết quả và bằng chứng | Còn thiếu |
+|---|---|---|---|---|---|---|---|
+| E04-T01 | DEFERRED | Quản lý danh tính · 1210–1214 | — | — | — | — | — |
+| E04-T02 | DEFERRED | Dự phòng dịch vụ · 1216–1220 | — | — | — | — | — |
+
+<a id="acceptance"></a>
+
+## Nghiệm thu LAN01–LAN14
+
+Xem kết quả mong đợi ở mục 5.1 của kế hoạch. Ghi rõ lần chạy gần nhất, chỉ dùng PASS khi có bằng chứng của đúng môi trường cần kiểm tra. Lưu riêng kết quả chạy lại trên bản đã cài ở L16.
+
+| ID | Tình huống | Kết quả gần nhất | Môi trường, ngày, bằng chứng | L16 trên bản cài |
+|---|---|---|---|---|
+| LAN01 | A tạo và công bố v1. B đăng nhập từ máy khác | NOT_RUN | — | NOT_RUN |
+| LAN02 | A lưu v2 nhưng chưa công bố, sau đó Publish | NOT_RUN | — | NOT_RUN |
+| LAN03 | Hai editor sửa cùng revision, hoặc mất phản hồi khi Publish | NOT_RUN | — | NOT_RUN |
+| LAN04 | C thử project P1. B thử doc bị hạn chế và ID chéo | NOT_RUN | — | NOT_RUN |
+| LAN05 | AI ở B đọc trước và sau cập nhật tại A | NOT_RUN | — | NOT_RUN |
+| LAN06 | Thu hồi B, thu hồi một thiết bị hoặc withdraw tài liệu khi đã có cache | NOT_RUN | — | NOT_RUN |
+| LAN07 | Ngắt WAN, giữ LAN, gọi từ máy B bằng client MCP thử nghiệm nội bộ | NOT_RUN | — | NOT_RUN |
+| LAN08 | Lỗi embedding, hỏng checksum, vector đang cập nhật | NOT_RUN | — | NOT_RUN |
+| LAN09 | Ngắt mạng B, khởi động lại H, đăng xuất Windows trên H | NOT_RUN | — | NOT_RUN |
+| LAN10 | AI cloud thử đọc tài liệu internal_only, tài liệu chỉ duyệt kênh khác và chỉ dẫn nhúng | NOT_RUN | — | NOT_RUN |
+| LAN11 | B đổi tên và đổi nhánh repo đang gắn, H không có repo đó | NOT_RUN | — | NOT_RUN |
+| LAN12 | 10 người dùng đồng thời, có index nền và cập nhật | NOT_RUN | — | NOT_RUN |
+| LAN13 | Backup rồi khôi phục ở máy cô lập, thử hạ phiên bản | NOT_RUN | — | NOT_RUN |
+| LAN14 | Cài mới, nâng cấp và gỡ riêng client và Hub | NOT_RUN | — | NOT_RUN |
+
+<a id="env"></a>
+
+## Ma trận môi trường
+
+Dùng mã thử nghiệm thay tên máy, IP, tên người hay đường dẫn thật. Không ghi token, raw prompt, chứng thư riêng, thông tin nhạy cảm. Không đồng nhất hai tab localhost với hai máy.
+
+| Mã | Vai trò | Môi trường / phiên bản | Đã kiểm tra | Bằng chứng |
+|---|---|---|---|---|
+| H | Windows Service, kho, ACL, chỉ mục và embedding | Chưa có máy. Dự kiến theo [ADR 0001](../adr/0001-lan.md): Win 11 Pro/Server x64, ≥4C/8T, ≥16 GB, SSD ≥100 GB trống, Ethernet, không ngủ | NOT_RUN | — |
+| A | Editor P1 | Chưa chốt. DEV có thể đóng vai A ở L01–L03 | NOT_RUN | — |
+| B | Reader P1, thư viện và AI có quyền đọc | Chưa có máy. Phải khác H, có VS Code + Claude Code CLI | NOT_RUN | — |
+| C | Chỉ đọc P2, không có quyền P1 | Chưa chốt. Có thể là phiên cô lập trên A hoặc B | NOT_RUN | — |
+| DEV | Máy phát triển, H loopback ở L01–L03 | Laptop Win 11 x64 build 26300, 4C/8T, 16 GB, NVMe; Rust 1.100.1 MSVC, VS BT 17.14, SDK 10.0.26100, Node 26 LTS, Git 2.56, PowerShell 7.7.1 | PASS (mục L00); Claude CLI chưa trên PATH (L06); repo ở `D:\` ngoài OneDrive (V02 đã gỡ, S003). L01: rustup 1.29.4 (tự cập nhật ở S004), Edge 159 dùng cho kiểm trang qua CDP (`--dump-dom` không trả DOM), phiên Claude Code không có quyền admin ([V05](#blockers)), laptop có thể vào ngủ khi để lâu | doctor `pwsh` exit 0, 2026-12-18T08:33+07:00 (S002); `verify.ps1 -Gate L01` exit 0, 2026-12-18T19:50+07:00 (S004) |
+
+### Kiểm tra theo kênh và phiên
+
+Ghi riêng từng kết quả. Không dùng tình trạng kết nối giữa Windows và Hub để xác nhận phiên AI. Khi không được phép thử kênh cloud, ghi quyết định và giới hạn phạm vi theo L09.
+
+| Phạm vi | Điều kiện nghiệm thu | Trạng thái | Bằng chứng |
+|---|---|---|---|
+| Claude Code | MCP stdio thật, phiên mới ở B, đúng nguồn và phiên bản, thu hồi | NOT_RUN | — |
+| ChatGPT Web | Custom MCP, OAuth, kênh đã duyệt, phiên mới, tách quyền và ngắt tunnel | NOT_RUN | — |
+| Nội bộ khi mất WAN | Client MCP trong LAN vẫn đọc đúng bản, không gửi dữ liệu ra ngoài | NOT_RUN | — |
+| Tái sử dụng | 20 truy vấn, 0 embedding tài liệu mới. Sửa 1 trong 100 đoạn độc lập, tái dùng 99 | NOT_RUN | — |
+| Kích thước | k mặc định 3, ≤520 ký tự mỗi excerpt. Đo số lần gọi, số byte, chế độ và nguồn | NOT_RUN | — |
+| Ranh giới sản phẩm | Web và Tauri không có chat, không có API sinh văn bản. AI chỉ đọc | NOT_RUN | — |
+
+## Mốc cần kiểm tra xuyên máy
+
+| Mốc | Phép thử | Kết quả | Bằng chứng / run ID |
+|---|---|---|---|
+| M1 | A công bố, B đọc và thử xung đột ghi | NOT_RUN | — |
+| M2 | AI ở B gọi mới qua MCP trước và sau publish | NOT_RUN | — |
+| M3 | Phiên Claude mới, đúng revision và quyền, không lập chỉ mục lại, lượng gửi có giới hạn, LAN07 riêng | NOT_RUN | — |
+| M4 | MCP HTTP, trạng thái ChatGPT, Tauri, 10 client và p95 | NOT_RUN | — |
+| M5 | Máy sạch, restore, holdout và pilot bằng bộ cài | NOT_RUN | — |
+
+## Vướng mắc và quyết định
+
+Ghi từng sự kiện có ID riêng và tham chiếu từ hàng task. Sau khi gỡ, cập nhật thêm thời gian và bằng chứng, giữ lại nguyên nhân để phiên sau tránh lặp lại. Nếu không có vướng mắc thì để trống bảng.
+
+<a id="blockers"></a>
+
+| Mã | Task / phase | Thời điểm | Vấn đề và cách tái hiện | Đã thử / kết quả | Điều kiện gỡ / bước kế | Trạng thái |
+|---|---|---|---|---|---|---|
+| V01 | L00-T02 · cổng L00 | 2026-12-18T08:02+07:00 | Máy dev không có PowerShell 7. `where.exe pwsh` không thấy; không có `%ProgramFiles%\PowerShell\7\pwsh.exe`. Lệnh kiểm tra L00 `pwsh.exe -NoProfile -File .\scripts\doctor.ps1` không chạy được; CLAUDE.md yêu cầu PowerShell 7 và `verify.ps1` từ L01 chạy bằng `pwsh.exe`. | doctor chạy bằng Windows PowerShell 5.1: mọi mục L00 khác `OK`, `powershell-7 MISSING`, exit 1. Không tự cài vì là thay đổi toàn máy. | Người dùng cài PowerShell 7, ví dụ `winget install --id Microsoft.PowerShell --source winget`, mở terminal mới, chạy `pwsh.exe -NoProfile -File .\scripts\doctor.ps1` → mong đợi `RESULT PASS`, exit 0. Sau đó chốt cổng L00.<br>**Gỡ 2026-12-18T08:33+07:00 (S002):** người dùng cài PowerShell 7.7.1 (alias `WindowsApps\pwsh.exe` trên PATH); doctor bằng `pwsh.exe` exit 0. | CLOSED |
+| V02 | L01 (rủi ro, không chặn L00) | 2026-12-18T08:02+07:00 | Repo nằm trong thư mục OneDrive. PLAN 3.2 cấm mở SQLite qua OneDrive; `target/` của Cargo trong thư mục đồng bộ gây khóa file và đồng bộ hàng nghìn file. | doctor báo `repo-location WARN`. Chưa đổi gì. | Trước L01-T01: người dùng chọn chuyển repo ra ngoài OneDrive hoặc dùng `--target-dir`/`CARGO_TARGET_DIR` cục bộ ngoài OneDrive; dữ liệu Hub luôn ở `%ProgramData%\RAGStudio\Hub\` hoặc thư mục tạm của test. Ghi quyết định vào ADR ở L01.<br>**Gỡ 2026-12-18T08:46+07:00 (S003):** repo đã chuyển sang `D:\RAG-Studio-Start`, ngoài OneDrive (không do Claude chuyển); `doctor.ps1 -SkipBuild` báo `repo-location OK`. Còn ghi vị trí `target/` và dữ liệu test vào ADR của L01.<br>**Bổ sung 2026-12-18T19:53+07:00 (S004):** [ADR 0004](../adr/0004-hub-windows-layout.md) quyết định 1–3 ghi `target/` mặc định trong repo, dữ liệu test trong `%TEMP%`, data root `%ProgramData%\RAGStudio\Hub` và luật từ chối UNC/ổ mạng/OneDrive. | CLOSED |
+| V03 | L06 (không chặn L00) | 2026-12-18T08:02+07:00 | Claude CLI không có trên PATH máy dev; chỉ có extension VS Code. L06 cần `claude mcp add` trên máy B. | doctor `claude-cli LATER`. | Trước L06: xác minh Claude CLI trên máy B (không phải máy dev) bằng `claude --version`. | OPEN |
+| V04 | L04 (không chặn L01–L03) | 2026-12-18T08:46+07:00 | Chưa có máy H chạy liên tục và máy B khác H (người dùng xác nhận ở S003). L04 cần A sửa, B đọc ở máy khác; laptop DEV có thể ngủ nên không làm H cho nghiệm thu LAN. | Không thử được. | Trước L04: có một máy H theo cấu hình ADR 0001 và một máy B trong cùng subnet; ghi mã máy vào [ma trận môi trường](#env). L01–L03 vẫn làm trên DEV loopback. | OPEN |
+| V05 | L01-T03 · cổng L01 | 2026-12-18T19:46+07:00 | Phần nghiệm thu service cần chạy `scripts/service/check-hub-service.ps1` bằng quyền admin (cài service thử, kill, gỡ). Phiên Claude Code không có quyền admin; mỗi lần cần người dùng bấm UAC. | Lần 1 (UAC bấm lúc 19:42, sau khi máy ngủ 12:11→19:42): script chạy, `FAIL` thật ở bước cài do lỗi script (đã sửa), không để lại gì. Lần 2 (19:44): UAC bị hủy, không chạy. Không tự xin UAC lần nữa. | Người dùng chọn một trong hai: (1) mở PowerShell 7 **Run as administrator** tại gốc repo, chạy `pwsh.exe -NoProfile -File .\scripts\service\check-hub-service.ps1 -OutDir .\artifacts\checks\L01-service\<giờ>` (mong đợi exit 0, `result.json` `PASS`, script tự gỡ service); hoặc (2) bảo Claude Code chạy lại và bấm **Yes** trên UAC. Sau đó ghi kết quả vào L01-T03 và chốt cổng L01.<br>**Gỡ 2026-12-18T20:33+07:00 (S004):** người dùng bấm UAC; lần 3 lộ thêm 1 lỗi script kiểm (đã sửa), lần 4 `check-hub-service.ps1` exit 0, `PASS` 14/14, service thử đã gỡ sạch. | CLOSED |
+
+| Mã | Ngày | Yêu cầu hoặc quyết định | Lý do và ảnh hưởng | ID bị tác động | ADR / bằng chứng |
+|---|---|---|---|---|---|
+| D01 | 2026-12-17 | Người dùng chỉ hỏi trong Claude hoặc ChatGPT. Studio quản lý kho và cấp nguồn theo nhu cầu. | Chỉ quản lý kho, dùng lại chỉ mục qua các phiên, trả đoạn ngắn. | L04, L06–L10, L12–L13, L16, E03 và LAN07 | PLAN.md mục 3–5 và 7 |
+| D02 | 2026-12-18 | Kiểm tra chất lượng truy xuất từ đầu. | Xác minh đủ quy tắc và ngoại lệ, quyền theo kênh, giới hạn văn bản và sự ổn định. | K01–K08 | [Tiêu chí nghiệm thu](../../PLAN.md#quality) |
+| D03 | 2026-12-18 | Claude Code tự đọc phần CS329Z đúng phase trước khi triển khai hoặc tiếp tục. | Giữ cách áp dụng và phép kiểm trong bàn giao, đọc lại nguồn ở phiên mới. | L00–L16, E01–E04 khi chọn | [Hướng dẫn](../../CLAUDE.md) · [Sổ task](#tasks) |
+| D04 | 2026-12-18 | Nhãn đánh giá chính thức nằm trong manifest JSON (`docs/quality/*-manifest.json`), khóa bằng SHA-256 ghi ở sổ. Đường dẫn nguồn fixture trung tính. Holdout 60 ca lưu ngoài repo phát triển, repo chỉ giữ hash và số ca. | Bộ chấm L03 đọc được trực tiếp; tránh đạt giả nhờ tên file chứa từ khóa; phiên Claude Code phát triển không thấy holdout. Đổi manifest = phiên bản mới + hash mới. | K01, K05, L03-T05, L07-T04, L16 | [eval-spec](../quality/eval-spec.md) · [ADR 0001](../adr/0001-lan.md) |
+| D05 | 2026-12-18T08:42+07:00 | Người dùng cho phép L01-T03 cài Windows Service trên máy thật. Phạm vi Claude hiểu: cài, chạy, dừng, gỡ service Hub trên máy DEV để thử L01-T03; chỉ loopback; tài khoản service tối thiểu; dữ liệu thử tách khỏi dữ liệu thật. **Không** gồm mở firewall, đổi chứng thư, cấu hình LAN. Bước cần quyền admin (UAC) do người dùng xác nhận. Mặc định gỡ service sau khi thử, trừ khi người dùng muốn giữ. | Gỡ điều kiện “cài service trên máy thật khi chưa được phép” cho L01-T03. Không áp dụng cho máy khác hoặc phase khác. | L01-T03 | Chat S003 |
+| D06 | 2026-12-18T08:46+07:00 | Người dùng duyệt [ADR 0001](../adr/0001-lan.md) và [eval-spec](../quality/eval-spec.md) `seed-12`: (a) chỉ dữ liệu giả lập; (b) chưa có máy H, B ([V04](#blockers)); (c) U1 phụ trách cả năm việc; (d) kênh cloud đóng tới khi duyệt từng kênh ở L06/L09; (e) giữ cách chấm mục 5; (f) 12 ca không sửa, manifest giữ hash `4a987b31…43f2d6`; (g) U1 soạn 60 ca trên dữ liệu giả lập, 15 ca giữ kín lưu ngoài repo (không ghi vị trí vào repo). | ADR 0001 và eval-spec chuyển từ bản Claude đề xuất sang bản đã duyệt. Giả định “chưa xác minh” vẫn phải kiểm ở phase ghi trong ADR. | K01, L02–L04, L06, L09, L03-T05, L07-T04, L16 | [ADR 0001 · Phê duyệt](../adr/0001-lan.md) · [eval-spec](../quality/eval-spec.md) |
+| D07 | 2026-12-18T20:45+07:00 | Người dùng yêu cầu đưa repo vào Git và push từng commit chuẩn lên `https://github.com/b0yblake/RAG-studio` (repo công khai, đã có 1 commit README). Chia commit theo đơn vị logic, Conventional Commits, có dòng Co-Authored-By của Claude. | Gỡ “không tự commit/push” cho lần này. Không force push: nối lên lịch sử có sẵn. Kho công khai nên không đưa bí mật, dữ liệu thật hay holdout vào repo (đã quét: không có). Lần commit/push sau vẫn chỉ làm khi người dùng yêu cầu. | Toàn repo | Chat S004 |
+
+<a id="history"></a>
+
+## Bàn giao giữa các phiên
+
+Ghi phiên mới nhất ngay dưới mục này, trước các phiên cũ. Giữ ngắn để khi tiếp tục chỉ cần đọc bản mới nhất và các bản được tham chiếu. Nếu phiên bị gián đoạn trước khi ghi bàn giao, dựa vào task `DOING`, phần đầu sổ và thay đổi thực tế.
+
+<!-- MỐC CHÈN BÀN GIAO MỚI NHẤT -->
+
+<a id="s004"></a>
+
+### S004 · 2026-12-18T08:50+07:00 → 20:37+07:00 · L01 / T01–T05, cổng L01 `PASS`
+
+- **Phạm vi**: người dùng giao “tiếp tục L01” (hoàn tất phase L01). Có một lần compact giữa phiên; sau compact đã đọc lại sổ, PLAN L01 và CS329Z L01 từ đĩa.
+- **CS329Z**: đọc `### L01 ·` dòng 103–109 lúc 08:50 và đọc lại lúc 09:38 (sau compact). Áp dụng:
+  - Hub là dịch vụ duy nhất giữ dữ liệu, kiểm riêng được khi chưa có AI. Web chỉ gọi API.
+  - Một data root chỉ có một writer.
+  - Bộ kiểm tra không được báo thành công khi suite rỗng, test cố tình sai hoặc gate lạ.
+- **Máy / repo**: DEV (`D:\RAG-Studio-Start`). Không Git, không `.codegraph/`, không `AGENTS.md`. Laptop vào ngủ 12:11→19:42 trong lúc chờ UAC.
+- **Task**:
+  - T01, T02, T04, T05: `DONE`, bằng chứng ở từng hàng.
+  - T03: `BLOCKED` lúc 19:53 ([V05](#blockers)), rồi `DONE` lúc 20:34. Người dùng bấm UAC hai lần. Lần 3 lộ thêm một lỗi script kiểm (`.Count` trên kết quả rỗng dưới StrictMode); đã sửa và chạy nguyên văn các khối đó trên Hub console. Lần 4: `check-hub-service.ps1` exit 0, `PASS` 14/14, service thử đã gỡ sạch.
+- **Kiểm** (PowerShell 7.7.1, 19:50):
+  - `cargo build --workspace --locked`, `npm.cmd --prefix apps/web ci`, `npm.cmd --prefix apps/web run build`: đều exit 0.
+  - `verify.ps1 -Gate L01`: exit 0, `AUTO_PASS` 13/13 bước, rust 53, web 13.
+  - Verify chạy với canary=fail: exit 1 (09:35).
+  - Release build exit 0.
+  - Script cài chạy dạng bản sao không yêu cầu admin: rollback sạch.
+- **Lỗi thật bắt được**:
+  - `rustfmt` ở lần verify đầu.
+  - `cargo test` dừng sau binary lỗi đầu (thêm `--no-fail-fast`).
+  - `$LASTEXITCODE` chưa đặt trong script cài, do lần chạy admin đầu tiên phát hiện.
+  - Thứ tự ưu tiên `-f`/`-join` trong script kiểm.
+  - `(Get-HubProcesses).Count` khi rỗng, do lần chạy admin thứ 3 phát hiện.
+  - Cả năm đã sửa.
+- **Tác dụng phụ**:
+  - rustup tự cập nhật 1.29.3 → 1.29.4.
+  - Không còn service, thư mục `RAGStudio` hay listener nào sau các lần thử.
+- **Quyết định / tài liệu**:
+  - [ADR 0004](../adr/0004-hub-windows-layout.md): đề xuất, chưa duyệt.
+  - [Runbook service](../runbooks/hub-service.md).
+  - V02 bổ sung bằng ADR 0004. V05 mở lúc 19:46, đóng lúc 20:33.
+- **Cổng L01**: **`PASS`** lúc 20:34. Tự động: `verify.ps1 -Gate L01` chạy lại sau khi sửa script, exit 0 `AUTO_PASS`. Tay: trang Web từ build không cần Vite; dữ liệu cục bộ chỉ do Hub quản lý; service chạy thật `PASS` 14/14.
+- **Chưa xác minh**:
+  - Khởi động lại máy thật để thử tự khởi động. Chỉ kiểm cấu hình; thử trên H ở L15/L16.
+  - Stop khi có job ghi ở mức service. Mức `Hub::shutdown` đã thử với job 40 dòng; service dùng cùng đường dừng. Khi có job publish thật ở L03, thử lại ở mức service.
+- **Git (D07)**: sau khi chốt L01, người dùng yêu cầu push. `git init -b main`, nối lên `origin/main` (`f6c0739`), tạo các commit L00–L01 theo đơn vị logic rồi push lên `b0yblake/RAG-studio` (công khai). Đã quét: không có bí mật, email hay đường dẫn cá nhân trong file commit.
+- **Bước đầu phiên mới**: theo “Thao tác đầu tiên”. Phase tiếp theo là L02 (PLAN 424–465). **CS329Z L02 chưa đọc**: phải mở `offset=113`, `limit=7` trước khi đặt L02-T01 `DOING`.
+
+<a id="s003"></a>
+
+### S003 · 2026-12-18 (kết thúc 2026-12-18T08:46+07:00) · duyệt ADR 0001, eval-spec; quyền L01-T03
+
+- **Phạm vi**: người dùng hỏi việc tiếp theo, cấp quyền L01-T03, duyệt ADR 0001 và eval-spec. Không triển khai L01, không đổi trạng thái task hay cổng.
+- **CS329Z**: không đọc (không triển khai). **L01 vẫn chưa đọc.**
+- **Máy / repo**: DEV. Repo đã ở `D:\RAG-Studio-Start` khi phiên bắt đầu (không do Claude chuyển). Không Git, không `.codegraph/`, không `AGENTS.md`.
+- **Kiểm**: `check-ledger` exit 0 (39/39); SHA-256 manifest không đổi; `doctor.ps1 -SkipBuild` → `repo-location OK`, exit 1 chỉ vì bỏ build (`rust-build-run NOT_RUN`), không phải lỗi môi trường.
+- **Sửa file**: `docs/implementation/STATUS.md` (D05, D06, V02 `CLOSED`, V04 mới, đầu sổ, L00, L00-T03, K01, DEV); `docs/adr/0001-lan.md` (trạng thái đã duyệt, người phụ trách U1, A1, A2, mục Phê duyệt); `docs/quality/eval-spec.md` (dòng phê duyệt, U1 soạn và giữ holdout, dữ liệu giả lập). Không sửa `seed-manifest.json`.
+- **Quyết định**: D05 (cài/gỡ service Hub trên DEV cho L01-T03, loopback, không firewall, gỡ sau thử), D06 (duyệt a–g).
+- **Bước đầu phiên mới**: theo “Thao tác đầu tiên”: đọc PLAN L01 dòng 371–420 và CS329Z L01 (`offset=103`, `limit=7`), ghi “CS329Z trong phiên”, đặt L01-T01 `DOING`, tạo Cargo workspace.
+
+<a id="s002"></a>
+
+### S002 · 2026-12-18T08:32+07:00 → 08:34+07:00 · chốt cổng L00
+
+- **Phạm vi**: người dùng đã cài PowerShell 7 và yêu cầu chốt cổng L00. Không làm L01.
+- **CS329Z**: vẫn phase L00, cùng ngữ cảnh S001, mục L00 không đổi nên không đọc lại. **L01 chưa đọc.**
+- **Máy**: DEV. Không có H/A/B/C, không có kênh AI hay service.
+- **Repo**: không Git; không thay đổi file nào ngoài `docs/implementation/STATUS.md`.
+- **Lệnh** 2026-12-18T08:32:59+07:00: khối “Kiểm tra L00”, đủ 6 lệnh. `pwsh.exe -NoProfile -File .\scripts\doctor.ps1` exit 0 với PowerShell 7.7.1, `rust-build-run` OK. `check-ledger` 39/39 và `check-eval-manifest` 582/582 (SHA-256 không đổi) exit 0 dưới PS 7. Thử ngược dưới PS 7 cho kết quả giống PS 5.1: manifest 7/7, mã `PAY-40`, JSON hỏng exit 2, sổ 4/4.
+- **Cổng**: L00 `PASS`, `AUTO_PASS`; V01 `CLOSED`.
+- **Còn mở ngoài cổng**: người dùng chưa duyệt ADR 0001 / eval-spec; người phụ trách chưa chỉ định; V02 trước L01-T01; V03 trước L06; tự kiểm bộ chấm K01 ở L03-T05; 60 ca soạn từ L03.
+- **Bước đầu phiên mới**: quyết định V02 → đọc PLAN L01 (dòng 371–420) và CS329Z L01 (`offset=103`, `limit=7`) → ghi “CS329Z trong phiên” → L01-T01 `DOING` → tạo Cargo workspace. Không tạo `verify.ps1` dạng stub.
+
+<a id="s001"></a>
+
+### S001 · 2026-12-18T07:54+07:00 → 08:13+07:00 · L00 / L00-T01..T03, cổng L00
+
+- **Phạm vi**: người dùng giao triển khai L00 từ L00-T01, dừng tại cổng L00, cập nhật sổ sau mỗi task. Đã dừng đúng tại cổng; chưa động vào L01.
+- **CS329Z đã đọc**: `### L00 ·` dòng 92–99, xác minh bằng regex của CLAUDE.md (1 mục, 8 dòng). Áp dụng: T01/T02 là chuẩn bị, chỉ cần bằng chứng Rust MSVC; T03 đặc tả ca có người, kênh, thời điểm, trạng thái kho, nhóm bằng chứng (quy tắc và ngoại lệ tách nhóm), nguồn cấm, điều kiện dừng, cách chấm; bộ chấm chạy ở L03-T05 với 1 mẫu chuẩn + 3 mẫu sai. Chưa đọc CS329Z L01.
+- **Phiên sau đọc lại**: hàng “Bắt đầu lần sau”, [V01–V03](#blockers), PLAN [L00](../../PLAN.md#l00) nếu còn chốt cổng; khi sang L01 thì PLAN [L01](../../PLAN.md#l01) và CS329Z L01 dòng 103–109, [K01](../../PLAN.md#k01) cho phần bộ chấm sẽ làm ở L03.
+- **Máy**: chỉ DEV (laptop Win 11 x64, chạy trực tiếp, không LAN). Không có H/A/B/C, không localhost service, không kênh AI nào được thử.
+- **Project / revision / job**: không có. Không tiến trình nền.
+- **Repo**: không Git (`git rev-parse` exit 128), không `.codegraph/`, không `AGENTS.md`. File có sẵn trước phiên giữ nguyên: `PLAN.md`, `CLAUDE.md`, `CS329Z-PHASES.md`, `README.md`, `docs/assets/fts5-coverage.png`, `benchmarks/fts5/*`. Mới: `docs/adr/0001-lan.md`, `docs/quality/eval-spec.md`, `docs/quality/seed-manifest.json`, `scripts/doctor.ps1`, `scripts/check-ledger.ps1`, `scripts/check-eval-manifest.ps1`; sửa `docs/implementation/STATUS.md`.
+- **Đã xác minh**: check-ledger 61+10 task, 21 cổng, 14 LAN, 8 K, dòng PLAN và 21 vị trí CS329Z khớp (thử ngược bắt 4/4 lỗi). doctor: Rust 1.100.1 MSVC `cargo build --offline` + chạy chương trình exit 0; fixture PATH rỗng báo `MISSING`, vswhere giả báo `MISSING`, không đổi cấu hình máy. Manifest `seed-12`: 12 ca, 15 probe, 582/582 kiểm; mọi nhãn thỏa được bằng chính nguồn chuẩn; thử ngược bắt 7/7 lỗi và JSON hỏng. Ba script ASCII để chạy giống nhau trên PS 5.1 và 7.
+- **Lựa chọn**: D04 (nhãn trong manifest JSON khóa SHA-256, đường dẫn fixture trung tính, holdout ngoài repo). PowerShell 7 được tính là yêu cầu L00 vì khối kiểm tra L00 gọi `pwsh.exe`.
+- **Lệnh cuối** 2026-12-18T08:11+07:00: `rustc -vV`, `cargo --version`, `npm.cmd --version` exit 0; `pwsh.exe -NoProfile -File .\scripts\doctor.ps1` CommandNotFound; doctor qua `powershell.exe` exit 1 chỉ vì `powershell-7`; `check-ledger` exit 0; `check-eval-manifest` exit 0.
+- **Sai sót đã sửa trong phiên**: các mốc thời gian 08:12/08:20/08:45 ghi trước khi đối chiếu đồng hồ là ước lượng; đã thay bằng mốc dựng lại từ thời gian ghi file (07:56, 08:02, 08:11). Mốc trung gian có sai số vài phút.
+- **Chưa chạy**: doctor dưới PowerShell 7; tự kiểm bộ chấm K01 (L03-T05); 60 ca riêng (mới có kế hoạch). Người phụ trách ở ADR 0001 chưa chỉ định.
+- **Cổng**: L00 `BLOCKED` chỉ bởi V01. Không ảnh hưởng task khác.
+- **Bước đầu phiên mới**: người dùng cài PowerShell 7 (ví dụ `winget install --id Microsoft.PowerShell --source winget`), mở terminal mới, chạy `pwsh.exe -NoProfile -File .\scripts\doctor.ps1` → mong đợi `RESULT PASS`, exit 0; chạy lại khối Kiểm tra L00 và `pwsh.exe -NoProfile -File .\scripts\check-ledger.ps1`; ghi cổng L00 `PASS`, đóng V01. Sau đó quyết định V02 rồi mới bắt đầu L01-T01.
+
+### Mẫu cho một lần bàn giao
+
+Sao chép phần trong khối dưới, thay chỗ trống bằng dữ liệu thực rồi cập nhật “Bắt đầu lần sau”. Đây là mẫu, chưa phải một phiên đã chạy.
+
+```markdown
+### Sxxx · ngày giờ kèm múi giờ · phase / task
+
+- Phạm vi và điểm dừng người dùng yêu cầu
+- Mục CS329Z đã đọc trong phiên, mã task hoặc cổng, nguyên tắc đã áp dụng và phép kiểm tương ứng. Ghi rõ nếu chưa đọc được
+- Phase sẽ tiếp tục và tiêu đề cần mở lại trong PLAN.md, CS329Z-PHASES.md cùng tiêu chí K cần xem
+- Máy H/A/B, vai trò, build và kênh đã thử. Phân biệt localhost với LAN thật
+- Project giả, revision, snapshot, job còn chạy, thời gian cập nhật, kiểm tra sau thu hồi
+- Repo, branch, HEAD, file có sẵn trước phiên và thay đổi chưa commit
+- Việc đã xác minh, file hoặc symbol quan trọng, lựa chọn và lý do
+- Lệnh hoặc thao tác vừa chạy, mã thoát, số test đạt / lỗi / bỏ qua, môi trường, run ID
+- Bước chưa chạy, lỗi gần nhất, kết quả mong đợi và thực tế, mã vướng mắc
+- Cổng phase, kiểm thử tay còn thiếu, tác động đến task khác
+- Tiến trình hoặc job còn chạy, cách xác minh trước khi thử lại
+- Bước đầu phiên mới, ID, file cần đọc, lệnh tái hiện và tiêu chí hoàn tất
+```
