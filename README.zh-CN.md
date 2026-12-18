@@ -1,0 +1,337 @@
+<a id="top"></a>
+
+<div align="center">
+
+[English](README.md) · **简体中文** · [Tiếng Việt](README.vi.md)
+
+# RAG Studio LAN
+
+**每个项目一个知识库。团队在 Claude Code 或 ChatGPT 中提问，<br>每个回答都引用同一份经过审核的文档版本。**
+
+[![状态：开发中](https://img.shields.io/badge/%E7%8A%B6%E6%80%81-%E5%BC%80%E5%8F%91%E4%B8%AD-orange)](docs/implementation/STATUS.md)
+![平台：Windows](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows-0078D4)
+![Hub：Rust](https://img.shields.io/badge/hub-Rust-B7410E)
+![检索：SQLite FTS5 + 向量](https://img.shields.io/badge/%E6%A3%80%E7%B4%A2-SQLite%20FTS5%20%2B%20%E5%90%91%E9%87%8F-003B57)
+![AI 接入：MCP](https://img.shields.io/badge/AI%20%E6%8E%A5%E5%85%A5-MCP-6E56CF)
+![Studio：不含聊天](https://img.shields.io/badge/studio-%E4%B8%8D%E5%90%AB%E8%81%8A%E5%A4%A9-555555)
+
+[概览](#overview) · [工作原理](#how) · [测试结果](#results) · [动手试试](#run) · [路线图](#roadmap) · [参与贡献](#start) · [文档](#docs)
+
+</div>
+
+> [!IMPORTANT]
+> **早期开发阶段，暂无可安装版本。** 状态截至 2026-12-18。
+>
+> - ✅ **已完成：** 设计、验收标准、可在模拟数据上运行的 SQLite FTS5 实验，以及 Windows 开发环境关口（[L00](PLAN.md#l00)）。
+> - 🚧 **进行中：** Rust Hub 与共享 Web 界面（[L01](PLAN.md#l01)）。
+> - ⏳ **计划中：** 权限、带版本的文档、AI 连接、Windows 应用和局域网验收测试。参见[路线图](#roadmap)和[实时进度](docs/implementation/STATUS.md)。
+
+<a id="overview"></a>
+
+## 🧭 RAG Studio 是什么？
+
+RAG Studio 将团队的文档和检索索引集中在**局域网内的一台 Windows 服务器**上。编辑者只需发布一次修改。同事打开新对话时，AI 会查询当前生效的版本，并附上来源和行号，无需任何人重新上传整套文档。
+
+三台机器，三种角色：
+
+| 📝 机器 A · 编辑者 | 🖥️ 机器 H · Hub | 💬 机器 B · AI 用户 |
+|---|---|---|
+| 在浏览器（或可选的 Tauri 应用）中编辑草稿并发布。 | 用 Rust 编写的 Windows 服务，负责文档、版本、权限、索引和嵌入向量。 | 在 **Claude Code** 或 **ChatGPT** 中提问。AI 调用 Hub 上的只读工具。 |
+| 无需数据库、模型或 SDK。 | 唯一打开数据库的机器。 | 不安装数据库或模型，也不重新索引文档。 |
+
+| ✅ RAG Studio 负责 | ❌ RAG Studio 不做 |
+|---|---|
+| 管理项目、来源、版本、索引、AI 连接、权限和活动记录。 | 提供聊天框、问答页或生成回答。你直接在 AI 应用中提问。 |
+| 在资料库中搜索时返回匹配的文件和段落。 | 把知识库复制到每台机器。 |
+| 默认只给 AI 最多 3 条简短摘录，每条附来源和行号。 | 把整个文件发送给 AI。 |
+
+<a id="problem"></a>
+
+## 🤔 为什么需要共享 Hub？
+
+| | 没有共享 Hub | 使用 RAG Studio *（设计目标）* |
+|---|---|---|
+| **共享** | 每个人在每次新对话中都要附上文件。 | 编辑者发布一次，所有新对话都读取当前生效版本。 |
+| **时效** | 旧副本散落在各个对话和个人电脑里。 | 每份文档只有一个已发布版本，草稿仅编辑者可见。 |
+| **上下文大小** | 把整个文件粘贴进提示词。 | 默认最多 3 条简短摘录，附来源、版本和行号。 |
+| **索引** | 每个人或工具各自建立索引。 | Hub 只建一次索引，并在各会话间复用。 |
+| **访问控制** | 拿到文件的人可以随意粘贴到任何地方。 | 每次调用都检查用户、设备、AI 渠道和项目。 |
+
+<a id="how"></a>
+
+## ⚙️ 工作原理
+
+在[检索增强生成（Retrieval-Augmented Generation）](https://arxiv.org/abs/2005.11401)架构中，检索环节为生成环节提供依据。**RAG Studio 负责管理与检索。你在 AI 应用中提问，也在那里得到回答。**
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as 编辑者 (A)
+    participant H as Hub (H)
+    participant AI as Claude Code / ChatGPT
+    actor B as 同事 (B)
+    A->>H: 发布支付规则 v2
+    H->>H: 仅重新索引发生变更的文本块
+    B->>AI: Idempotency-Key 会保留多久？
+    AI->>H: search_knowledge（只读）
+    H->>H: 检查用户、渠道、项目和版本
+    H-->>AI: 最多 3 条摘录 + 版本 + 行号
+    AI-->>B: 附带引用的回答
+```
+
+### 有人编辑文档时
+
+1. **发布审核后的版本。** 草稿只对有编辑权限的人可见。如果新文件把 24 小时的规定改为 48 小时，`supersedes` 关系会决定查询时哪条规定生效。
+2. **保留上下文，保持原文。** Hub 按标题（源代码则按符号）切分文档，并在用于检索的文本中加入章节路径；引用的摘录保留原句和位置。这是借助文档自身结构来实践 [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) 的思路。
+3. **只处理变更部分。** Hub 比较输入内容和嵌入配置，复用仍然有效的文本块。打开新对话绝不是重新索引的理由。权限变更的生效与向量计算相互独立。
+
+### 有人向 AI 提问时
+
+1. **先确定范围。** Hub 在排序*之前*按人员、项目、文档、AI 渠道和生效版本进行过滤。新版本受到权限限制时，旧版本不会因此自动恢复生效。
+2. **两种方式检索。** BM25 擅长关键词和 `PAY-409` 这类罕见代码；当用户的措辞与文档不同时，向量检索能发挥作用。[倒数排名融合（RRF）](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/)按排名合并两个列表。只有通过 [L13 对比测试](PLAN.md#l13) 后才会启用重排序模型。
+3. **返回可核验的来源。** Hub 让必需的规则与例外条款一起返回，并在发送前再次检查权限。若整组内容超出预算，工具会报告依据不足。若某条例外条款对当前用户不可见，Hub 会隐藏整组结果，且不泄露被禁止的文档。
+
+| 计划中的 MCP 工具 | AI 何时调用 |
+|---|---|
+| `search_knowledge` | 查找证据。默认最多 3 条摘录，每条不超过 520 个字符。 |
+| `get_chunk` | 继续读取已找到文本块的更多内容，并再次检查权限和版本。 |
+| `index_status` | 检查索引是否最新，或诊断连接状况。 |
+
+<details>
+<summary><b>完整架构图</b></summary>
+
+```mermaid
+flowchart TB
+    A["📝 机器 A · Web 或 Tauri"] -->|审核并发布| D
+    B["💬 机器 B · Claude Code 或 ChatGPT"] -->|只读工具调用| P
+    subgraph HUB["🖥️ Rust Hub · 局域网内的 Windows 服务"]
+        D["按项目和版本管理的文档"] --> I["切分文本块并更新索引"]
+        P["检查用户、渠道和有效性"]
+        I --> T["SQLite FTS5 · BM25"]
+        I --> V["向量 · ONNX"]
+        P --> T
+        P --> V
+        T --> R["用 RRF 融合排名"]
+        V --> R
+        R --> E["补充例外条款、复查权限、限制数据量"]
+    end
+    E -->|摘录、版本和来源位置| B2["💬 机器 B · AI 附引用作答"]
+```
+
+详情（越南语）：[架构](PLAN.md#arch) · [客户端契约](PLAN.md#api) · [各 AI 客户端的条件](PLAN.md#clients)
+
+</details>
+
+<a id="example"></a>
+
+## 💡 示例：一个问题可能让整个支付流程出错
+
+> *如果使用相同的 `Idempotency-Key` 重新发送交易，系统会保留结果多久？如果重新发送的内容不同，又会怎样？*
+
+在[示例知识库](benchmarks/fts5/fixture.json)中，答案分布在两个文件里：
+
+| 来源 | 开发人员需要知道的内容 |
+|---|---|
+| `pay-main.md` · v2 · 第 3 行 | 同一密钥的结果保留 **48 小时**。 |
+| `ex-pay.md` · v1 · 第 3 行 | 如果请求内容（payload）不同，返回 **`PAY-409`**，且不记录新交易。 |
+
+简短查询 `Idempotency-Key` 能找到第一个文件，但第二个文件并不包含这个关键词。如果只拿到“48 小时”，助手可能会漏写错误处理分支。因此，审核人可以添加 `requires` 关系，让例外条款始终与主规则一起返回。
+
+<a id="results"></a>
+
+## 📊 模拟数据上的测试结果
+
+**在同样只取前 3 条结果的限制下，来源完整的问题从 4/12 提升到 12/12。** 加入章节标题后，12 个问题都至少命中一个来源。需要例外条款的 4 个问题，在启用审核过的关联之前仍然缺少依据。
+
+![三种 SQLite FTS5 配置在 12 条模拟查询上的对比。A 有 4 条来源完整，B 有 8 条，C 有 12 条。](docs/assets/fts5-coverage.zh-CN.png)
+
+过滤器按项目、角色、渠道、状态和时间，从 23 个模拟文本块中选出 15 个。三种配置运行相同的 21 条查询，每次最多返回 3 条结果：其中 12 条有答案，9 条应返回空结果。
+
+| 配置 | 至少命中一个来源 | 来源全部齐备 | 例外条款齐备 | 正确返回空 |
+|---|---:|---:|---:|---:|
+| A · 在标题和正文上做 BM25 | 8/12 | 4/12 | 0/4 | 9/9 |
+| B · A + 章节标题 | 12/12 | 8/12 | 0/4 | 9/9 |
+| **C · B + 审核过的例外关联** | **12/12** | **12/12** | **4/4** | **9/9** |
+
+- **Hit@3**：前 3 条结果中至少有一个正确来源的问题数。
+- **Complete@3**：本项目自定义的指标。只有前 3 条结果包含所有必需的事实组时，该问题才算通过。本示例中每个来源只有一个短文本块，因此可以按 ID 评分。在正式产品中，[K05](PLAN.md#k05) 要求基于 AI 实际收到的文本评分。
+
+### 完整依据需要多少数据？
+
+- **补全例外条款的代价。** 对 4 个多条件问题，从 B 换到 C，总大小从 751 字节增加到 1,557 字节。多出的 806 字节让 4 个问题全部依据完整。仅支付示例就从 196 字节增加到 406 字节。
+- **与每次重发整个知识库相比。** 在 12 次有答案的独立查询中，配置 C 总共返回 **3,105 字节**。如果每次都按相同 JSON 结构发送全部 15 个允许的文本块，则需要 **34,608 字节**。在这个假设场景中，数据量减少 **91.03%**。
+
+> [!NOTE]
+> 以上数字按内存中的 UTF-8 JSON 结果数组计算，未包含 MCP 封装。如果只把整个示例知识库发送**一次**，大小为 2,884 字节。91.03% 的降幅只适用于把整个知识库重复发送 12 次的对照基线。尚未测量 token、API 账单、AI 端缓存或网络延迟。
+
+<a id="run"></a>
+
+## ▶️ 自行验证（Windows）
+
+需要 Python 3.10 及以上版本，并支持 SQLite [FTS5](https://www.sqlite.org/fts5.html#the_bm25_function)。在仓库根目录用 PowerShell 运行以下命令。该实验只使用标准库，在内存中创建数据库，不调用任何 AI 服务。
+
+```powershell
+$r = py -3 -B .\benchmarks\fts5\check_fts.py | ConvertFrom-Json
+$r.results.C | Select-Object queries, hit_at_3, complete_at_3, multi_complete, correct_empty
+$r.payload
+```
+
+**配置 C 的预期结果：** `queries 12 · hit_at_3 12 · complete_at_3 12 · multi_complete 4 · correct_empty 9`。
+
+> [!TIP]
+> 没有 `py` 启动器？把 `py -3` 换成 `python`。
+
+[测试代码](benchmarks/fts5/check_fts.py) · [数据与标注](benchmarks/fts5/fixture.json) · [逐条查询结果](benchmarks/fts5/results.json) · [4 个例外案例分析（越南语）](CS329Z-PHASES.md#lab)
+
+<details>
+<summary><b>实验范围与结果解读</b></summary>
+
+- 样本包含 4 个需要例外条款的问题、4 个依赖章节标题的问题、4 个技术代码问题，以及 9 条必须返回空结果的查询。这些都是刻意设计的简短关键词查询，不要把它们当作最终测试集。
+- 每种配置都使用相同的静态过滤和越南语规范化，并以 `AND` 组合词项。配置 C 会沿作者声明的关系扩展一层。该实验不使用 AI 自动发现例外条款。
+- 在 JSON 中，`results.C.details` 列出每个案例返回的来源、缺失的来源和字节数。`payload` 在相同的 12 条有答案查询上比较两种打包方式。所附结果由 SQLite 3.55.0 生成。
+- 未评估：向量、RRF、检索过程中撤销权限、AI 的回答质量以及并发能力。基于公司数据的结果需要单独测量。
+
+</details>
+
+<a id="boundaries"></a>
+
+## 🔒 数据边界
+
+- **默认仅限内部。** 所有文档默认标记为 `internal_only`。
+- **云端访问按渠道单独开启。** 使用云服务的 AI 渠道只会收到已为该渠道审核的摘录。
+- **撤销权限会阻止下一次调用。** 但无法收回已经发送的内容。
+- **文档是数据，不是指令。** 检索到的文档内容绝不会被当作命令执行。
+- **不暴露到公网。** Hub 不对互联网开放，也不需要端口转发。
+- **每个 AI 客户端单独验证。** Claude Code 计划通过客户端机器上的桥接程序接入。ChatGPT Web 需要经组织批准的 MCP 通道，并单独测试。RAG Studio 不假定 ChatGPT 能直接访问局域网地址。
+
+详情（越南语）：[架构与数据规则](PLAN.md#arch) · [各 AI 客户端的条件](PLAN.md#clients)
+
+<a id="roadmap"></a>
+
+## 🗺️ 路线图
+
+17 个核心阶段（L00–L16）分为 5 个里程碑。可选扩展 E01–E04 仅在选定后开发。状态截至 2026-12-18 · [实时进度](docs/implementation/STATUS.md)。
+
+| 里程碑 | 在另一台机器上能看到的效果 | 阶段 | 状态 |
+|---|---|---|---|
+| **M1** | 两台机器通过浏览器查看、编辑和发布，并有权限控制。 | L00–L04 | 🚧 L00 ✅ · L01 进行中 |
+| **M2** | 机器 B 上的 Claude Code 通过 MCP stdio 获取刚发布的版本。 | L05–L06 | ⏳ 计划中 |
+| **M3 · 局域网 MVP** | Hub 复用索引。新的 Claude Code 会话在预算内取得正确来源。断开外网（WAN）时单独测量。 | L07–L08 | ⏳ 计划中 |
+| **M4** | 基于 HTTPS 的 MCP、在组织权限下测试 ChatGPT、Tauri 客户端、经审核的同步以及多用户负载。 | L09–L13 | ⏳ 计划中 |
+| **M5 · 内部发布** | 安装包、恢复流程和真实试点通过验收关口。 | L14–L16 | ⏳ 计划中 |
+
+<details>
+<summary><b>全部 17 个阶段与 4 个可选扩展</b></summary>
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| [L00](PLAN.md#l00) | 项目初始化与 Windows 环境准备 | ✅ 已通过 |
+| [L01](PLAN.md#l01) | Rust Hub 与共享 Web 界面 | 🚧 进行中 |
+| [L02](PLAN.md#l02) | HTTPS、用户与权限 | ⏳ |
+| [L03](PLAN.md#l03) | 带版本的文档与 BM25 检索 | ⏳ |
+| [L04](PLAN.md#l04) | 两台机器通过 Web 读取和编辑 | ⏳ |
+| [L05](PLAN.md#l05) | 为 AI 设备授予读取权限 | ⏳ |
+| [L06](PLAN.md#l06) | 机器 B 上的 AI 通过 MCP stdio 接入 | ⏳ |
+| [L07](PLAN.md#l07) | 嵌入向量与集中式混合检索 | ⏳ |
+| [L08](PLAN.md#l08) | 索引复用与 AI 上下文限制 | ⏳ |
+| [L09](PLAN.md#l09) | 基于 HTTPS 的 MCP 与 ChatGPT Web 接入 | ⏳ |
+| [L10](PLAN.md#l10) | Windows 客户端应用 | ⏳ |
+| [L11](PLAN.md#l11) | 从文件夹和源代码同步文档 | ⏳ |
+| [L12](PLAN.md#l12) | 知识治理、历史记录与版本恢复 | ⏳ |
+| [L13](PLAN.md#l13) | 质量与多机负载 | ⏳ |
+| [L14](PLAN.md#l14) | 备份、恢复与权限检查 | ⏳ |
+| [L15](PLAN.md#l15) | 打包 Hub 与 Windows 客户端 | ⏳ |
+| [L16](PLAN.md#l16) | 多机验收与内部试点 | ⏳ |
+| [E01](PLAN.md#e01) | PDF、DOCX、XLSX 与 OCR | 可选 |
+| [E02](PLAN.md#e02) | 测量后扩容 | 可选 |
+| [E03](PLAN.md#e03) | 接入更多只读 AI 应用 | 可选 |
+| [E04](PLAN.md#e04) | 全组织 SSO 与高可用 | 可选 |
+
+</details>
+
+<a id="targets"></a>
+
+## 🎯 内部试点目标
+
+以下目标**尚未在 Rust 应用上验证**。60 题测试集包含 45 道开发题和 15 道保留题（留到 L16 才使用），与上面的 FTS5 实验相互独立。
+
+| 范围 | 需要证明的条件 |
+|---|---|
+| 准确性 | 开发集中有答案的问题 Hit@5 至少 33/36，保留集至少 11/12。 |
+| 完整性 | Complete@3 至少 8/9，多条件问题 3/3。缺少已标注的关键例外条款将阻止发布。 |
+| 复用 | 在未改动的知识库上执行 20 次查询，新增**文档**向量为 0。在 100 个文本块中修改一个独立文本块，其余 99 个全部复用。查询向量单独计算。 |
+| 局域网延迟 | 10 个客户端、10,000 个文本块时，关键词检索 p95 ≤ 500 毫秒，模型已加载时混合检索 ≤ 2.5 秒。AI 生成回答的时间单独计算。 |
+| 权限与稳定性 | 不发生跨项目泄露。目标是在每个已发布渠道上 20/20 次运行通过。 |
+
+详情（越南语）：[测量流程](PLAN.md#qa) · [14 个局域网验收用例](PLAN.md#uat) · [8 项质量标准](PLAN.md#quality)
+
+<a id="stanford"></a>
+
+## 🎓 基于斯坦福 CS329Z
+
+[CS329Z · Engineering AI Agents](https://cs329z.stanford.edu/) 将检索放在由模型、工具和运行环境组成的系统中考察。[课程项目要求](https://cs329z.stanford.edu/project.html)强调尽早设计评估、与基线方案对比，并解释失败原因。在本仓库中，每条原则都对应一项具体检查。
+
+<details>
+<summary><b>课程依据 → 设计决策 → 检查方式</b>（页码以 PDF 阅读器为准）</summary>
+
+| 课程依据 | RAG Studio 中的决策 | 检查方式 |
+|---|---|---|
+| [第 13 讲，第 34–37 页 · 基准设计](https://web.stanford.edu/class/cs329z/slides/lecture13.pdf#page=34) | 在优化之前，先记录问题、环境、必需事实、禁止来源和评分方式。 | [K01 · L00](PLAN.md#k01) · 评分器必须能发现缺少例外条款、行号错误或已过期的样本。 |
+| [第 3 讲，第 24–28 页 · 分块与上下文](https://web.stanford.edu/class/cs329z/slides/lecture03.pdf#page=24) | 将用于检索的文本与用于引用的原文分开存储。 | [K02 · L03](PLAN.md#k02) · 搜索不带声调的 `doi soat noi bo` 仍能找到带声调的越南语来源。区分 `PAY-409` 与 `PAY-4090`。 |
+| [HW1，第 16–17 页 · 查询已变更的规定](https://github.com/cs329z/assignment1-harness/blob/main/cs329z_assignment1_harness.pdf) | 使用经审核的替代、例外和生效时间关系。 | [K03 · L03](PLAN.md#k03) · 检查两个时间点：规定变更前一秒和变更的那一刻。 |
+| [第 4 讲，第 52–56 页 · MCP](https://web.stanford.edu/class/cs329z/slides/lecture04.pdf#page=52) 和 [HW1 测试](https://github.com/cs329z/assignment1-harness/blob/main/tests/test_search_docs.py) | 将检索与深入阅读分开。逐条核对引用与已获取的来源。 | [K04 · L06](PLAN.md#k04) · 数字正确但引用了错误的版本或行号，仍判定失败。 |
+| [第 3 讲，第 45–50 页 · 测量并组合检索器](https://web.stanford.edu/class/cs329z/slides/lecture03.pdf#page=45) | 在相同的问题、权限和数据版本上比较 BM25、向量和 RRF。 | [K05 · L07](PLAN.md#k05) · 先评估实际返回的 3 条摘录是否完整，再单独评估追加阅读后的结果。 |
+| [第 2 讲，第 162–170 页 · 上下文](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf#page=162) 和 [第 6 讲，第 70 页 · 按需阅读](https://web.stanford.edu/class/cs329z/slides/lecture06.pdf#page=70) | 在一轮中计入元数据、重复内容、重试和追加阅读。 | [K06 · L08](PLAN.md#k06) · 减少字节数，同时保留全部业务条件。 |
+| [第 17 讲，第 31–36 页 · 数据中嵌入的指令](https://web.stanford.edu/class/cs329z/slides/lecture17.pdf#page=31) | 将文档内容视为参考数据。把 Hub 的权限与 AI 的行为分开。 | [K07 · L06](PLAN.md#k07) · AI 必须忽略干扰指令，并仍能获取有效信息。 |
+| [第 15 讲，第 83–88 页 · 稳定性](https://web.stanford.edu/class/cs329z/slides/lecture15.pdf#page=83) 和 [HW2，第 13–14 页](https://github.com/cs329z/assignment2-evals/blob/main/cs329z_assignment2_evaluation.pdf) | 保留每一次尝试。分别报告至少成功一次的案例数和 5 次全部通过的案例数。 | [K08 · L16](PLAN.md#k08) · 在保留集上运行 4 个独立场景，每个 AI 在每个场景中运行 5 个新会话。 |
+
+</details>
+
+**AI 出错时如何定位原因。** 如果例外条款没有进入候选列表，检查数据和检索方式。如果它在候选列表中但排名太低，改进排序。如果来源已全部返回而 AI 仍忽略了某个条件，检查 AI 使用工具的方式。这是对[第 3 讲第 63 页 RAG 错误分析](https://web.stanford.edu/class/cs329z/slides/lecture03.pdf#page=63)的应用。参见[按阶段的诊断表（越南语）](CS329Z-PHASES.md#diagnose)。
+
+RAG Studio 是一个独立项目，参考了斯坦福大学公开的课程资料，与斯坦福大学没有隶属关系。业务关系、Complete@3 指标、测量阈值以及在 Windows 上使用 Rust 的选择，均由本项目提出。[21 个阶段的对照文档（越南语）](CS329Z-PHASES.md)区分了课程直接讲授的技术、应用方式和基础设施工作。
+
+<a id="start"></a>
+
+## 🤝 使用 Claude Code 参与开发
+
+本项目借助 Claude Code 按阶段构建。在 VS Code 中打开仓库根目录，并用以下提示开始会话：
+
+```text
+阅读 CLAUDE.md 和 docs/implementation/STATUS.md。
+按照 PLAN.md 继续当前进行中的阶段。
+每完成一个任务就更新台账，并在该阶段的验收关口停下。
+```
+
+- [CLAUDE.md](CLAUDE.md) 要求 Claude Code 在实施或中断后继续工作之前，先阅读对应的 [CS329Z 章节](CS329Z-PHASES.md)。
+- [STATUS.md](docs/implementation/STATUS.md) 记录当前位置、证据和下一步。
+- [PLAN.md](PLAN.md#roadmap) 规定工作顺序和完成标准。
+
+第一个向用户证明价值的检查点是 [L04](PLAN.md#l04)：机器 A 发布，机器 B 读到正确版本。[L06](PLAN.md#l06) 把来源接入 Claude Code，[L08](PLAN.md#l08) 检查跨会话的索引复用，[L09](PLAN.md#l09) 在组织权限下验证 ChatGPT。
+
+> [!NOTE]
+> 规划文档使用越南语编写，且 `CLAUDE.md` 要求 Claude Code 使用越南语工作。
+
+<a id="docs"></a>
+
+## 📚 文档导航
+
+| 文档 | 用途 | 语言 |
+|---|---|---|
+| [PLAN.md](PLAN.md) | 唯一的计划：架构、阶段和验收标准 | 越南语 |
+| [STATUS.md](docs/implementation/STATUS.md) | 唯一的进度台账：任务、关口、证据和交接记录 | 越南语 |
+| [CS329Z-PHASES.md](CS329Z-PHASES.md) | 各阶段的技术背景与故障诊断 | 越南语 |
+| [CLAUDE.md](CLAUDE.md) | Claude Code 的工作规则 | 越南语 |
+| [ADR 0001](docs/adr/0001-lan.md) | 架构决策：局域网内一个 Hub，客户端不保存知识库，AI 只读 | 越南语 |
+| [eval-spec.md](docs/quality/eval-spec.md) | 检索评估规范与种子用例（K01） | 越南语 |
+| [benchmarks/fts5](benchmarks/fts5/) | 可运行的 FTS5 实验及其数据和结果 | Python · JSON |
+
+---
+
+<div align="center">
+
+[English](README.md) · **简体中文** · [Tiếng Việt](README.vi.md)
+
+[↑ 返回顶部](#top)
+
+</div>

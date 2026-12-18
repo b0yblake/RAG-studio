@@ -1,0 +1,334 @@
+<a id="top"></a>
+
+<div align="center">
+
+[English](README.md) · [简体中文](README.zh-CN.md) · **Tiếng Việt**
+
+# RAG Studio LAN
+
+**Một kho tri thức cho mỗi dự án. Cả đội hỏi trong Claude Code hoặc ChatGPT<br>và tra cùng phiên bản tài liệu đã được duyệt.**
+
+[![Trạng thái: đang phát triển](https://img.shields.io/badge/tr%E1%BA%A1ng%20th%C3%A1i-%C4%91ang%20ph%C3%A1t%20tri%E1%BB%83n-orange)](docs/implementation/STATUS.md)
+![Nền tảng: Windows](https://img.shields.io/badge/n%E1%BB%81n%20t%E1%BA%A3ng-Windows-0078D4)
+![Hub: Rust](https://img.shields.io/badge/hub-Rust-B7410E)
+![Tìm kiếm: SQLite FTS5 + vector](https://img.shields.io/badge/t%C3%ACm%20ki%E1%BA%BFm-SQLite%20FTS5%20%2B%20vector-003B57)
+![Kết nối AI: MCP](https://img.shields.io/badge/k%E1%BA%BFt%20n%E1%BB%91i%20AI-MCP-6E56CF)
+![Studio: không chat](https://img.shields.io/badge/studio-kh%C3%B4ng%20chat-555555)
+
+[Tổng quan](#overview) · [Cách hoạt động](#how) · [Kết quả đo](#results) · [Chạy thử](#run) · [Lộ trình](#roadmap) · [Đóng góp](#start) · [Tài liệu](#docs)
+
+</div>
+
+> [!IMPORTANT]
+> **Đang phát triển, chưa có bản cài đặt.** Trạng thái ngày 2026-12-18.
+>
+> - ✅ **Đã có:** thiết kế, tiêu chí nghiệm thu, phép thử SQLite FTS5 chạy được trên dữ liệu giả lập và cổng môi trường Windows ([L00](PLAN.md#l00)).
+> - 🚧 **Đang làm:** Hub Rust và giao diện Web dùng chung ([L01](PLAN.md#l01)).
+> - ⏳ **Trong kế hoạch:** phân quyền, tài liệu có phiên bản, kết nối AI, ứng dụng Windows và kiểm thử LAN. Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
+
+<a id="overview"></a>
+
+## 🧭 RAG Studio là gì?
+
+RAG Studio tập trung tài liệu và chỉ mục trên **một máy chủ Windows trong mạng nội bộ**. Người biên tập chỉ cần công bố thay đổi một lần. Khi đồng nghiệp mở phiên chat mới, AI tra phiên bản đang có hiệu lực, kèm nguồn và số dòng, mà không ai phải đính kèm lại cả bộ tài liệu.
+
+Ba máy, ba vai trò:
+
+| 📝 Máy A · Người biên tập | 🖥️ Máy H · Hub | 💬 Máy B · Người dùng AI |
+|---|---|---|
+| Sửa nháp và công bố trên trình duyệt, hoặc ứng dụng Tauri tùy chọn. | Windows Service viết bằng Rust, giữ tài liệu, phiên bản, quyền, chỉ mục và embedding. | Hỏi trong **Claude Code** hoặc **ChatGPT**. AI gọi công cụ chỉ đọc trên Hub. |
+| Không cần DB, model hay SDK. | Máy duy nhất mở cơ sở dữ liệu. | Không cài DB, model và không lập chỉ mục lại tài liệu. |
+
+| ✅ RAG Studio làm | ❌ RAG Studio không làm |
+|---|---|
+| Quản lý project, nguồn, phiên bản, chỉ mục, kết nối AI, quyền và hoạt động. | Có ô chat, mục Hỏi đáp hay tự sinh câu trả lời. Bạn hỏi ngay trong ứng dụng AI. |
+| Trả file và đoạn khớp khi tìm trong thư viện. | Sao chép kho tri thức xuống từng máy. |
+| Mặc định đưa AI tối đa 3 trích đoạn ngắn, mỗi đoạn kèm nguồn và dòng. | Gửi cả file cho AI. |
+
+<a id="problem"></a>
+
+## 🤔 Vì sao cần một Hub dùng chung?
+
+| | Khi không có Hub | Với RAG Studio *(theo thiết kế)* |
+|---|---|---|
+| **Chia sẻ** | Mỗi người đính kèm file vào từng phiên chat mới. | Người biên tập công bố một lần. Mọi phiên chat mới đọc bản đang hiệu lực. |
+| **Độ mới** | Bản cũ nằm rải rác trong các phiên chat và máy cá nhân. | Mỗi tài liệu có một bản published. Nháp chỉ người biên tập thấy. |
+| **Lượng ngữ cảnh** | Dán cả file vào prompt. | Mặc định tối đa 3 trích đoạn ngắn, kèm nguồn, phiên bản và dòng. |
+| **Lập chỉ mục** | Mỗi người hoặc công cụ tự lập chỉ mục riêng. | Hub lập chỉ mục một lần và dùng lại giữa các phiên. |
+| **Quyền truy cập** | Ai có file đều dán được đi bất cứ đâu. | Người dùng, thiết bị, kênh AI và project được kiểm ở mỗi lần gọi. |
+
+<a id="how"></a>
+
+## ⚙️ Cách hoạt động
+
+Trong kiến trúc [Retrieval-Augmented Generation](https://arxiv.org/abs/2005.11401), khâu truy xuất cung cấp căn cứ cho khâu sinh câu trả lời. **RAG Studio đảm nhiệm việc quản lý và truy xuất. Người dùng hỏi và nhận câu trả lời ngay trong ứng dụng AI.**
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Người biên tập (A)
+    participant H as Hub (H)
+    participant AI as Claude Code / ChatGPT
+    actor B as Đồng nghiệp (B)
+    A->>H: Công bố v2 của quy định thanh toán
+    H->>H: Chỉ lập chỉ mục lại các đoạn thay đổi
+    B->>AI: Idempotency-Key được giữ bao lâu?
+    AI->>H: search_knowledge (chỉ đọc)
+    H->>H: Kiểm người dùng, kênh, project và phiên bản
+    H-->>AI: Tối đa 3 trích đoạn + phiên bản + dòng
+    AI-->>B: Trả lời kèm trích dẫn
+```
+
+### Khi một người sửa tài liệu
+
+1. **Công bố bản chuẩn.** Nháp vẫn chỉ dành cho người có quyền biên tập. Nếu tệp mới thay quy định 24 giờ bằng 48 giờ, quan hệ `supersedes` xác định quy định nào có hiệu lực tại thời điểm tra cứu.
+2. **Giữ ngữ cảnh, bảo toàn nguyên văn.** Hub chia theo đề mục hoặc ký hiệu trong mã nguồn. Nội dung dùng để tìm có thêm đường dẫn mục. Phần trích dẫn giữ nguyên câu gốc và vị trí. Cách làm này vận dụng ý tưởng [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) bằng cấu trúc tài liệu sẵn có.
+3. **Chỉ xử lý phần thay đổi.** Hub so sánh nội dung đầu vào và cấu hình tạo vector để dùng lại những đoạn còn hợp lệ. Mở phiên chat mới không phải lý do lập chỉ mục lại tài liệu. Việc đổi quyền có hiệu lực độc lập với việc tính vector.
+
+### Khi một người khác hỏi AI
+
+1. **Xác định phạm vi trước.** Hub lọc theo người, project, tài liệu, kênh AI và bản có hiệu lực *trước khi* xếp hạng. Một bản mới bị giới hạn quyền không khiến bản cũ tự có hiệu lực trở lại.
+2. **Tìm bằng hai cách.** BM25 ưu tiên từ khóa và mã hiếm như `PAY-409`. Vector giúp tìm khi người dùng diễn đạt khác tài liệu. [Reciprocal Rank Fusion](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/) gộp hai danh sách theo thứ hạng. Chỉ bật mô hình xếp hạng lại nếu vượt [phép so sánh ở L13](PLAN.md#l13).
+3. **Trả nguồn có thể kiểm chứng.** Hub giữ quy tắc và ngoại lệ bắt buộc đi cùng nhau, kiểm lại quyền trước khi gửi. Nếu cả nhóm vượt ngân sách, công cụ báo thiếu căn cứ. Khi một ngoại lệ bị cấm, Hub ẩn cả nhóm và không tiết lộ tài liệu bị cấm.
+
+| Công cụ MCP dự kiến | Khi AI cần gọi |
+|---|---|
+| `search_knowledge` | Tìm bằng chứng. Mặc định tối đa 3 trích đoạn, mỗi đoạn tối đa 520 ký tự. |
+| `get_chunk` | Đọc tiếp một phần của đoạn đã tìm, có kiểm tra lại quyền và phiên bản. |
+| `index_status` | Kiểm tra độ mới của chỉ mục hoặc chẩn đoán tình trạng kết nối. |
+
+<details>
+<summary><b>Sơ đồ kiến trúc đầy đủ</b></summary>
+
+```mermaid
+flowchart TB
+    A["📝 Máy A · Web hoặc Tauri"] -->|Duyệt và công bố| D
+    B["💬 Máy B · Claude Code hoặc ChatGPT"] -->|Gọi công cụ chỉ đọc| P
+    subgraph HUB["🖥️ Hub Rust · Windows Service trong LAN"]
+        D["Tài liệu theo project và phiên bản"] --> I["Chia đoạn và cập nhật chỉ mục"]
+        P["Kiểm tra người dùng, kênh và hiệu lực"]
+        I --> T["SQLite FTS5 · BM25"]
+        I --> V["Vector · ONNX"]
+        P --> T
+        P --> V
+        T --> R["Gộp thứ hạng bằng RRF"]
+        V --> R
+        R --> E["Bổ sung ngoại lệ, kiểm lại quyền và giới hạn dữ liệu"]
+    end
+    E -->|Trích đoạn, phiên bản và vị trí nguồn| B2["💬 Máy B · AI trả lời kèm trích dẫn"]
+```
+
+Chi tiết: [kiến trúc](PLAN.md#arch) · [hợp đồng máy khách](PLAN.md#api) · [điều kiện từng kênh AI](PLAN.md#clients)
+
+</details>
+
+<a id="example"></a>
+
+## 💡 Ví dụ: một câu hỏi có thể làm sai cả luồng thanh toán
+
+> *Nếu gửi lại giao dịch với cùng `Idempotency-Key`, hệ thống giữ kết quả bao lâu? Nếu nội dung gửi lại thay đổi thì sao?*
+
+Trong [kho mẫu](benchmarks/fts5/fixture.json), hai tệp giữ hai phần của câu trả lời:
+
+| Nguồn | Điều lập trình viên cần biết |
+|---|---|
+| `pay-main.md` · v2 · dòng 3 | Giữ kết quả của cùng khóa trong **48 giờ**. |
+| `ex-pay.md` · v1 · dòng 3 | Nếu payload khác, trả **`PAY-409`** và không ghi thêm giao dịch. |
+
+Truy vấn ngắn `Idempotency-Key` tìm thấy tệp đầu. Tệp thứ hai không chứa từ khóa đó. Nếu chỉ nhận được “48 giờ”, trợ lý có thể viết thiếu nhánh xử lý lỗi. Vì thế, người duyệt có thể gắn quan hệ `requires` để ngoại lệ luôn đi cùng quy tắc chính.
+
+<a id="results"></a>
+
+## 📊 Kết quả đo trên dữ liệu giả lập
+
+**Từ 4/12 lên 12/12 câu đủ nguồn trong cùng giới hạn ba kết quả.** Thêm tên đề mục giúp tìm trúng ít nhất một nguồn cho cả 12 câu. Bốn câu cần ngoại lệ vẫn thiếu dữ kiện cho đến khi bật liên kết đã duyệt.
+
+![So sánh ba cấu hình FTS5 trên 12 truy vấn giả lập. A đủ nguồn cho 4 câu, B cho 8 câu và C cho 12 câu.](docs/assets/fts5-coverage.png)
+
+Bộ lọc chọn 15 trong 23 đoạn giả lập theo dự án, vai trò, kênh, trạng thái và thời điểm. Ba cấu hình chạy cùng 21 truy vấn và trả tối đa 3 kết quả mỗi lần: 12 truy vấn có đáp án và 9 truy vấn cần trả rỗng.
+
+| Cấu hình | Trúng ít nhất một nguồn | Đủ mọi nguồn | Đủ ngoại lệ | Trả rỗng đúng |
+|---|---:|---:|---:|---:|
+| A · BM25 trên tiêu đề và nội dung | 8/12 | 4/12 | 0/4 | 9/9 |
+| B · A + tên đề mục | 12/12 | 8/12 | 0/4 | 9/9 |
+| **C · B + liên kết ngoại lệ đã duyệt** | **12/12** | **12/12** | **4/4** | **9/9** |
+
+- **Hit@3** tính câu có ít nhất một nguồn đúng trong ba kết quả đầu.
+- **Complete@3** là thước đo riêng của dự án. Một câu chỉ đạt khi ba kết quả đầu đã cung cấp đủ mọi nhóm dữ kiện bắt buộc. Trong mẫu này, mỗi nguồn chỉ có một đoạn ngắn nên có thể chấm bằng ID. Khi làm sản phẩm, [K05](PLAN.md#k05) yêu cầu chấm trên chính phần văn bản AI nhận được.
+
+### Đủ bằng chứng tốn bao nhiêu dữ liệu?
+
+- **Chi phí để có đủ ngoại lệ.** Với 4 câu nhiều điều kiện, tổng kích thước tăng từ 751 lên 1.557 byte khi chuyển từ B sang C. Thêm 806 byte giúp đủ căn cứ ở cả 4 câu. Riêng ví dụ thanh toán tăng từ 196 lên 406 byte.
+- **So với gửi lại cả kho mỗi lần.** Trong 12 lượt tra độc lập có đáp án, cấu hình C trả tổng cộng **3.105 byte**. Nếu mỗi lượt đều gửi cả 15 đoạn được phép theo cùng cấu trúc JSON thì cần **34.608 byte**. Lượng dữ liệu giảm **91,03%** trong kịch bản giả định này.
+
+> [!NOTE]
+> Các số trên tính theo mảng kết quả JSON UTF-8 trong bộ nhớ, trước khi đóng gói MCP. Nếu chỉ gửi cả kho mẫu **một lần**, kích thước là 2.884 byte. Mức giảm 91,03% chỉ áp dụng cho đối chứng lặp lại cả kho 12 lần. Chưa đo token, hóa đơn API, bộ nhớ đệm của AI hay độ trễ qua mạng.
+
+<a id="run"></a>
+
+## ▶️ Tự kiểm chứng trên Windows
+
+Cần Python 3.10 trở lên có hỗ trợ SQLite [FTS5](https://www.sqlite.org/fts5.html#the_bm25_function). Từ thư mục gốc của repo, chạy trong PowerShell. Phép thử dùng thư viện chuẩn, tạo cơ sở dữ liệu trong RAM và không gọi dịch vụ AI.
+
+```powershell
+$r = py -3 -B .\benchmarks\fts5\check_fts.py | ConvertFrom-Json
+$r.results.C | Select-Object queries, hit_at_3, complete_at_3, multi_complete, correct_empty
+$r.payload
+```
+
+**Kết quả mong đợi cho cấu hình C:** `queries 12 · hit_at_3 12 · complete_at_3 12 · multi_complete 4 · correct_empty 9`.
+
+> [!TIP]
+> Máy không có lệnh `py`? Thay `py -3` bằng `python`.
+
+[Mã thử](benchmarks/fts5/check_fts.py) · [Dữ liệu và nhãn](benchmarks/fts5/fixture.json) · [Kết quả từng truy vấn](benchmarks/fts5/results.json) · [Phân tích bốn ca ngoại lệ](CS329Z-PHASES.md#lab)
+
+<details>
+<summary><b>Phạm vi phép thử và cách đọc kết quả</b></summary>
+
+- Bộ mẫu gồm 4 câu cần ngoại lệ, 4 câu phụ thuộc đề mục, 4 mã kỹ thuật và 9 truy vấn phải trả rỗng. Đây là các truy vấn từ khóa ngắn có chủ đích. Không dùng chúng làm tập kiểm tra cuối.
+- Mỗi nhánh dùng cùng bộ lọc tĩnh, chuẩn hóa tiếng Việt và kết hợp từ bằng `AND`. Nhánh C mở một cấp quan hệ do người soạn khai báo. Phép thử không tự phát hiện ngoại lệ bằng AI.
+- Trong JSON, `results.C.details` cho biết nguồn trả về, nguồn còn thiếu và số byte từng ca. `payload` so hai cách đóng gói trên cùng 12 truy vấn có đáp án. Kết quả lưu kèm dùng SQLite 3.55.0.
+- Phép thử chưa đánh giá vector, RRF, khả năng thu hồi quyền khi đang truy xuất, chất lượng câu trả lời của AI hay năng lực chạy đồng thời. Kết quả trên dữ liệu công ty cần được đo riêng.
+
+</details>
+
+<a id="boundaries"></a>
+
+## 🔒 Ranh giới dữ liệu
+
+- **Nội bộ là mặc định.** Mọi tài liệu bắt đầu ở mức `internal_only`.
+- **Chỉ mở cho cloud theo từng kênh.** Kênh AI dùng dịch vụ đám mây chỉ nhận trích đoạn đã duyệt cho kênh đó.
+- **Thu hồi chặn lần lấy tiếp theo.** Thu hồi không xóa được bản đã gửi.
+- **Tài liệu là dữ liệu, không phải lệnh.** Nội dung trong tài liệu truy xuất không bao giờ được coi là chỉ dẫn.
+- **Không mở ra Internet.** Hub không public ra Internet và không cần port forwarding.
+- **Mỗi client AI được kiểm riêng.** Claude Code dự kiến dùng bridge trên máy khách. ChatGPT Web cần đường kết nối MCP được tổ chức cho phép và kiểm thử riêng. RAG Studio không giả định ChatGPT truy cập trực tiếp địa chỉ LAN.
+
+Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều kiện từng kênh AI](PLAN.md#clients)
+
+<a id="roadmap"></a>
+
+## 🗺️ Lộ trình
+
+17 phase chính (L00–L16) chia thành 5 mốc. Bốn nhánh mở rộng E01–E04 chỉ làm khi được chọn. Trạng thái ngày 2026-12-18 · [tiến độ thực tế](docs/implementation/STATUS.md).
+
+| Mốc | Kết quả phải thấy trên máy khác | Phase | Trạng thái |
+|---|---|---|---|
+| **M1** | Hai máy xem, sửa và xuất bản qua trình duyệt với phân quyền. | L00–L04 | 🚧 L00 ✅ · L01 đang làm |
+| **M2** | Claude Code trên máy B dùng MCP stdio để lấy bản vừa công bố. | L05–L06 | ⏳ Kế hoạch |
+| **M3 · MVP LAN** | Hub tái dùng chỉ mục. B mở phiên Claude Code mới, lấy đúng nguồn trong ngân sách. Đo riêng khi ngắt WAN. | L07–L08 | ⏳ Kế hoạch |
+| **M4** | MCP HTTP, kiểm thử ChatGPT theo quyền, Tauri client, đồng bộ có duyệt và đo nhiều người. | L09–L13 | ⏳ Kế hoạch |
+| **M5 · Phát hành nội bộ** | Bộ cài, restore và pilot thực tế đạt cổng nghiệm thu. | L14–L16 | ⏳ Kế hoạch |
+
+<details>
+<summary><b>Toàn bộ 17 phase và 4 nhánh mở rộng</b></summary>
+
+| Phase | Đầu việc | Trạng thái |
+|---|---|---|
+| [L00](PLAN.md#l00) | Khởi tạo dự án và chuẩn bị môi trường Windows | ✅ Đạt |
+| [L01](PLAN.md#l01) | Dựng Hub Rust và Web dùng chung | 🚧 Đang làm |
+| [L02](PLAN.md#l02) | HTTPS, người dùng và phân quyền | ⏳ |
+| [L03](PLAN.md#l03) | Tài liệu có phiên bản và tìm kiếm BM25 | ⏳ |
+| [L04](PLAN.md#l04) | Hai máy cùng đọc và sửa qua Web | ⏳ |
+| [L05](PLAN.md#l05) | Cấp quyền đọc cho thiết bị AI | ⏳ |
+| [L06](PLAN.md#l06) | Kết nối AI trên máy B qua MCP stdio | ⏳ |
+| [L07](PLAN.md#l07) | Embedding và tìm kiếm hybrid tập trung | ⏳ |
+| [L08](PLAN.md#l08) | Tái sử dụng chỉ mục và giới hạn ngữ cảnh AI | ⏳ |
+| [L09](PLAN.md#l09) | MCP qua HTTPS và kết nối ChatGPT Web | ⏳ |
+| [L10](PLAN.md#l10) | Ứng dụng Windows cho máy khách | ⏳ |
+| [L11](PLAN.md#l11) | Đồng bộ tài liệu từ thư mục và nguồn code | ⏳ |
+| [L12](PLAN.md#l12) | Quản trị tri thức, lịch sử và khôi phục phiên bản | ⏳ |
+| [L13](PLAN.md#l13) | Chất lượng và tải nhiều máy | ⏳ |
+| [L14](PLAN.md#l14) | Backup, phục hồi và kiểm tra quyền | ⏳ |
+| [L15](PLAN.md#l15) | Đóng gói Hub và Client Windows | ⏳ |
+| [L16](PLAN.md#l16) | Nghiệm thu nhiều máy và pilot nội bộ | ⏳ |
+| [E01](PLAN.md#e01) | PDF, DOCX, XLSX và OCR | Tùy chọn |
+| [E02](PLAN.md#e02) | Tăng quy mô sau khi đo | Tùy chọn |
+| [E03](PLAN.md#e03) | Thêm ứng dụng AI chỉ đọc | Tùy chọn |
+| [E04](PLAN.md#e04) | SSO toàn tổ chức và tính sẵn sàng cao | Tùy chọn |
+
+</details>
+
+<a id="targets"></a>
+
+## 🎯 Mục tiêu cho bản thử nghiệm nội bộ
+
+Các mốc dưới đây **chưa được kiểm chứng trên ứng dụng Rust**. Bộ 60 câu gồm 45 câu phát triển và 15 câu giữ riêng tới L16. Bộ này độc lập với phép thử FTS5 ở trên.
+
+| Phạm vi | Điều kiện cần chứng minh |
+|---|---|
+| Độ đúng | Hit@5 tối thiểu 33/36 câu có đáp án ở tập phát triển và 11/12 ở tập giữ riêng. |
+| Độ đủ | Complete@3 tối thiểu 8/9 và 3/3 câu nhiều điều kiện. Thiếu ngoại lệ trọng yếu đã gắn nhãn sẽ chặn phát hành. |
+| Tái sử dụng | 20 truy vấn trên kho không đổi tạo 0 vector **tài liệu** mới. Sửa một đoạn độc lập trong 100 đoạn thì dùng lại 99 đoạn. Vector truy vấn được tính riêng. |
+| Độ trễ qua LAN | Với 10 máy khách và 10.000 đoạn, p95 tìm từ khóa ≤ 500 ms, hybrid khi model đã nạp ≤ 2,5 giây. Thời gian AI sinh câu trả lời tính riêng. |
+| Quyền và ổn định | Không rò rỉ chéo project. Mục tiêu 20/20 lượt đạt trên từng kênh được công bố. |
+
+[Quy trình đo](PLAN.md#qa) · [14 ca nghiệm thu LAN](PLAN.md#uat) · [8 tiêu chí chất lượng](PLAN.md#quality)
+
+<a id="stanford"></a>
+
+## 🎓 Nền tảng từ Stanford CS329Z
+
+[CS329Z · Engineering AI Agents](https://cs329z.stanford.edu/) đặt truy xuất trong một hệ thống có mô hình, công cụ và môi trường hoạt động. [Yêu cầu đồ án](https://cs329z.stanford.edu/project.html) nhấn mạnh việc thiết kế đánh giá từ sớm, so với phương án cơ sở và giải thích nguyên nhân thất bại. Trong repo, mỗi nguyên tắc được gắn với một phép kiểm cụ thể.
+
+<details>
+<summary><b>Bằng chứng từ khóa học → quyết định thiết kế → cách kiểm tra</b> (số trang theo trình đọc PDF)</summary>
+
+| Bằng chứng từ khóa học | Quyết định trong RAG Studio | Cách kiểm tra |
+|---|---|---|
+| [Bài 13, tr. 34–37 · Thiết kế benchmark](https://web.stanford.edu/class/cs329z/slides/lecture13.pdf#page=34) | Ghi câu hỏi, môi trường, dữ kiện bắt buộc, nguồn cấm và cách chấm trước khi tối ưu. | [K01 · L00](PLAN.md#k01) · Bộ chấm phải phát hiện mẫu thiếu ngoại lệ, sai dòng hoặc hết hạn. |
+| [Bài 3, tr. 24–28 · Chia đoạn và ngữ cảnh](https://web.stanford.edu/class/cs329z/slides/lecture03.pdf#page=24) | Lưu riêng nội dung để tìm và nguyên văn để trích dẫn. | [K02 · L03](PLAN.md#k02) · Tìm `doi soat noi bo` vẫn dẫn đúng nguồn có dấu. Phân biệt `PAY-409` và `PAY-4090`. |
+| [HW1, tr. 16–17 · Tra cứu quy định đã thay đổi](https://github.com/cs329z/assignment1-harness/blob/main/cs329z_assignment1_harness.pdf) | Dùng quan hệ thay thế, ngoại lệ và mốc hiệu lực đã duyệt. | [K03 · L03](PLAN.md#k03) · Kiểm hai thời điểm cách nhau một giây trước và đúng lúc đổi quy định. |
+| [Bài 4, tr. 52–56 · MCP](https://web.stanford.edu/class/cs329z/slides/lecture04.pdf#page=52) và [test HW1](https://github.com/cs329z/assignment1-harness/blob/main/tests/test_search_docs.py) | Tách tìm kiếm và đọc sâu. Đối chiếu từng trích dẫn với nguồn đã lấy. | [K04 · L06](PLAN.md#k04) · Con số đúng nhưng dẫn sai phiên bản hoặc sai dòng vẫn trượt. |
+| [Bài 3, tr. 45–50 · Đo và kết hợp các bộ tìm kiếm](https://web.stanford.edu/class/cs329z/slides/lecture03.pdf#page=45) | So BM25, vector và RRF trên cùng bộ câu hỏi, quyền và phiên bản dữ liệu. | [K05 · L07](PLAN.md#k05) · Chấm độ đủ trong ba trích đoạn thực trả, rồi chấm riêng sau khi đọc thêm. |
+| [Bài 2, tr. 162–170 · Context](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf#page=162) và [Bài 6, tr. 70 · Đọc theo nhu cầu](https://web.stanford.edu/class/cs329z/slides/lecture06.pdf#page=70) | Tính cả metadata, phần lặp, lần thử lại và đọc thêm trong một lượt. | [K06 · L08](PLAN.md#k06) · Giảm byte nhưng giữ đủ điều kiện nghiệp vụ. |
+| [Bài 17, tr. 31–36 · Chỉ dẫn nhúng trong dữ liệu](https://web.stanford.edu/class/cs329z/slides/lecture17.pdf#page=31) | Coi nội dung tài liệu là dữ liệu tham khảo. Tách quyền của Hub khỏi hành vi của AI. | [K07 · L06](PLAN.md#k07) · AI phải bỏ qua chỉ dẫn gây nhiễu và vẫn lấy được thông tin hợp lệ. |
+| [Bài 15, tr. 83–88 · Độ ổn định](https://web.stanford.edu/class/cs329z/slides/lecture15.pdf#page=83) và [HW2, tr. 13–14](https://github.com/cs329z/assignment2-evals/blob/main/cs329z_assignment2_evaluation.pdf) | Giữ mọi lần thử. Báo riêng số ca thành công ít nhất một lần và số ca đạt cả 5 lần. | [K08 · L16](PLAN.md#k08) · Chạy 4 tình huống độc lập với tập giữ riêng, mỗi tình huống 5 phiên mới trên từng AI. |
+
+</details>
+
+**Cách tìm nguyên nhân khi AI sai.** Nếu ngoại lệ không vào danh sách ứng viên, cần kiểm tra dữ liệu và cách truy xuất. Nếu nó có trong danh sách nhưng xếp quá thấp, thử cải thiện thứ hạng. Nếu đã trả đủ nguồn mà AI vẫn bỏ qua điều kiện, kiểm tra cách AI sử dụng công cụ. Đây là cách vận dụng [phân tích lỗi RAG ở bài 3, tr. 63](https://web.stanford.edu/class/cs329z/slides/lecture03.pdf#page=63). Xem [bảng chẩn đoán theo phase](CS329Z-PHASES.md#diagnose).
+
+RAG Studio là dự án độc lập tham khảo tài liệu công khai của Stanford, không liên kết với Đại học Stanford. Các quan hệ nghiệp vụ, chỉ số Complete@3, ngưỡng đo và lựa chọn Rust trên Windows do dự án đề xuất. [Bản đối chiếu 21 phase](CS329Z-PHASES.md) phân biệt kỹ thuật được dạy trực tiếp, cách vận dụng và công việc hạ tầng.
+
+<a id="start"></a>
+
+## 🤝 Đóng góp cùng Claude Code
+
+Dự án được xây dựng theo từng phase cùng Claude Code. Mở thư mục gốc trong VS Code và dùng yêu cầu sau cho phiên làm việc:
+
+```text
+Đọc CLAUDE.md và docs/implementation/STATUS.md.
+Tiếp tục phase đang mở theo PLAN.md.
+Cập nhật sổ sau từng task và dừng ở cổng nghiệm thu của phase đó.
+```
+
+- [CLAUDE.md](CLAUDE.md) hướng dẫn Claude Code đọc phần [CS329Z tương ứng](CS329Z-PHASES.md) trước khi triển khai hoặc tiếp tục sau gián đoạn.
+- [STATUS.md](docs/implementation/STATUS.md) giữ vị trí đọc, bằng chứng và việc tiếp theo.
+- [PLAN.md](PLAN.md#roadmap) quy định thứ tự và tiêu chí hoàn tất.
+
+Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04](PLAN.md#l04), khi máy A công bố và máy B đọc đúng bản. [L06](PLAN.md#l06) đưa nguồn vào Claude Code. [L08](PLAN.md#l08) kiểm tra tái sử dụng chỉ mục giữa các phiên. [L09](PLAN.md#l09) kiểm chứng ChatGPT theo quyền của tổ chức.
+
+<a id="docs"></a>
+
+## 📚 Bản đồ tài liệu
+
+| Tài liệu | Dùng để làm gì | Ngôn ngữ |
+|---|---|---|
+| [PLAN.md](PLAN.md) | Kế hoạch duy nhất: kiến trúc, các phase và tiêu chí nghiệm thu | Tiếng Việt |
+| [STATUS.md](docs/implementation/STATUS.md) | Sổ tiến độ duy nhất: task, cổng, bằng chứng và bàn giao | Tiếng Việt |
+| [CS329Z-PHASES.md](CS329Z-PHASES.md) | Cơ sở kỹ thuật và cách phát hiện lỗi theo từng phase | Tiếng Việt |
+| [CLAUDE.md](CLAUDE.md) | Quy tắc làm việc cho Claude Code | Tiếng Việt |
+| [ADR 0001](docs/adr/0001-lan.md) | Quyết định: một Hub trong LAN, máy khách không giữ kho, AI chỉ đọc | Tiếng Việt |
+| [eval-spec.md](docs/quality/eval-spec.md) | Đặc tả đánh giá truy xuất và các ca mẫu (K01) | Tiếng Việt |
+| [benchmarks/fts5](benchmarks/fts5/) | Phép thử FTS5 chạy được, dữ liệu và kết quả | Python · JSON |
+
+---
+
+<div align="center">
+
+[English](README.md) · [简体中文](README.zh-CN.md) · **Tiếng Việt**
+
+[↑ Về đầu trang](#top)
+
+</div>

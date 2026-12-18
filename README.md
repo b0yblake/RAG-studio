@@ -1,0 +1,337 @@
+<a id="top"></a>
+
+<div align="center">
+
+**English** · [简体中文](README.zh-CN.md) · [Tiếng Việt](README.vi.md)
+
+# RAG Studio LAN
+
+**One knowledge base per project. Your team asks in Claude Code or ChatGPT,<br>and every answer cites the same approved version of your documents.**
+
+[![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)](docs/implementation/STATUS.md)
+![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D4)
+![Hub: Rust](https://img.shields.io/badge/hub-Rust-B7410E)
+![Search: SQLite FTS5 + vector](https://img.shields.io/badge/search-SQLite%20FTS5%20%2B%20vector-003B57)
+![AI access: MCP](https://img.shields.io/badge/AI%20access-MCP-6E56CF)
+![Studio: no chat](https://img.shields.io/badge/studio-no%20chat-555555)
+
+[Overview](#overview) · [How it works](#how) · [Results](#results) · [Try it](#run) · [Roadmap](#roadmap) · [Contribute](#start) · [Docs](#docs)
+
+</div>
+
+> [!IMPORTANT]
+> **Early development. Nothing to install yet.** Status as of 2026-12-18.
+>
+> - ✅ **Done:** design, acceptance criteria, a runnable SQLite FTS5 experiment on simulated data, and the Windows dev-environment gate ([L00](PLAN.md#l00)).
+> - 🚧 **In progress:** the Rust Hub and shared web UI ([L01](PLAN.md#l01)).
+> - ⏳ **Planned:** permissions, versioned documents, AI connections, the Windows app and LAN acceptance tests. See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
+
+<a id="overview"></a>
+
+## 🧭 What is RAG Studio?
+
+RAG Studio keeps a team's documents and their search index on **one Windows server inside your LAN**. An editor publishes a change once. When a teammate opens a new chat, the AI looks up the version currently in force, with source and line numbers, and nobody has to re-attach the whole document set.
+
+Three machines, three roles:
+
+| 📝 Machine A · Editor | 🖥️ Machine H · Hub | 💬 Machine B · AI user |
+|---|---|---|
+| Edits drafts and publishes them in a browser, or in the optional Tauri app. | A Rust Windows Service that owns documents, versions, permissions, the index and embeddings. | Asks in **Claude Code** or **ChatGPT**. The AI calls read-only tools on the Hub. |
+| Needs no database, model or SDK. | The only machine that opens the database. | Installs no database or model and never re-indexes documents. |
+
+| ✅ RAG Studio does | ❌ RAG Studio does not |
+|---|---|
+| Manage projects, sources, versions, the index, AI connections, permissions and activity. | Offer a chat box or a Q&A tab, or generate answers. You ask inside your AI app. |
+| Return matching files and passages when you search the library. | Copy the knowledge base to every machine. |
+| Give the AI at most 3 short excerpts by default, each with its source and line. | Send whole files to the AI. |
+
+<a id="problem"></a>
+
+## 🤔 Why a shared Hub?
+
+| | Without a shared Hub | With RAG Studio *(by design)* |
+|---|---|---|
+| **Sharing** | Everyone attaches files to every new chat. | The editor publishes once. Every new chat reads the live version. |
+| **Freshness** | Old copies linger in chats and on laptops. | One published version per document. Drafts stay with editors. |
+| **Context size** | Whole files get pasted into the prompt. | At most 3 short excerpts by default, each with source, version and line. |
+| **Indexing** | Each person or tool builds its own index. | The Hub indexes once and reuses the index across sessions. |
+| **Access** | Whoever has the file can paste it anywhere. | User, device, AI channel and project are checked on every call. |
+
+<a id="how"></a>
+
+## ⚙️ How it works
+
+In a [Retrieval-Augmented Generation](https://arxiv.org/abs/2005.11401) system, retrieval supplies the evidence and generation writes the answer. **RAG Studio handles management and retrieval. You ask, and get your answer, inside your AI app.**
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Editor (A)
+    participant H as Hub (H)
+    participant AI as Claude Code / ChatGPT
+    actor B as Teammate (B)
+    A->>H: Publish v2 of the payment rule
+    H->>H: Re-index only the changed chunks
+    B->>AI: How long is an Idempotency-Key kept?
+    AI->>H: search_knowledge (read-only)
+    H->>H: Check user, channel, project and version
+    H-->>AI: Up to 3 excerpts + version + line
+    AI-->>B: Answer with citations
+```
+
+### When someone edits a document
+
+1. **Publish an approved version.** Drafts stay visible to editors only. If a new file replaces a 24-hour rule with 48 hours, a `supersedes` relation decides which rule is in force at lookup time.
+2. **Keep the context, preserve the wording.** The Hub splits documents by heading, or by symbol in source code, and adds the section path to the text used for search. The quoted excerpt keeps the original sentence and its position. This applies the idea behind [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) using the document's own structure.
+3. **Process only what changed.** The Hub compares input content and embedding settings, so chunks that are still valid get reused. Opening a new chat is never a reason to re-index. Permission changes take effect independently of vector computation.
+
+### When someone else asks the AI
+
+1. **Scope first.** The Hub filters by person, project, document, AI channel and effective version *before* ranking. A new restricted version does not bring the old one back into force.
+2. **Search two ways.** BM25 favors keywords and rare codes such as `PAY-409`. Vectors help when the user phrases things differently from the document. [Reciprocal Rank Fusion](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/) merges the two lists by rank. A reranker is enabled only if it beats the [L13 comparison](PLAN.md#l13).
+3. **Return verifiable sources.** Required rules and their exceptions travel together, and permissions are re-checked before sending. If the group exceeds the budget, the tool reports missing evidence. If an exception is forbidden for this user, the Hub hides the whole group without revealing the forbidden document.
+
+| Planned MCP tool | When the AI calls it |
+|---|---|
+| `search_knowledge` | To find evidence. By default at most 3 excerpts of up to 520 characters each. |
+| `get_chunk` | To read more of a chunk it already found. Permission and version are re-checked. |
+| `index_status` | To check index freshness or diagnose the connection. |
+
+<details>
+<summary><b>Full architecture diagram</b></summary>
+
+```mermaid
+flowchart TB
+    A["📝 Machine A · Web or Tauri"] -->|Review and publish| D
+    B["💬 Machine B · Claude Code or ChatGPT"] -->|Read-only tool call| P
+    subgraph HUB["🖥️ Rust Hub · Windows Service in the LAN"]
+        D["Documents by project and version"] --> I["Chunking and index updates"]
+        P["Check user, channel and validity"]
+        I --> T["SQLite FTS5 · BM25"]
+        I --> V["Vectors · ONNX"]
+        P --> T
+        P --> V
+        T --> R["Rank fusion with RRF"]
+        V --> R
+        R --> E["Add exceptions, re-check permissions, cap data size"]
+    end
+    E -->|Excerpts, version and source location| B2["💬 Machine B · the AI answers with citations"]
+```
+
+Details: [architecture](PLAN.md#arch) · [client contract](PLAN.md#api) · [conditions per AI client](PLAN.md#clients)
+
+</details>
+
+<a id="example"></a>
+
+## 💡 Example: one question can break a whole payment flow
+
+> *If a transaction is resent with the same `Idempotency-Key`, how long does the system keep the result? What if the resent payload is different?*
+
+In the [sample knowledge base](benchmarks/fts5/fixture.json), the answer is split across two files:
+
+| Source | What the developer needs to know |
+|---|---|
+| `pay-main.md` · v2 · line 3 | The result for the same key is kept for **48 hours**. |
+| `ex-pay.md` · v1 · line 3 | If the payload differs, the system returns **`PAY-409`** and records no new transaction. |
+
+The short query `Idempotency-Key` finds the first file. The second file does not contain that keyword. With only "48 hours", an assistant could leave out the error branch. That is why a reviewer can attach a `requires` relation, so the exception always travels with the main rule.
+
+<a id="results"></a>
+
+## 📊 Results on simulated data
+
+**From 4/12 to 12/12 questions with complete sources, under the same limit of 3 results.** Adding section headings finds at least one source for all 12 questions. The 4 questions that need an exception stay incomplete until reviewed links are turned on.
+
+![Three SQLite FTS5 configurations on 12 simulated queries. A has complete sources for 4 queries, B for 8 and C for 12.](docs/assets/fts5-coverage.en.png)
+
+A filter keeps 15 of 23 simulated chunks based on project, role, channel, status and time. Three configurations run the same 21 queries and return at most 3 results each: 12 queries have an answer and 9 must return nothing.
+
+| Configuration | At least one source hit | All sources | All exceptions | Correctly empty |
+|---|---:|---:|---:|---:|
+| A · BM25 on title and body | 8/12 | 4/12 | 0/4 | 9/9 |
+| B · A + section headings | 12/12 | 8/12 | 0/4 | 9/9 |
+| **C · B + reviewed exception links** | **12/12** | **12/12** | **4/4** | **9/9** |
+
+- **Hit@3** counts questions with at least one correct source in the top 3.
+- **Complete@3** is this project's own metric. A question passes only when the top 3 results contain every required group of facts. Here each source has one short chunk, so scoring by ID is enough. In the product, [K05](PLAN.md#k05) requires scoring on the exact text the AI received.
+
+### How much data does complete evidence cost?
+
+- **The price of complete exceptions.** For the 4 multi-condition questions, total size grows from 751 to 1,557 bytes going from B to C. Those extra 806 bytes make all 4 complete. The payment example alone grows from 196 to 406 bytes.
+- **Compared with resending the whole base.** Over 12 independent answerable lookups, configuration C returns **3,105 bytes** in total. Sending all 15 permitted chunks every time, in the same JSON structure, would take **34,608 bytes**: **91.03% less** in this hypothetical scenario.
+
+> [!NOTE]
+> Sizes are UTF-8 JSON result arrays in memory, before MCP framing. Sending the whole sample base **once** is 2,884 bytes. The 91.03% reduction applies only to the baseline that resends the whole base 12 times. Tokens, API bills, AI-side caching and network latency were not measured.
+
+<a id="run"></a>
+
+## ▶️ Try it yourself (Windows)
+
+You need Python 3.10+ with SQLite [FTS5](https://www.sqlite.org/fts5.html#the_bm25_function) support. From the repo root, in PowerShell, run the following. The experiment uses only the standard library, builds the database in RAM and calls no AI service.
+
+```powershell
+$r = py -3 -B .\benchmarks\fts5\check_fts.py | ConvertFrom-Json
+$r.results.C | Select-Object queries, hit_at_3, complete_at_3, multi_complete, correct_empty
+$r.payload
+```
+
+**Expected for configuration C:** `queries 12 · hit_at_3 12 · complete_at_3 12 · multi_complete 4 · correct_empty 9`.
+
+> [!TIP]
+> No `py` launcher? Replace `py -3` with `python`.
+
+[Test code](benchmarks/fts5/check_fts.py) · [Data and labels](benchmarks/fts5/fixture.json) · [Per-query results](benchmarks/fts5/results.json) · [Analysis of the 4 exception cases (VI)](CS329Z-PHASES.md#lab)
+
+<details>
+<summary><b>Scope of the experiment and how to read it</b></summary>
+
+- The sample has 4 questions that need an exception, 4 that depend on section headings, 4 technical codes and 9 queries that must return nothing. These are deliberately short keyword queries. Do not use them as a final test set.
+- Every configuration uses the same static filter, Vietnamese normalization and `AND` between terms. Configuration C follows one level of relations declared by the author. The experiment does not detect exceptions with AI.
+- In the JSON, `results.C.details` lists returned sources, missing sources and bytes per case. `payload` compares two packaging strategies on the same 12 answerable queries. The stored results used SQLite 3.55.0.
+- Not covered: vectors, RRF, permission revocation during retrieval, answer quality of the AI, and concurrency. Results on company data must be measured separately.
+
+</details>
+
+<a id="boundaries"></a>
+
+## 🔒 Data boundaries
+
+- **Internal by default.** Every document starts as `internal_only`.
+- **Cloud access is opt-in, per channel.** An AI channel that uses a cloud service only receives excerpts approved for that channel.
+- **Revocation blocks the next call.** It cannot take back what was already sent.
+- **Documents are data, not instructions.** Text inside retrieved documents is never treated as a command.
+- **No public exposure.** The Hub is not opened to the Internet and needs no port forwarding.
+- **Each AI client is verified on its own.** Claude Code is planned to use a bridge on the client machine. ChatGPT Web needs an MCP path your organization approves and is tested separately. RAG Studio does not assume ChatGPT can reach a LAN address directly.
+
+Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI client](PLAN.md#clients)
+
+<a id="roadmap"></a>
+
+## 🗺️ Roadmap
+
+17 core phases (L00–L16) grouped into 5 milestones. Optional extensions E01–E04 are built only if chosen. Status as of 2026-12-18 · [live progress](docs/implementation/STATUS.md).
+
+| Milestone | What you will see working on another machine | Phases | Status |
+|---|---|---|---|
+| **M1** | Two machines view, edit and publish through the browser, with permissions. | L00–L04 | 🚧 L00 ✅ · L01 in progress |
+| **M2** | Claude Code on machine B fetches the just-published version over MCP stdio. | L05–L06 | ⏳ Planned |
+| **M3 · LAN MVP** | The Hub reuses its index. A new Claude Code session gets the right sources within budget. Measured separately with the WAN disconnected. | L07–L08 | ⏳ Planned |
+| **M4** | MCP over HTTPS, ChatGPT tested under org permissions, Tauri client, reviewed sync and multi-user load. | L09–L13 | ⏳ Planned |
+| **M5 · Internal release** | Installer, restore and a real pilot pass the acceptance gates. | L14–L16 | ⏳ Planned |
+
+<details>
+<summary><b>All 17 phases and 4 optional extensions</b></summary>
+
+| Phase | Scope | Status |
+|---|---|---|
+| [L00](PLAN.md#l00) | Project setup and Windows environment | ✅ Passed |
+| [L01](PLAN.md#l01) | Rust Hub and shared web UI | 🚧 In progress |
+| [L02](PLAN.md#l02) | HTTPS, users and permissions | ⏳ |
+| [L03](PLAN.md#l03) | Versioned documents and BM25 search | ⏳ |
+| [L04](PLAN.md#l04) | Two machines read and edit through the web UI | ⏳ |
+| [L05](PLAN.md#l05) | Read access for AI devices | ⏳ |
+| [L06](PLAN.md#l06) | AI on machine B over MCP stdio | ⏳ |
+| [L07](PLAN.md#l07) | Embeddings and central hybrid search | ⏳ |
+| [L08](PLAN.md#l08) | Index reuse and AI context limits | ⏳ |
+| [L09](PLAN.md#l09) | MCP over HTTPS and ChatGPT Web | ⏳ |
+| [L10](PLAN.md#l10) | Windows client app | ⏳ |
+| [L11](PLAN.md#l11) | Sync documents from folders and source code | ⏳ |
+| [L12](PLAN.md#l12) | Knowledge governance, history and version restore | ⏳ |
+| [L13](PLAN.md#l13) | Quality and multi-machine load | ⏳ |
+| [L14](PLAN.md#l14) | Backup, recovery and permission checks | ⏳ |
+| [L15](PLAN.md#l15) | Packaging the Hub and the Windows client | ⏳ |
+| [L16](PLAN.md#l16) | Multi-machine acceptance and internal pilot | ⏳ |
+| [E01](PLAN.md#e01) | PDF, DOCX, XLSX and OCR | Optional |
+| [E02](PLAN.md#e02) | Scale up after measuring | Optional |
+| [E03](PLAN.md#e03) | More read-only AI apps | Optional |
+| [E04](PLAN.md#e04) | Org-wide SSO and high availability | Optional |
+
+</details>
+
+<a id="targets"></a>
+
+## 🎯 Targets for the internal pilot
+
+These targets **have not been verified on the Rust application yet**. The 60-question set has 45 development questions and 15 held out until L16. It is separate from the FTS5 experiment above.
+
+| Area | What must be proven |
+|---|---|
+| Accuracy | Hit@5 of at least 33/36 answerable questions in the development set and 11/12 in the held-out set. |
+| Completeness | Complete@3 of at least 8/9 and 3/3 multi-condition questions. Missing a labeled critical exception blocks release. |
+| Reuse | 20 queries on an unchanged base create 0 new **document** vectors. Editing one independent chunk out of 100 reuses the other 99. Query vectors are counted separately. |
+| LAN latency | With 10 clients and 10,000 chunks: keyword search p95 ≤ 500 ms, hybrid search with the model loaded ≤ 2.5 s. AI answer generation is timed separately. |
+| Permissions and stability | No cross-project leakage. Target 20/20 passing runs on each published channel. |
+
+[Measurement process](PLAN.md#qa) · [14 LAN acceptance cases](PLAN.md#uat) · [8 quality criteria](PLAN.md#quality)
+
+<a id="stanford"></a>
+
+## 🎓 Grounded in Stanford CS329Z
+
+[CS329Z · Engineering AI Agents](https://cs329z.stanford.edu/) treats retrieval as one part of a system with models, tools and an operating environment. The [project guidelines](https://cs329z.stanford.edu/project.html) stress designing evaluation early, comparing against a baseline and explaining why things fail. In this repo, each principle maps to a concrete check.
+
+<details>
+<summary><b>Course evidence → design decision → how it is checked</b> (page numbers follow the PDF reader)</summary>
+
+| Course evidence | Decision in RAG Studio | How it is checked |
+|---|---|---|
+| [Lecture 13, pp. 34–37 · Benchmark design](https://web.stanford.edu/class/cs329z/slides/lecture13.pdf#page=34) | Record question, environment, required facts, forbidden sources and scoring before optimizing. | [K01 · L00](PLAN.md#k01) · The grader must catch samples that miss an exception, cite the wrong line or are expired. |
+| [Lecture 3, pp. 24–28 · Chunking and context](https://web.stanford.edu/class/cs329z/slides/lecture03.pdf#page=24) | Store the search text separately from the verbatim quote. | [K02 · L03](PLAN.md#k02) · Searching `doi soat noi bo` without diacritics still finds the accented source. `PAY-409` and `PAY-4090` stay distinct. |
+| [HW1, pp. 16–17 · Looking up changed rules](https://github.com/cs329z/assignment1-harness/blob/main/cs329z_assignment1_harness.pdf) | Use reviewed supersede, exception and effective-date relations. | [K03 · L03](PLAN.md#k03) · Check two moments: one second before and exactly when the rule changes. |
+| [Lecture 4, pp. 52–56 · MCP](https://web.stanford.edu/class/cs329z/slides/lecture04.pdf#page=52) and [HW1 tests](https://github.com/cs329z/assignment1-harness/blob/main/tests/test_search_docs.py) | Separate search from deep reading. Match every citation to the retrieved source. | [K04 · L06](PLAN.md#k04) · A correct number citing the wrong version or line still fails. |
+| [Lecture 3, pp. 45–50 · Measuring and combining retrievers](https://web.stanford.edu/class/cs329z/slides/lecture03.pdf#page=45) | Compare BM25, vectors and RRF on the same questions, permissions and data version. | [K05 · L07](PLAN.md#k05) · Score completeness in the 3 excerpts actually returned, then separately after extra reads. |
+| [Lecture 2, pp. 162–170 · Context](https://web.stanford.edu/class/cs329z/slides/lecture02.pdf#page=162) and [Lecture 6, p. 70 · Reading on demand](https://web.stanford.edu/class/cs329z/slides/lecture06.pdf#page=70) | Count metadata, repetition, retries and extra reads within one turn. | [K06 · L08](PLAN.md#k06) · Fewer bytes while keeping every business condition. |
+| [Lecture 17, pp. 31–36 · Instructions embedded in data](https://web.stanford.edu/class/cs329z/slides/lecture17.pdf#page=31) | Treat document content as reference data. Keep Hub permissions separate from AI behavior. | [K07 · L06](PLAN.md#k07) · The AI must ignore injected instructions and still get the valid information. |
+| [Lecture 15, pp. 83–88 · Reliability](https://web.stanford.edu/class/cs329z/slides/lecture15.pdf#page=83) and [HW2, pp. 13–14](https://github.com/cs329z/assignment2-evals/blob/main/cs329z_assignment2_evaluation.pdf) | Keep every attempt. Report separately the cases that succeed at least once and those that pass all 5 times. | [K08 · L16](PLAN.md#k08) · 4 independent scenarios on a held-out set, 5 fresh sessions each, per AI. |
+
+</details>
+
+**Finding the cause when the AI gets it wrong.** If the exception never enters the candidate list, check the data and the retrieval. If it is a candidate but ranked too low, work on ranking. If every source was returned and the AI still skipped a condition, check how the AI uses the tool. This follows the [RAG error analysis in Lecture 3, p. 63](https://web.stanford.edu/class/cs329z/slides/lecture03.pdf#page=63). See the [diagnosis table by phase (VI)](CS329Z-PHASES.md#diagnose).
+
+RAG Studio is an independent project that draws on Stanford's public course material and is not affiliated with Stanford University. The business relations, the Complete@3 metric, thresholds and the choice of Rust on Windows are this project's own proposals. The [21-phase mapping (VI)](CS329Z-PHASES.md) separates techniques taught directly, how they are applied, and infrastructure work.
+
+<a id="start"></a>
+
+## 🤝 Contribute with Claude Code
+
+The project is built phase by phase with Claude Code. Open the repo root in VS Code and start a session with:
+
+```text
+Read CLAUDE.md and docs/implementation/STATUS.md.
+Continue the open phase according to PLAN.md.
+Update the ledger after each task and stop at that phase's acceptance gate.
+```
+
+- [CLAUDE.md](CLAUDE.md) tells Claude Code to read the matching [CS329Z section](CS329Z-PHASES.md) before it implements or resumes work.
+- [STATUS.md](docs/implementation/STATUS.md) keeps the current position, the evidence and the next step.
+- [PLAN.md](PLAN.md#roadmap) sets the order of work and the definition of done.
+
+The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A publishes and machine B reads the right version. [L06](PLAN.md#l06) brings sources into Claude Code, [L08](PLAN.md#l08) checks index reuse across sessions, and [L09](PLAN.md#l09) verifies ChatGPT under the organization's permissions.
+
+> [!NOTE]
+> The planning documents are written in Vietnamese, and `CLAUDE.md` asks Claude Code to work in Vietnamese.
+
+<a id="docs"></a>
+
+## 📚 Documentation map
+
+| Document | What it is for | Language |
+|---|---|---|
+| [PLAN.md](PLAN.md) | The single plan: architecture, phases and acceptance criteria | Vietnamese |
+| [STATUS.md](docs/implementation/STATUS.md) | The single progress ledger: tasks, gates, evidence and handoffs | Vietnamese |
+| [CS329Z-PHASES.md](CS329Z-PHASES.md) | Technical background and failure diagnosis for each phase | Vietnamese |
+| [CLAUDE.md](CLAUDE.md) | Working rules for Claude Code | Vietnamese |
+| [ADR 0001](docs/adr/0001-lan.md) | Decision record: one Hub in the LAN, clients keep no store, AI is read-only | Vietnamese |
+| [eval-spec.md](docs/quality/eval-spec.md) | Retrieval evaluation spec and seed cases (K01) | Vietnamese |
+| [benchmarks/fts5](benchmarks/fts5/) | The runnable FTS5 experiment, its data and results | Python · JSON |
+
+---
+
+<div align="center">
+
+**English** · [简体中文](README.zh-CN.md) · [Tiếng Việt](README.vi.md)
+
+[↑ Back to top](#top)
+
+</div>
