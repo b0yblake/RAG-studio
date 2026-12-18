@@ -1,0 +1,6 @@
+# Build outputs and local check reports (never committed)
+/target/
+/artifacts/
+/apps/web/node_modules/
+/apps/web/dist/
+*.log
