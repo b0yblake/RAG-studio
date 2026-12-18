@@ -59,36 +59,32 @@ function Get-CdpEvalValue {
     return $inner.value
 }
 
-function Invoke-RenderedPage {
+function Start-EdgeSession {
     <#
     .SYNOPSIS
-    Opens $Url in headless Edge, waits until $ReadyExpression is truthy (or
-    times out) and returns a hashtable with the value of each expression in
-    $Expressions (name -> JavaScript expression returning a JSON value).
+    Starts headless Edge with a throw-away profile and returns a session
+    object (Socket, Work, ProfileDir, Id) attached to its page over CDP.
+    $ExtraArgs are added to the command line (e.g. host mapping rules).
+    Always pair with Stop-EdgeSession.
     #>
     param(
-        [Parameter(Mandatory)][string]$Url,
-        [Parameter(Mandatory)][string]$ReadyExpression,
-        [Parameter(Mandatory)][hashtable]$Expressions,
+        [string[]]$ExtraArgs = @(),
         [string]$BrowserPath = (Find-EdgeBrowser),
         [int]$TimeoutSec = 30
     )
-    $uri = [Uri]$Url
-    if (-not $uri.IsLoopback) { throw "Invoke-RenderedPage only opens loopback URLs, got $Url" }
     if (-not $BrowserPath) { throw 'Microsoft Edge was not found' }
-
     $work = Join-Path ([System.IO.Path]::GetTempPath()) ('rag-render-' + [guid]::NewGuid().ToString('N').Substring(0, 12))
     $profileDir = Join-Path $work 'profile'
     New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
+    $session = [pscustomobject]@{ Socket = $null; Work = $work; ProfileDir = $profileDir; Id = 1 }
     $browserArgs = @(
         '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
         '--disable-extensions', '--disable-sync', '--disable-background-networking',
         '--disable-component-update', '--no-pings', '--metrics-recording-only',
         '--disable-features=msEdgeStartupBoost,msSmartScreenProtection,Translate',
         '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0',
-        "--user-data-dir=$profileDir", 'about:blank'
-    )
-    $socket = $null
+        "--user-data-dir=$profileDir"
+    ) + $ExtraArgs + @('about:blank')
     try {
         Start-Process -FilePath $BrowserPath -ArgumentList $browserArgs -WindowStyle Hidden | Out-Null
         $portFile = Join-Path $profileDir 'DevToolsActivePort'
@@ -105,32 +101,88 @@ function Invoke-RenderedPage {
         $targets = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 10
         $page = @($targets | Where-Object { $_.type -eq 'page' })[0]
         if (-not $page) { throw 'no page target in Edge' }
+        $session.Socket = [System.Net.WebSockets.ClientWebSocket]::new()
+        $null = $session.Socket.ConnectAsync([Uri]$page.webSocketDebuggerUrl, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        return $session
+    }
+    catch {
+        Stop-EdgeSession $session
+        throw
+    }
+}
 
-        $socket = [System.Net.WebSockets.ClientWebSocket]::new()
-        $null = $socket.ConnectAsync([Uri]$page.webSocketDebuggerUrl, [System.Threading.CancellationToken]::None).GetAwaiter().GetResult()
-        $id = 1
-        $null = Send-CdpCommand -Socket $socket -Id ($id++) -Method 'Page.navigate' -Params @{ url = $Url }
+function Invoke-EdgeCdp {
+    # One CDP command on the session's page; returns the raw reply.
+    param(
+        [Parameter(Mandatory)]$Session,
+        [Parameter(Mandatory)][string]$Method,
+        [hashtable]$Params = @{},
+        [int]$TimeoutSec = 15
+    )
+    $id = $Session.Id
+    $Session.Id = $id + 1
+    Send-CdpCommand -Socket $Session.Socket -Id $id -Method $Method -Params $Params -TimeoutSec $TimeoutSec
+}
 
-        $ready = $false
-        while ([DateTime]::UtcNow -lt $deadline) {
-            $reply = Send-CdpCommand -Socket $socket -Id ($id++) -Method 'Runtime.evaluate' -Params @{ expression = "Boolean($ReadyExpression)"; returnByValue = $true }
-            if ((Get-CdpEvalValue $reply) -eq $true) { $ready = $true; break }
-            Start-Sleep -Milliseconds 200
-        }
-        $values = @{ __ready = $ready }
+function Invoke-EdgeEval {
+    # Value of a JavaScript expression in the page, or $null if not ready.
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][string]$Expression)
+    Get-CdpEvalValue (Invoke-EdgeCdp $Session 'Runtime.evaluate' @{ expression = $Expression; returnByValue = $true })
+}
+
+function Wait-EdgeCondition {
+    # $true once the expression is truthy, $false after the timeout.
+    param([Parameter(Mandatory)]$Session, [Parameter(Mandatory)][string]$Expression, [int]$TimeoutSec = 20)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSec)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        if ((Invoke-EdgeEval $Session "Boolean($Expression)") -eq $true) { return $true }
+        Start-Sleep -Milliseconds 200
+    }
+    return $false
+}
+
+function Stop-EdgeSession {
+    param($Session)
+    if (-not $Session) { return }
+    if ($Session.Socket) {
+        try { $null = Invoke-EdgeCdp $Session 'Browser.close' -TimeoutSec 5 } catch { }
+        $Session.Socket.Dispose()
+    }
+    $profileDir = $Session.ProfileDir
+    Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profileDir) } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Milliseconds 300
+    Remove-Item -LiteralPath $Session.Work -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+function Invoke-RenderedPage {
+    <#
+    .SYNOPSIS
+    Opens $Url in headless Edge, waits until $ReadyExpression is truthy (or
+    times out) and returns a hashtable with the value of each expression in
+    $Expressions (name -> JavaScript expression returning a JSON value).
+    #>
+    param(
+        [Parameter(Mandatory)][string]$Url,
+        [Parameter(Mandatory)][string]$ReadyExpression,
+        [Parameter(Mandatory)][hashtable]$Expressions,
+        [string]$BrowserPath = (Find-EdgeBrowser),
+        [int]$TimeoutSec = 30
+    )
+    $uri = [Uri]$Url
+    if (-not $uri.IsLoopback) { throw "Invoke-RenderedPage only opens loopback URLs, got $Url" }
+    $session = $null
+    try {
+        $session = Start-EdgeSession -BrowserPath $BrowserPath -TimeoutSec $TimeoutSec
+        $null = Invoke-EdgeCdp $session 'Page.navigate' @{ url = $Url }
+        $values = @{ __ready = (Wait-EdgeCondition $session $ReadyExpression -TimeoutSec $TimeoutSec) }
         foreach ($name in $Expressions.Keys) {
-            $reply = Send-CdpCommand -Socket $socket -Id ($id++) -Method 'Runtime.evaluate' -Params @{ expression = $Expressions[$name]; returnByValue = $true }
-            $values[$name] = Get-CdpEvalValue $reply
+            $values[$name] = Invoke-EdgeEval $session $Expressions[$name]
         }
-        try { $null = Send-CdpCommand -Socket $socket -Id ($id++) -Method 'Browser.close' -TimeoutSec 5 } catch { }
         return $values
     }
     finally {
-        if ($socket) { $socket.Dispose() }
-        Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" -ErrorAction SilentlyContinue |
-            Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profileDir) } |
-            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-        Start-Sleep -Milliseconds 300
-        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+        Stop-EdgeSession $session
     }
 }

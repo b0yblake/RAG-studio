@@ -5,6 +5,10 @@ RAG Studio release checks for one gate.
 
 .DESCRIPTION
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L01
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L02
+
+A gate also runs the required tests of every earlier implemented gate
+(regression).
 
 Exit codes: 0 PASS · 1 FAIL (a check failed) · 2 usage or environment error
 (unknown gate, gate without checks, missing tool or manifest).
@@ -30,7 +34,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
 # Gates whose suites exist. Extend phase by phase; never add a gate here
 # before its checks are written.
-$ImplementedGates = @('L01')
+$ImplementedGates = @('L01', 'L02')
 
 function Exit-Usage([string]$Message) {
     [Console]::Error.WriteLine("verify: $Message")
@@ -49,6 +53,18 @@ foreach ($key in 'gate', 'rust', 'web') {
     if (-not $Manifest.PSObject.Properties[$key]) { Exit-Usage "manifest has no '$key'" }
 }
 if ($Manifest.gate -ne $Gate) { Exit-Usage "manifest is for gate $($Manifest.gate), not $Gate" }
+
+# Earlier gates stay green: their required tests join this gate's list.
+$RequiredRust = [System.Collections.Generic.List[string]]::new()
+$RequiredWeb = [System.Collections.Generic.List[string]]::new()
+foreach ($earlier in $ImplementedGates[0..([array]::IndexOf($ImplementedGates, $Gate))]) {
+    $path = Join-Path $PSScriptRoot "verify/$earlier.manifest.json"
+    if (-not (Test-Path -LiteralPath $path)) { Exit-Usage "manifest missing: scripts/verify/$earlier.manifest.json" }
+    try { $m = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json -Depth 20 }
+    catch { Exit-Usage "manifest is not valid JSON: scripts/verify/$earlier.manifest.json" }
+    foreach ($name in @($m.rust.required)) { if (-not $RequiredRust.Contains($name)) { $RequiredRust.Add($name) } }
+    foreach ($name in @($m.web.required)) { if (-not $RequiredWeb.Contains($name)) { $RequiredWeb.Add($name) } }
+}
 
 if (-not $RunId) { $RunId = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6) }
 if ($RunId -notmatch '^[A-Za-z0-9._-]{1,64}$') { Exit-Usage 'RunId may contain only letters, digits, dot, dash and underscore' }
@@ -209,7 +225,7 @@ Invoke-Step 'rust-test' {
     $parsed = Read-CargoTestOutput -Lines $run.Lines
     $script:RustRun = $parsed
     $verdict = Test-SuiteResult -ExitCode $run.ExitCode -Passed $parsed.Summary.passed -Failed $parsed.Summary.failed `
-        -Results $parsed.Results -MinTests ([int]$Manifest.rust.min_tests) -Required @($Manifest.rust.required)
+        -Results $parsed.Results -MinTests ([int]$Manifest.rust.min_tests) -Required @($RequiredRust)
     $Counts.rust_tests_passed = $parsed.Summary.passed
     $Counts.rust_tests_failed = $parsed.Summary.failed
     $Counts.rust_tests_ignored = $parsed.Summary.ignored
@@ -240,7 +256,7 @@ Invoke-Step 'web-test' {
     $vitest = Invoke-Vitest -LogName 'web-test'
     $script:WebRun = $vitest.Parsed
     $verdict = Test-SuiteResult -ExitCode $vitest.Run.ExitCode -Passed $vitest.Parsed.Passed -Failed $vitest.Parsed.Failed `
-        -Results $vitest.Parsed.Results -MinTests ([int]$Manifest.web.min_tests) -Required @($Manifest.web.required) -OkValue 'passed'
+        -Results $vitest.Parsed.Results -MinTests ([int]$Manifest.web.min_tests) -Required @($RequiredWeb) -OkValue 'passed'
     $problems = @($verdict.Problems)
     if (-not $vitest.Parsed.Found) { $problems += 'vitest JSON report not produced' }
     $Counts.web_tests_passed = $vitest.Parsed.Passed
@@ -272,9 +288,10 @@ Invoke-Step 'contract-static' {
     $owners = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'apps'), (Join-Path $RepoRoot 'crates') -Recurse -Filter Cargo.toml |
             Where-Object { $_.FullName -notmatch '[\\/](node_modules|target)[\\/]' -and (Select-String -LiteralPath $_.FullName -Pattern '^\s*(rusqlite|rag-store)\s*=' -Quiet) } |
             ForEach-Object { Get-RelativePath $_.FullName })
-    $allowed = @('apps/hub/Cargo.toml', 'crates/store/Cargo.toml')
+    # rag-auth works on the store's transactions inside the Hub process (L02).
+    $allowed = @('apps/hub/Cargo.toml', 'crates/auth/Cargo.toml', 'crates/store/Cargo.toml')
     foreach ($owner in $owners) { if ($allowed -notcontains $owner) { $problems.Add("database dependency outside the Hub: $owner") } }
-    $checks.Add('only rag-hub and rag-store link the database')
+    $checks.Add('only rag-hub, rag-auth and rag-store link the database')
 
     # The Web client keeps no local data and calls no chat/ask endpoint.
     $sources = Get-ChildItem -LiteralPath (Join-Path $WebDir 'src') -Recurse -File -Include *.ts, *.tsx
@@ -319,6 +336,27 @@ Invoke-Step 'contract-static' {
         $problems.Add('install-hub-service.ps1 does not enforce a loopback bind')
     }
     $checks.Add('service scripts parse, require elevation, stay on loopback, leave the firewall alone')
+
+    if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L02')) {
+        # L02: access decisions recorded, smoke script present, no CORS and
+        # no TLS bypass anywhere in the Hub.
+        if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'docs/adr/0002-access.md'))) { $problems.Add('docs/adr/0002-access.md missing') }
+        $smoke = Join-Path $RepoRoot 'scripts/smoke-auth.ps1'
+        if (-not (Test-Path -LiteralPath $smoke)) { $problems.Add('scripts/smoke-auth.ps1 missing') }
+        else {
+            $tokens = $null; $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($smoke, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { $problems.Add("scripts/smoke-auth.ps1 has $($parseErrors.Count) parse error(s)") }
+            if ((Get-Content -LiteralPath $smoke -Raw) -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b') {
+                $problems.Add('smoke-auth.ps1 touches the firewall or a certificate store')
+            }
+        }
+        $hubSources = Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'apps/hub/src'), (Join-Path $RepoRoot 'crates/auth/src') -Recurse -File -Filter *.rs
+        foreach ($hit in ($hubSources | Select-String -Pattern '(?i)access-control-allow|CorsLayer|dangerous\(\)|NoCertificateVerification|danger_accept_invalid')) {
+            $problems.Add("CORS or TLS bypass in Hub source: $(Get-RelativePath $hit.Path):$($hit.LineNumber)")
+        }
+        $checks.Add('ADR 0002 and smoke-auth.ps1 present; no CORS header or TLS bypass in Hub source')
+    }
 
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
 }
@@ -400,19 +438,24 @@ Invoke-Step 'contract-runtime' {
         $browser = Find-EdgeBrowser
         if (-not $browser) { $problems.Add('Microsoft Edge not found: the rendered page cannot be checked') }
         else {
-            $rendered = Invoke-RenderedPage -Url "$url/" -BrowserPath $browser -ReadyExpression "document.querySelector('[data-testid=hub-readiness]')" -Expressions @{
-                version   = "document.querySelector('[data-testid=hub-version]')?.textContent ?? null"
-                readiness = "document.querySelector('[data-testid=hub-readiness]')?.textContent ?? null"
-                scripts   = "[...document.scripts].map(s => new URL(s.src, location.href).pathname).join(',')"
-                inputs    = "document.querySelectorAll('input, textarea, [contenteditable]').length"
+            $rendered = Invoke-RenderedPage -Url "$url/" -BrowserPath $browser -ReadyExpression "document.querySelector('[data-testid=hub-readiness]') && document.querySelector('[data-testid=login-form]')" -Expressions @{
+                version        = "document.querySelector('[data-testid=hub-version]')?.textContent ?? null"
+                readiness      = "document.querySelector('[data-testid=hub-readiness]')?.textContent ?? null"
+                scripts        = "[...document.scripts].map(s => new URL(s.src, location.href).pathname).join(',')"
+                editors        = "document.querySelectorAll('textarea, [contenteditable]').length"
+                inputs_outside = "[...document.querySelectorAll('input')].filter(i => !i.closest('form[data-testid=login-form]')).length"
+                login_inputs   = "[...document.querySelectorAll('form[data-testid=login-form] input')].map(i => i.name + ':' + i.type).join(',')"
             }
             if (-not $rendered.__ready) { $problems.Add('page did not render the Hub status in time') }
             if ($rendered.version -ne $WorkspaceVersion) { $problems.Add("rendered version '$($rendered.version)' != $WorkspaceVersion") }
             if ($rendered.readiness -ne 'Sẵn sàng') { $problems.Add("rendered readiness '$($rendered.readiness)'") }
             if ("$($rendered.scripts)" -match '@vite|/src/') { $problems.Add("page loads dev scripts: $($rendered.scripts)") }
-            if ([int]$rendered.inputs -ne 0) { $problems.Add("page has $($rendered.inputs) text input(s); L01 UI has none") }
+            # ADR 0002: no text area or editable region; inputs only in the sign-in form.
+            if ([int]$rendered.editors -ne 0) { $problems.Add("page has $($rendered.editors) textarea/contenteditable element(s)") }
+            if ([int]$rendered.inputs_outside -ne 0) { $problems.Add("page has $($rendered.inputs_outside) input(s) outside the sign-in form") }
+            if ("$($rendered.login_inputs)" -ne 'login:text,password:password') { $problems.Add("sign-in form fields are '$($rendered.login_inputs)'") }
         }
-        $checks.Add('headless Edge renders the real version from the Hub, no Vite')
+        $checks.Add('headless Edge renders the real version from the Hub, no Vite, inputs only in the sign-in form')
 
         # Crash, then restart on the same data root.
         $hub.Process.Kill(); $hub.Process.WaitForExit()
@@ -434,7 +477,7 @@ Invoke-Step 'verifier-self-test' {
     $problems = [System.Collections.Generic.List[string]]::new()
 
     # 1. Unknown or not-yet-implemented gates are errors, never PASS.
-    foreach ($bad in 'L99', 'L05', 'E01', 'l01', 'L01;whoami', 'L00') {
+    foreach ($bad in 'L99', 'L05', 'E01', 'l01', 'l02', 'L01;whoami', 'L02;whoami', 'L00') {
         $global:LASTEXITCODE = -999
         $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
         if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }
