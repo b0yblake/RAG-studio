@@ -1,0 +1,25 @@
+//! RAG Studio Hub: the one process that owns the knowledge store.
+//!
+//! The same [`Hub`] runtime serves the console mode (`rag-hub run`) and the
+//! Windows Service mode (`rag-hub service`). Web, and later REST and MCP,
+//! go through the same router and state.
+
+pub mod config;
+pub mod logging;
+pub mod runtime;
+pub mod server;
+#[cfg(windows)]
+pub mod service;
+
+pub use runtime::{Hub, HubConfig, HubError, RunningHub};
+
+use rag_core::version::BuildInfo;
+
+pub fn build_info() -> BuildInfo {
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
+    BuildInfo::new(env!("CARGO_PKG_VERSION"), profile)
+}

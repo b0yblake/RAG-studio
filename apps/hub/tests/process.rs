@@ -1,0 +1,180 @@
+//! Tests against the real `rag-hub` executable.
+
+mod common;
+
+use std::io::{BufRead, BufReader};
+use std::net::SocketAddr;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const EXE: &str = env!("CARGO_BIN_EXE_rag-hub");
+
+struct HubProcess {
+    child: Child,
+    addr: SocketAddr,
+}
+
+impl Drop for HubProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn spawn_hub(data_root: &std::path::Path) -> HubProcess {
+    spawn_hub_with(data_root, |_| {})
+}
+
+fn spawn_hub_with(data_root: &std::path::Path, customize: impl FnOnce(&mut Command)) -> HubProcess {
+    let mut command = Command::new(EXE);
+    command
+        .args(["run", "--bind", "127.0.0.1:0", "--data-root"])
+        .arg(data_root)
+        .env_remove("RAG_HUB_DATA_ROOT")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    customize(&mut command);
+    let mut child = command.spawn().expect("spawn rag-hub");
+    let stdout = child.stdout.take().expect("stdout");
+    let mut line = String::new();
+    BufReader::new(stdout)
+        .read_line(&mut line)
+        .expect("read listening line");
+    let addr = line
+        .trim()
+        .strip_prefix("listening http://")
+        .unwrap_or_else(|| panic!("unexpected first line: {line:?}"))
+        .parse()
+        .expect("addr");
+    HubProcess { child, addr }
+}
+
+fn run_to_exit(args: &[&str]) -> (i32, String) {
+    let output = Command::new(EXE)
+        .args(args)
+        .env_remove("RAG_HUB_DATA_ROOT")
+        .output()
+        .expect("run rag-hub");
+    (
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn second_process_on_the_same_data_root_exits_with_code_3() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("hub");
+    let first = spawn_hub(&root);
+    let (status, _) = common::wait_until_settled(first.addr);
+    assert_eq!(status, 200);
+
+    let root_arg = root.to_string_lossy().into_owned();
+    let (code, stderr) = run_to_exit(&["run", "--bind", "127.0.0.1:0", "--data-root", &root_arg]);
+    assert_eq!(code, 3, "stderr: {stderr}");
+    assert!(stderr.contains("already holds"), "{stderr}");
+    let (status, _) = common::get(first.addr, "/readyz");
+    assert_eq!(status, 200, "the first Hub keeps serving");
+}
+
+#[test]
+fn network_share_data_root_is_refused_with_code_4() {
+    for root in [r"\\server\share\hub", r"\\?\UNC\server\share\hub"] {
+        let started = Instant::now();
+        let (code, stderr) = run_to_exit(&["run", "--bind", "127.0.0.1:0", "--data-root", root]);
+        assert_eq!(code, 4, "{root}: {stderr}");
+        assert!(stderr.contains("network share"), "{stderr}");
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "refusal must not wait on the network"
+        );
+    }
+}
+
+#[test]
+fn non_loopback_bind_is_refused_with_code_4() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("hub").to_string_lossy().into_owned();
+    let (code, stderr) = run_to_exit(&["run", "--bind", "0.0.0.0:0", "--data-root", &root]);
+    assert_eq!(code, 4, "{stderr}");
+    assert!(stderr.contains("not loopback"), "{stderr}");
+}
+
+#[test]
+fn unknown_command_is_a_usage_error() {
+    let (code, _) = run_to_exit(&["serve-everything"]);
+    assert_eq!(code, 2);
+}
+
+#[cfg(windows)]
+#[test]
+fn service_mode_outside_the_service_manager_is_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("hub").to_string_lossy().into_owned();
+    let (code, stderr) = run_to_exit(&["service", "--bind", "127.0.0.1:0", "--data-root", &root]);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("must be started by Windows"), "{stderr}");
+}
+
+/// Console mode: Ctrl+Break reaches the Hub's stop handler, which finishes
+/// requests and writes, exits 0 and releases the data root.
+#[cfg(windows)]
+#[test]
+fn ctrl_break_stops_the_console_hub_cleanly() {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("hub");
+    let mut hub = spawn_hub_with(&root, |command| {
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    });
+    let (status, _) = common::wait_until_settled(hub.addr);
+    assert_eq!(status, 200);
+
+    // SAFETY: plain Win32 call; the group id is the child's process id
+    // because it was created with CREATE_NEW_PROCESS_GROUP.
+    let sent = unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, hub.child.id()) };
+    assert_ne!(
+        sent,
+        0,
+        "GenerateConsoleCtrlEvent failed (no shared console?): {}",
+        std::io::Error::last_os_error()
+    );
+
+    let started = Instant::now();
+    let exit = loop {
+        if let Some(exit) = hub.child.try_wait().expect("try_wait") {
+            break exit;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "hub did not stop after Ctrl+Break"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(exit.code(), Some(0), "clean stop exits 0");
+
+    // The data root is free again: a new Hub starts and becomes ready.
+    let again = spawn_hub(&root);
+    let (status, body) = common::wait_until_settled(again.addr);
+    assert_eq!(status, 200, "{body}");
+}
+
+#[test]
+fn killed_hub_restarts_on_the_same_data_root_with_an_intact_database() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("hub");
+    {
+        let first = spawn_hub(&root);
+        let (status, _) = common::wait_until_settled(first.addr);
+        assert_eq!(status, 200);
+        // Dropping kills the process without a clean stop (crash).
+    }
+    let started = Instant::now();
+    let second = spawn_hub(&root);
+    let (status, body) = common::wait_until_settled(second.addr);
+    assert_eq!(status, 200, "{body}");
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
