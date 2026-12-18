@@ -1,0 +1,733 @@
+{
+  "fixture_sha256": "2c01e52262ec5b65a5612f283b8c139ac41da5ec56efa3a83dff43cf154de167",
+  "sqlite": "3.55.0",
+  "scope": "synthetic_lexical_only",
+  "rows": 23,
+  "eligible": 15,
+  "unicode_probe": {
+    "default": {
+      "noi bo": false,
+      "doi soat noi bo": false
+    },
+    "diacritics_2": {
+      "noi bo": true,
+      "doi soat noi bo": false
+    },
+    "folded": {
+      "noi bo": true,
+      "doi soat noi bo": true
+    }
+  },
+  "payload": {
+    "positive_queries": 12,
+    "eligible_per_query": 15,
+    "all_eligible_once_bytes": 2884,
+    "all_eligible_repeated_bytes": 34608,
+    "retrieved_c_bytes": 3105,
+    "difference_bytes": 31503,
+    "reduction_pct": 91.03
+  },
+  "results": {
+    "A": {
+      "queries": 12,
+      "hit_at_3": 8,
+      "complete_at_3": 4,
+      "multi": 4,
+      "multi_hit": 4,
+      "multi_complete": 0,
+      "multi_bytes": 633,
+      "negatives": 9,
+      "correct_empty": 9,
+      "positive_bytes": 1253,
+      "details": [
+        {
+          "case": "Z01",
+          "returned": [
+            "PAY-MAIN"
+          ],
+          "missing": [
+            "EX-PAY"
+          ],
+          "hit": true,
+          "complete": false,
+          "correct_empty": null,
+          "bytes": 161
+        },
+        {
+          "case": "Z02",
+          "returned": [
+            "RF-MAIN"
+          ],
+          "missing": [
+            "EX-RF"
+          ],
+          "hit": true,
+          "complete": false,
+          "correct_empty": null,
+          "bytes": 161
+        },
+        {
+          "case": "Z03",
+          "returned": [
+            "EXP-MAIN"
+          ],
+          "missing": [
+            "EX-EXP"
+          ],
+          "hit": true,
+          "complete": false,
+          "correct_empty": null,
+          "bytes": 167
+        },
+        {
+          "case": "Z04",
+          "returned": [
+            "OTP-MAIN"
+          ],
+          "missing": [
+            "EX-OTP"
+          ],
+          "hit": true,
+          "complete": false,
+          "correct_empty": null,
+          "bytes": 144
+        },
+        {
+          "case": "Z05",
+          "returned": [],
+          "missing": [
+            "PLAN-A"
+          ],
+          "hit": false,
+          "complete": false,
+          "correct_empty": null,
+          "bytes": 2
+        },
+        {
+          "case": "Z06",
+          "returned": [],
+          "missing": [
+            "PLAN-B"
+          ],
+          "hit": false,
+          "complete": false,
+          "correct_empty": null,
+          "bytes": 2
+        },
+        {
+          "case": "Z07",
+          "returned": [],
+          "missing": [
+            "R01"
+          ],
+          "hit": false,
+          "complete": false,
+          "correct_empty": null,
+          "bytes": 2
+        },
+        {
+          "case": "Z08",
+          "returned": [],
+          "missing": [
+            "R02"
+          ],
+          "hit": false,
+          "complete": false,
+          "correct_empty": null,
+          "bytes": 2
+        },
+        {
+          "case": "Z09",
+          "returned": [
+            "EX-PAY"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 181
+        },
+        {
+          "case": "Z10",
+          "returned": [
+            "E01"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 136
+        },
+        {
+          "case": "Z11",
+          "returned": [
+            "E02"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 146
+        },
+        {
+          "case": "Z12",
+          "returned": [
+            "E03"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 149
+        },
+        {
+          "case": "Z13",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z14",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z15",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z16",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z17",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z18",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z19",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z20",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z21",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        }
+      ]
+    },
+    "B": {
+      "queries": 12,
+      "hit_at_3": 12,
+      "complete_at_3": 8,
+      "multi": 4,
+      "multi_hit": 4,
+      "multi_complete": 0,
+      "multi_bytes": 751,
+      "negatives": 9,
+      "correct_empty": 9,
+      "positive_bytes": 2299,
+      "details": [
+        {
+          "case": "Z01",
+          "returned": [
+            "PAY-MAIN"
+          ],
+          "missing": [
+            "EX-PAY"
+          ],
+          "hit": true,
+          "complete": false,
+          "correct_empty": null,
+          "bytes": 196
+        },
+        {
+          "case": "Z02",
+          "returned": [
+            "RF-MAIN"
+          ],
+          "missing": [
+            "EX-RF"
+          ],
+          "hit": true,
+          "complete": false,
+          "correct_empty": null,
+          "bytes": 184
+        },
+        {
+          "case": "Z03",
+          "returned": [
+            "EXP-MAIN"
+          ],
+          "missing": [
+            "EX-EXP"
+          ],
+          "hit": true,
+          "complete": false,
+          "correct_empty": null,
+          "bytes": 193
+        },
+        {
+          "case": "Z04",
+          "returned": [
+            "OTP-MAIN"
+          ],
+          "missing": [
+            "EX-OTP"
+          ],
+          "hit": true,
+          "complete": false,
+          "correct_empty": null,
+          "bytes": 178
+        },
+        {
+          "case": "Z05",
+          "returned": [
+            "PLAN-A"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 215
+        },
+        {
+          "case": "Z06",
+          "returned": [
+            "PLAN-B"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 222
+        },
+        {
+          "case": "Z07",
+          "returned": [
+            "R01"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 181
+        },
+        {
+          "case": "Z08",
+          "returned": [
+            "R02"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 199
+        },
+        {
+          "case": "Z09",
+          "returned": [
+            "EX-PAY"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 211
+        },
+        {
+          "case": "Z10",
+          "returned": [
+            "E01"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 167
+        },
+        {
+          "case": "Z11",
+          "returned": [
+            "E02"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 180
+        },
+        {
+          "case": "Z12",
+          "returned": [
+            "E03"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 173
+        },
+        {
+          "case": "Z13",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z14",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z15",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z16",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z17",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z18",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z19",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z20",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z21",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        }
+      ]
+    },
+    "C": {
+      "queries": 12,
+      "hit_at_3": 12,
+      "complete_at_3": 12,
+      "multi": 4,
+      "multi_hit": 4,
+      "multi_complete": 4,
+      "multi_bytes": 1557,
+      "negatives": 9,
+      "correct_empty": 9,
+      "positive_bytes": 3105,
+      "details": [
+        {
+          "case": "Z01",
+          "returned": [
+            "PAY-MAIN",
+            "EX-PAY"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 406
+        },
+        {
+          "case": "Z02",
+          "returned": [
+            "RF-MAIN",
+            "EX-RF"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 387
+        },
+        {
+          "case": "Z03",
+          "returned": [
+            "EXP-MAIN",
+            "EX-EXP"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 401
+        },
+        {
+          "case": "Z04",
+          "returned": [
+            "OTP-MAIN",
+            "EX-OTP"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 363
+        },
+        {
+          "case": "Z05",
+          "returned": [
+            "PLAN-A"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 215
+        },
+        {
+          "case": "Z06",
+          "returned": [
+            "PLAN-B"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 222
+        },
+        {
+          "case": "Z07",
+          "returned": [
+            "R01"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 181
+        },
+        {
+          "case": "Z08",
+          "returned": [
+            "R02"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 199
+        },
+        {
+          "case": "Z09",
+          "returned": [
+            "EX-PAY"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 211
+        },
+        {
+          "case": "Z10",
+          "returned": [
+            "E01"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 167
+        },
+        {
+          "case": "Z11",
+          "returned": [
+            "E02"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 180
+        },
+        {
+          "case": "Z12",
+          "returned": [
+            "E03"
+          ],
+          "missing": [],
+          "hit": true,
+          "complete": true,
+          "correct_empty": null,
+          "bytes": 173
+        },
+        {
+          "case": "Z13",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z14",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z15",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z16",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z17",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z18",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z19",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z20",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        },
+        {
+          "case": "Z21",
+          "returned": [],
+          "missing": [],
+          "hit": null,
+          "complete": null,
+          "correct_empty": true,
+          "bytes": 2
+        }
+      ]
+    }
+  }
+}

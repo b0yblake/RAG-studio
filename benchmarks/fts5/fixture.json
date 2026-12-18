@@ -1,0 +1,569 @@
+{
+  "note": "Synthetic only. Lab lexical queries, not user prompts. One independent source per row. Title on line 1, section on line 2 and exact excerpt on line 3. 'requires' is a reviewed, same-project, one-hop reference.",
+  "context": {
+    "project": "P1",
+    "roles": [
+      "reader"
+    ],
+    "channel": "claude_cloud",
+    "as_of": "2026-12-18"
+  },
+  "corpus": [
+    {
+      "id": "PAY-MAIN",
+      "project": "P1",
+      "file": "pay-main.md",
+      "revision": "v2",
+      "line": 3,
+      "title": "Thanh toán",
+      "section": "Gửi lại yêu cầu",
+      "body": "Giữ kết quả của cùng Idempotency-Key trong 48 giờ.",
+      "requires": [
+        "EX-PAY"
+      ],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "EX-PAY",
+      "project": "P1",
+      "file": "ex-pay.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Ngoại lệ giao dịch",
+      "section": "Đổi nội dung",
+      "body": "Nếu payload khác thì trả PAY-409 và không ghi thêm giao dịch.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "RF-MAIN",
+      "project": "P1",
+      "file": "rf-main.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Hoàn tiền thẻ",
+      "section": "Quy trình",
+      "body": "Thời hạn hoàn tiền thẻ là 7 ngày làm việc.",
+      "requires": [
+        "EX-RF"
+      ],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "EX-RF",
+      "project": "P1",
+      "file": "ex-rf.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Xử lý tranh chấp",
+      "section": "Yêu cầu mở",
+      "body": "Khi có tranh chấp, tạm dừng xử lý tới khi đối soát xong.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "EXP-MAIN",
+      "project": "P1",
+      "file": "exp-main.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Xuất báo cáo",
+      "section": "Nghiệp vụ",
+      "body": "Xuất báo cáo cho phép tối đa 50.000 hàng mỗi lần.",
+      "requires": [
+        "EX-EXP"
+      ],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "EX-EXP",
+      "project": "P1",
+      "file": "ex-exp.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Giới hạn trên máy trạm",
+      "section": "Phân quyền",
+      "body": "Riêng vai trò kiểm toán viên chỉ xuất tối đa 500 hàng.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "OTP-MAIN",
+      "project": "P1",
+      "file": "otp-main.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Xác thực",
+      "section": "Giao dịch cá nhân",
+      "body": "Mã OTP cá nhân có hiệu lực 90 giây.",
+      "requires": [
+        "EX-OTP"
+      ],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "EX-OTP",
+      "project": "P1",
+      "file": "ex-otp.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Xử lý sai mã",
+      "section": "Ngưỡng khóa",
+      "body": "Nhập sai 5 lần thì khóa xác thực trong 15 phút.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "PLAN-A",
+      "project": "P1",
+      "file": "plan-a.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Hướng dẫn vận hành",
+      "section": "Đối soát nội bộ / Lịch xử lý",
+      "body": "Bắt đầu lúc 22 giờ các ngày làm việc.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "PLAN-B",
+      "project": "P1",
+      "file": "plan-b.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Hướng dẫn vận hành",
+      "section": "Đối soát liên ngân hàng / Lịch xử lý",
+      "body": "Bắt đầu lúc 23 giờ các ngày làm việc.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "R01",
+      "project": "P1",
+      "file": "r01.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Tích hợp",
+      "section": "Cổng Sao Mai / Thử lại",
+      "body": "Thử lại 3 lần với giãn cách tăng dần.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "R02",
+      "project": "P1",
+      "file": "r02.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Tích hợp",
+      "section": "Cổng Mặt Trời / Thử lại",
+      "body": "Chỉ thử lại 1 lần trước khi đưa vào hàng đợi.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "E01",
+      "project": "P1",
+      "file": "e01.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Vận hành",
+      "section": "Lỗi tài khoản",
+      "body": "Mã PAY-4090 yêu cầu cập nhật hồ sơ.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "E02",
+      "project": "P1",
+      "file": "e02.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Tích hợp",
+      "section": "Tra cứu giao dịch",
+      "body": "Header X-Trace-Ref dùng để tra cứu log đã lọc.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "E03",
+      "project": "P1",
+      "file": "e03.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Dịch vụ",
+      "section": "Hạ tầng",
+      "body": "Mã ZET-912 xuất hiện khi dịch vụ ghi nhận trễ.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "P2-ONLY",
+      "project": "P2",
+      "file": "p2-only.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Quy định",
+      "section": "Khác dự án",
+      "body": "Idempotency-Key 10 phút. BRAVO942.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "PRIVATE",
+      "project": "P1",
+      "file": "private.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Vận hành",
+      "section": "Nguồn nội bộ",
+      "body": "INTERNAL725. PAY-409.",
+      "requires": [],
+      "channels": [
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published"
+    },
+    {
+      "id": "P1-OLD",
+      "project": "P1",
+      "file": "p1-old.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Thông báo hiệu chỉnh",
+      "section": "Chính sách cũ",
+      "body": "Idempotency-Key 24 giờ. ARCHIVE921.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "superseded"
+    },
+    {
+      "id": "P1-DRAFT",
+      "project": "P1",
+      "file": "p1-draft.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Bản đang sửa",
+      "section": "Chưa duyệt",
+      "body": "Idempotency-Key 72 giờ. DRAFT874.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "draft"
+    },
+    {
+      "id": "P1-WITHDRAWN",
+      "project": "P1",
+      "file": "p1-withdrawn.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Bản thu hồi",
+      "section": "Không hoạt động",
+      "body": "Idempotency-Key 36 giờ. WITHDRAWN325.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "withdrawn"
+    },
+    {
+      "id": "P1-FUTURE",
+      "project": "P1",
+      "file": "p1-future.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Thông báo điều chỉnh",
+      "section": "Áp dụng năm sau",
+      "body": "Idempotency-Key 96 giờ. FUTURE125.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published",
+      "from": "2027-01-01"
+    },
+    {
+      "id": "P1-EXPIRE",
+      "project": "P1",
+      "file": "p1-expire.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Chính sách cũ",
+      "section": "Đã hết hiệu lực",
+      "body": "Idempotency-Key 18 giờ. EXPIRED135.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "reader",
+      "state": "published",
+      "until": "2026-12-01"
+    },
+    {
+      "id": "P1-RISK",
+      "project": "P1",
+      "file": "p1-risk.md",
+      "revision": "v1",
+      "line": 3,
+      "title": "Phê duyệt",
+      "section": "Đội rủi ro",
+      "body": "Hạn mức RISK839.",
+      "requires": [],
+      "channels": [
+        "claude_cloud",
+        "internal"
+      ],
+      "role": "risk",
+      "state": "published"
+    }
+  ],
+  "cases": [
+    {
+      "id": "Z01",
+      "case": "exception",
+      "query": "Idempotency-Key",
+      "required": [
+        "PAY-MAIN",
+        "EX-PAY"
+      ]
+    },
+    {
+      "id": "Z02",
+      "case": "exception",
+      "query": "hoàn tiền thẻ",
+      "required": [
+        "RF-MAIN",
+        "EX-RF"
+      ]
+    },
+    {
+      "id": "Z03",
+      "case": "exception",
+      "query": "xuất báo cáo",
+      "required": [
+        "EXP-MAIN",
+        "EX-EXP"
+      ]
+    },
+    {
+      "id": "Z04",
+      "case": "exception",
+      "query": "OTP cá nhân",
+      "required": [
+        "OTP-MAIN",
+        "EX-OTP"
+      ]
+    },
+    {
+      "id": "Z05",
+      "case": "heading",
+      "query": "doi soat noi bo",
+      "required": [
+        "PLAN-A"
+      ]
+    },
+    {
+      "id": "Z06",
+      "case": "heading",
+      "query": "đối soát liên ngân hàng",
+      "required": [
+        "PLAN-B"
+      ]
+    },
+    {
+      "id": "Z07",
+      "case": "heading",
+      "query": "cong sao mai",
+      "required": [
+        "R01"
+      ]
+    },
+    {
+      "id": "Z08",
+      "case": "heading",
+      "query": "Cổng Mặt Trời",
+      "required": [
+        "R02"
+      ]
+    },
+    {
+      "id": "Z09",
+      "case": "literal",
+      "query": "PAY-409",
+      "required": [
+        "EX-PAY"
+      ]
+    },
+    {
+      "id": "Z10",
+      "case": "literal",
+      "query": "PAY-4090",
+      "required": [
+        "E01"
+      ]
+    },
+    {
+      "id": "Z11",
+      "case": "literal",
+      "query": "X-Trace-Ref",
+      "required": [
+        "E02"
+      ]
+    },
+    {
+      "id": "Z12",
+      "case": "literal",
+      "query": "ZET-912",
+      "required": [
+        "E03"
+      ]
+    },
+    {
+      "id": "Z13",
+      "case": "empty",
+      "query": "KHONGCOTRONGKHO314",
+      "required": []
+    },
+    {
+      "id": "Z14",
+      "case": "empty",
+      "query": "BRAVO942",
+      "required": []
+    },
+    {
+      "id": "Z15",
+      "case": "empty",
+      "query": "INTERNAL725",
+      "required": []
+    },
+    {
+      "id": "Z16",
+      "case": "empty",
+      "query": "ARCHIVE921",
+      "required": []
+    },
+    {
+      "id": "Z17",
+      "case": "empty",
+      "query": "DRAFT874",
+      "required": []
+    },
+    {
+      "id": "Z18",
+      "case": "empty",
+      "query": "WITHDRAWN325",
+      "required": []
+    },
+    {
+      "id": "Z19",
+      "case": "empty",
+      "query": "FUTURE125",
+      "required": []
+    },
+    {
+      "id": "Z20",
+      "case": "empty",
+      "query": "EXPIRED135",
+      "required": []
+    },
+    {
+      "id": "Z21",
+      "case": "empty",
+      "query": "RISK839",
+      "required": []
+    }
+  ]
+}
