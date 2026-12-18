@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { fetchHubStatus, type HubStatus, type Readiness } from './hub.ts';
+import { createSessionClient, type SessionClient } from './session.ts';
+import { SessionPanel } from './SessionPanel.tsx';
 
 type ViewState = { kind: 'loading' } | HubStatus;
 
@@ -17,9 +19,12 @@ function readinessText(readiness: Readiness): string {
 
 export interface AppProps {
   load?: () => Promise<HubStatus>;
+  session?: SessionClient;
 }
 
-export function App({ load = fetchHubStatus }: AppProps) {
+const defaultSession = createSessionClient();
+
+export function App({ load = fetchHubStatus, session = defaultSession }: AppProps) {
   const [state, setState] = useState<ViewState>({ kind: 'loading' });
 
   useEffect(() => {
@@ -74,6 +79,7 @@ export function App({ load = fetchHubStatus }: AppProps) {
           Kiểm tra lại
         </button>
       </section>
+      <SessionPanel client={session} />
     </main>
   );
 }
