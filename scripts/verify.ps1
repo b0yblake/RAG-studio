@@ -1,0 +1,498 @@
+#Requires -Version 7.2
+<#
+.SYNOPSIS
+RAG Studio release checks for one gate.
+
+.DESCRIPTION
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L01
+
+Exit codes: 0 PASS · 1 FAIL (a check failed) · 2 usage or environment error
+(unknown gate, gate without checks, missing tool or manifest).
+
+A gate never passes on an empty or filtered-to-zero suite, a missing
+required test, or a native command whose exit code was not checked.
+Report: artifacts/checks/<gate>/<run>/result.json (outside Git, filtered:
+no user name, host name or absolute paths).
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Gate,
+    [string]$RunId
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'lib/VerifyLib.ps1')
+. (Join-Path $PSScriptRoot 'lib/WebRender.ps1')
+
+$GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
+# Gates whose suites exist. Extend phase by phase; never add a gate here
+# before its checks are written.
+$ImplementedGates = @('L01')
+
+function Exit-Usage([string]$Message) {
+    [Console]::Error.WriteLine("verify: $Message")
+    exit 2
+}
+
+if ($Gate -cnotmatch $GatePattern) { Exit-Usage "unknown gate '$Gate' (expected L00-L16 or E01-E04)" }
+if ($Gate -eq 'L00') { Exit-Usage 'L00 is checked directly with the commands in PLAN.md (L00); verify.ps1 starts at L01' }
+if ($ImplementedGates -notcontains $Gate) { Exit-Usage "gate $Gate has no checks yet; it cannot pass until its suite is added to verify.ps1" }
+
+$ManifestPath = Join-Path $PSScriptRoot "verify/$Gate.manifest.json"
+if (-not (Test-Path -LiteralPath $ManifestPath)) { Exit-Usage "manifest missing: scripts/verify/$Gate.manifest.json" }
+try { $Manifest = Get-Content -LiteralPath $ManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json -Depth 20 }
+catch { Exit-Usage "manifest is not valid JSON: scripts/verify/$Gate.manifest.json" }
+foreach ($key in 'gate', 'rust', 'web') {
+    if (-not $Manifest.PSObject.Properties[$key]) { Exit-Usage "manifest has no '$key'" }
+}
+if ($Manifest.gate -ne $Gate) { Exit-Usage "manifest is for gate $($Manifest.gate), not $Gate" }
+
+if (-not $RunId) { $RunId = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6) }
+if ($RunId -notmatch '^[A-Za-z0-9._-]{1,64}$') { Exit-Usage 'RunId may contain only letters, digits, dot, dash and underscore' }
+
+$RunDir = Join-Path $RepoRoot "artifacts/checks/$Gate/$RunId"
+$LogDir = Join-Path $RunDir 'logs'
+New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+$StartedAt = Get-Date
+$Steps = [System.Collections.Generic.List[object]]::new()
+$Counts = [ordered]@{}
+
+function Get-RelativePath([string]$Path) {
+    return [System.IO.Path]::GetRelativePath($RepoRoot, $Path).Replace('\', '/')
+}
+
+function Invoke-Native {
+    <# Runs a native command from the repo root, logs its output and returns
+       the exit code read immediately after the process ends. #>
+    param(
+        [Parameter(Mandatory)][string]$LogName,
+        [Parameter(Mandatory)][string]$Command,
+        [string[]]$Arguments = @(),
+        [hashtable]$Environment = @{}
+    )
+    $log = Join-Path $LogDir "$LogName.log"
+    $saved = @{}
+    foreach ($key in $Environment.Keys) {
+        $saved[$key] = [Environment]::GetEnvironmentVariable($key)
+        [Environment]::SetEnvironmentVariable($key, $Environment[$key])
+    }
+    $previousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    Push-Location -LiteralPath $RepoRoot
+    try {
+        $global:LASTEXITCODE = -999
+        $lines = @(& $Command @Arguments 2>&1 | ForEach-Object { "$_" })
+        $code = $global:LASTEXITCODE
+    }
+    finally {
+        Pop-Location
+        $ErrorActionPreference = $previousPreference
+        foreach ($key in $saved.Keys) { [Environment]::SetEnvironmentVariable($key, $saved[$key]) }
+    }
+    if ($null -eq $code -or $code -eq -999) { $code = -1 }
+    Set-Content -LiteralPath $log -Value $lines -Encoding utf8
+    return [pscustomobject]@{ ExitCode = [int]$code; Lines = $lines; Log = (Get-RelativePath $log) }
+}
+
+function Invoke-Step {
+    param([Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][scriptblock]$Body)
+    Write-Host ("[{0}] {1} ..." -f (Get-Date -Format 'HH:mm:ss'), $Name)
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    try {
+        $outcome = & $Body
+        if ($null -eq $outcome -or -not $outcome.PSObject.Properties['Status']) {
+            $outcome = [pscustomobject]@{ Status = 'FAIL'; Detail = 'step returned no status' }
+        }
+    }
+    catch {
+        $outcome = [pscustomobject]@{ Status = 'FAIL'; Detail = "exception: $($_.Exception.Message)" }
+    }
+    $watch.Stop()
+    $entry = [ordered]@{
+        name        = $Name
+        status      = $outcome.Status
+        duration_ms = [int]$watch.Elapsed.TotalMilliseconds
+    }
+    foreach ($property in 'Command', 'ExitCode', 'Log', 'Counts', 'Detail', 'Checks') {
+        if ($outcome.PSObject.Properties[$property] -and $null -ne $outcome.$property) {
+            $value = $outcome.$property
+            if ($value -is [string]) { $value = Get-SanitizedText -Text $value -RepoRoot $RepoRoot }
+            elseif ($value -is [System.Array]) { $value = @($value | ForEach-Object { if ($_ -is [string]) { Get-SanitizedText -Text $_ -RepoRoot $RepoRoot } else { $_ } }) }
+            $entry[$property.ToLowerInvariant() -replace 'exitcode', 'exit_code'] = $value
+        }
+    }
+    $Steps.Add([pscustomobject]$entry)
+    $color = if ($outcome.Status -eq 'PASS') { 'Green' } else { 'Red' }
+    Write-Host ("    {0} ({1} ms)" -f $outcome.Status, $entry.duration_ms) -ForegroundColor $color
+    if ($outcome.Status -ne 'PASS' -and $outcome.PSObject.Properties['Detail']) {
+        foreach ($line in @($outcome.Detail)) { Write-Host "    - $line" -ForegroundColor Red }
+    }
+}
+
+function Step-Native {
+    # A step that passes only when the native command exits 0.
+    param([string]$LogName, [string]$Command, [string[]]$Arguments, [hashtable]$Environment = @{})
+    $run = Invoke-Native -LogName $LogName -Command $Command -Arguments $Arguments -Environment $Environment
+    [pscustomobject]@{
+        Status   = if ($run.ExitCode -eq 0) { 'PASS' } else { 'FAIL' }
+        Command  = "$Command $($Arguments -join ' ')"
+        ExitCode = $run.ExitCode
+        Log      = $run.Log
+        Detail   = if ($run.ExitCode -ne 0) { @($run.Lines | Select-Object -Last 15) } else { $null }
+    }
+}
+
+function Write-Report([string]$Result, [int]$ExitCode) {
+    $report = [ordered]@{
+        schema      = 1
+        gate        = $Gate
+        run_id      = $RunId
+        started_at  = $StartedAt.ToString('o')
+        finished_at = (Get-Date).ToString('o')
+        result      = $Result
+        exit_code   = $ExitCode
+        environment = $script:EnvironmentInfo
+        counts      = $Counts
+        steps       = @($Steps)
+    }
+    $path = Join-Path $RunDir 'result.json'
+    $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $path -Encoding utf8
+    return $path
+}
+
+# ---------------------------------------------------------------- preflight
+$script:EnvironmentInfo = [ordered]@{ os = [System.Environment]::OSVersion.VersionString; pwsh = $PSVersionTable.PSVersion.ToString() }
+$missing = @('cargo', 'rustc', 'node', 'npm.cmd') | Where-Object { -not (Get-Command $_ -ErrorAction SilentlyContinue) }
+if ($missing) {
+    $Steps.Add([pscustomobject]@{ name = 'preflight'; status = 'ERROR'; detail = "missing tools: $($missing -join ', ')" })
+    $null = Write-Report -Result 'ERROR' -ExitCode 2
+    Exit-Usage "missing tools: $($missing -join ', ')"
+}
+$toolchainFile = Join-Path $RepoRoot 'rust-toolchain.toml'
+$pinned = if (Test-Path -LiteralPath $toolchainFile) { ([regex]::Match((Get-Content -LiteralPath $toolchainFile -Raw), 'channel\s*=\s*"([^"]+)"')).Groups[1].Value } else { '' }
+Push-Location -LiteralPath $RepoRoot
+try {
+    $script:EnvironmentInfo.rustc = (& rustc --version)
+    $script:EnvironmentInfo.node = (& node --version)
+    $script:EnvironmentInfo.npm = (& npm.cmd --version)
+    $metadata = & cargo metadata --format-version 1 --no-deps --locked 2>$null | ConvertFrom-Json -Depth 30
+    if ($LASTEXITCODE -ne 0) { Exit-Usage 'cargo metadata failed (is Cargo.lock up to date?)' }
+}
+finally { Pop-Location }
+$TargetDir = $metadata.target_directory
+$WorkspaceVersion = ([regex]::Match((Get-Content -LiteralPath (Join-Path $RepoRoot 'Cargo.toml') -Raw), '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"')).Groups[1].Value
+$script:EnvironmentInfo.workspace_version = $WorkspaceVersion
+
+Write-Host "verify $Gate · run $RunId"
+Invoke-Step 'preflight' {
+    $problems = @()
+    if (-not $pinned) { $problems += 'rust-toolchain.toml has no channel' }
+    elseif ($script:EnvironmentInfo.rustc -notmatch "^rustc $([regex]::Escape($pinned)) ") { $problems += "rustc is '$($script:EnvironmentInfo.rustc)', toolchain pins $pinned" }
+    foreach ($file in 'Cargo.lock', 'apps/web/package-lock.json', 'rust-toolchain.toml') {
+        if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $file))) { $problems += "missing $file" }
+    }
+    if (-not $WorkspaceVersion) { $problems += 'workspace version not found in Cargo.toml' }
+    [pscustomobject]@{ Status = if ($problems) { 'FAIL' } else { 'PASS' }; Detail = $problems }
+}
+
+# --------------------------------------------------------------- Rust suite
+Invoke-Step 'rust-fmt' { Step-Native 'rust-fmt' 'cargo' @('fmt', '--all', '--check') }
+Invoke-Step 'rust-clippy' { Step-Native 'rust-clippy' 'cargo' @('clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings') }
+Invoke-Step 'rust-build' { Step-Native 'rust-build' 'cargo' @('build', '--workspace', '--locked') }
+
+$script:RustRun = $null
+Invoke-Step 'rust-test' {
+    $run = Invoke-Native -LogName 'rust-test' -Command 'cargo' -Arguments @('test', '--workspace', '--locked', '--no-fail-fast')
+    $parsed = Read-CargoTestOutput -Lines $run.Lines
+    $script:RustRun = $parsed
+    $verdict = Test-SuiteResult -ExitCode $run.ExitCode -Passed $parsed.Summary.passed -Failed $parsed.Summary.failed `
+        -Results $parsed.Results -MinTests ([int]$Manifest.rust.min_tests) -Required @($Manifest.rust.required)
+    $Counts.rust_tests_passed = $parsed.Summary.passed
+    $Counts.rust_tests_failed = $parsed.Summary.failed
+    $Counts.rust_tests_ignored = $parsed.Summary.ignored
+    [pscustomobject]@{
+        Status = $verdict.Status; Command = 'cargo test --workspace --locked --no-fail-fast'; ExitCode = $run.ExitCode; Log = $run.Log
+        Counts = $parsed.Summary; Detail = $verdict.Problems
+    }
+}
+
+# ---------------------------------------------------------------- Web suite
+$WebDir = Join-Path $RepoRoot 'apps/web'
+Invoke-Step 'web-ci' { Step-Native 'web-ci' 'npm.cmd' @('--prefix', 'apps/web', 'ci') }
+Invoke-Step 'web-typecheck' { Step-Native 'web-typecheck' 'npm.cmd' @('--prefix', 'apps/web', 'run', 'typecheck') }
+Invoke-Step 'web-lint' { Step-Native 'web-lint' 'npm.cmd' @('--prefix', 'apps/web', 'run', 'lint') }
+
+function Invoke-Vitest {
+    param([string]$LogName, [string[]]$Extra = @(), [hashtable]$Environment = @{})
+    $jsonPath = Join-Path $LogDir "$LogName.vitest.json"
+    Remove-Item -LiteralPath $jsonPath -ErrorAction SilentlyContinue
+    $arguments = @('--prefix', 'apps/web', 'run', 'test', '--', '--reporter=default', '--reporter=json', "--outputFile.json=$jsonPath") + $Extra
+    $run = Invoke-Native -LogName $LogName -Command 'npm.cmd' -Arguments $arguments -Environment $Environment
+    $parsed = Read-VitestJson -Path $jsonPath
+    [pscustomobject]@{ Run = $run; Parsed = $parsed }
+}
+
+$script:WebRun = $null
+Invoke-Step 'web-test' {
+    $vitest = Invoke-Vitest -LogName 'web-test'
+    $script:WebRun = $vitest.Parsed
+    $verdict = Test-SuiteResult -ExitCode $vitest.Run.ExitCode -Passed $vitest.Parsed.Passed -Failed $vitest.Parsed.Failed `
+        -Results $vitest.Parsed.Results -MinTests ([int]$Manifest.web.min_tests) -Required @($Manifest.web.required) -OkValue 'passed'
+    $problems = @($verdict.Problems)
+    if (-not $vitest.Parsed.Found) { $problems += 'vitest JSON report not produced' }
+    $Counts.web_tests_passed = $vitest.Parsed.Passed
+    $Counts.web_tests_failed = $vitest.Parsed.Failed
+    [pscustomobject]@{
+        Status = if ($problems) { 'FAIL' } else { 'PASS' }; Command = 'npm run test (vitest run)'; ExitCode = $vitest.Run.ExitCode
+        Log = $vitest.Run.Log; Counts = [ordered]@{ passed = $vitest.Parsed.Passed; failed = $vitest.Parsed.Failed; total = $vitest.Parsed.Total }; Detail = $problems
+    }
+}
+Invoke-Step 'web-build' { Step-Native 'web-build' 'npm.cmd' @('--prefix', 'apps/web', 'run', 'build') }
+
+# ------------------------------------------------------- static contracts
+Invoke-Step 'contract-static' {
+    $checks = [System.Collections.Generic.List[string]]::new()
+    $problems = [System.Collections.Generic.List[string]]::new()
+
+    # Exact, locked dependency versions.
+    $package = Get-Content -LiteralPath (Join-Path $WebDir 'package.json') -Raw | ConvertFrom-Json -AsHashtable
+    foreach ($section in 'dependencies', 'devDependencies') {
+        if ($package.ContainsKey($section)) {
+            foreach ($dep in $package[$section].GetEnumerator()) {
+                if ($dep.Value -notmatch '^\d+\.\d+\.\d+$') { $problems.Add("web dependency not pinned exactly: $($dep.Key)@$($dep.Value)") }
+            }
+        }
+    }
+    $checks.Add('web dependencies pinned exactly')
+
+    # Only the Hub owns the database: no other crate links SQLite.
+    $owners = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'apps'), (Join-Path $RepoRoot 'crates') -Recurse -Filter Cargo.toml |
+            Where-Object { $_.FullName -notmatch '[\\/](node_modules|target)[\\/]' -and (Select-String -LiteralPath $_.FullName -Pattern '^\s*(rusqlite|rag-store)\s*=' -Quiet) } |
+            ForEach-Object { Get-RelativePath $_.FullName })
+    $allowed = @('apps/hub/Cargo.toml', 'crates/store/Cargo.toml')
+    foreach ($owner in $owners) { if ($allowed -notcontains $owner) { $problems.Add("database dependency outside the Hub: $owner") } }
+    $checks.Add('only rag-hub and rag-store link the database')
+
+    # The Web client keeps no local data and calls no chat/ask endpoint.
+    $sources = Get-ChildItem -LiteralPath (Join-Path $WebDir 'src') -Recurse -File -Include *.ts, *.tsx
+    foreach ($hit in ($sources | Select-String -CaseSensitive -Pattern '\b(localStorage|sessionStorage|indexedDB|openDatabase)\b')) {
+        $problems.Add("browser storage in web source: $(Get-RelativePath $hit.Path):$($hit.LineNumber)")
+    }
+    foreach ($hit in ($sources | Select-String -Pattern '[''"`]/(api/v\d+/)?(ask|chat)\b')) {
+        $problems.Add("chat/ask endpoint referenced: $(Get-RelativePath $hit.Path):$($hit.LineNumber)")
+    }
+    $checks.Add('web source has no browser storage and no chat/ask endpoint')
+
+    # Built app exists and ships nothing named ask/chat.
+    $dist = Join-Path $WebDir 'dist'
+    if (-not (Test-Path -LiteralPath (Join-Path $dist 'index.html'))) { $problems.Add('apps/web/dist/index.html missing') }
+    else {
+        foreach ($item in Get-ChildItem -LiteralPath $dist -Recurse) {
+            if ([System.IO.Path]::GetFileNameWithoutExtension($item.Name) -match '^(ask|chat)$') { $problems.Add("dist contains $($item.Name)") }
+        }
+        $index = Get-Content -LiteralPath (Join-Path $dist 'index.html') -Raw
+        if ($index -match '@vite/client|/src/main') { $problems.Add('dist/index.html still references the Vite dev server') }
+    }
+    $checks.Add('dist is a production build without Vite dev scripts')
+
+    # Service scripts cannot run here without admin: at least they must
+    # parse, demand elevation, keep the Hub on loopback and leave the
+    # firewall alone (L01-T03; the LAN profile is L02).
+    $serviceDir = Join-Path $RepoRoot 'scripts/service'
+    foreach ($name in 'ServiceLib.ps1', 'install-hub-service.ps1', 'uninstall-hub-service.ps1', 'check-hub-service.ps1') {
+        $path = Join-Path $serviceDir $name
+        if (-not (Test-Path -LiteralPath $path)) { $problems.Add("scripts/service/$name missing"); continue }
+        $tokens = $null; $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
+        if ($parseErrors.Count) { $problems.Add("scripts/service/$name has $($parseErrors.Count) parse error(s), first at line $($parseErrors[0].Extent.StartLineNumber)") }
+        if ($name -ne 'ServiceLib.ps1' -and -not ($ast.ScriptRequirements -and $ast.ScriptRequirements.IsElevationRequired)) {
+            $problems.Add("scripts/service/$name does not require elevation")
+        }
+        $text = Get-Content -LiteralPath $path -Raw
+        if ($text -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall') { $problems.Add("scripts/service/$name changes the firewall") }
+    }
+    $install = Join-Path $serviceDir 'install-hub-service.ps1'
+    if ((Test-Path -LiteralPath $install) -and -not (Select-String -LiteralPath $install -Pattern 'Assert-LoopbackBind' -Quiet)) {
+        $problems.Add('install-hub-service.ps1 does not enforce a loopback bind')
+    }
+    $checks.Add('service scripts parse, require elevation, stay on loopback, leave the firewall alone')
+
+    [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
+}
+
+# ------------------------------------------------------ runtime contracts
+function Start-HubProcess {
+    param([string]$DataRoot, [string]$Name)
+    $exe = Join-Path $TargetDir 'debug/rag-hub.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { throw "rag-hub.exe not built at $(Get-RelativePath $exe)" }
+    $stdout = Join-Path $LogDir "$Name.stdout.log"
+    $stderr = Join-Path $LogDir "$Name.stderr.log"
+    $arguments = @('run', '--bind', '127.0.0.1:0', '--data-root', "`"$DataRoot`"", '--web-dir', "`"$(Join-Path $WebDir 'dist')`"")
+    $process = Start-Process -FilePath $exe -ArgumentList $arguments -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -WindowStyle Hidden
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline) {
+        if ($process.HasExited) { throw "rag-hub exited early with code $($process.ExitCode)" }
+        $line = Get-Content -LiteralPath $stdout -TotalCount 1 -ErrorAction SilentlyContinue
+        if ($line -match '^listening (http://127\.0\.0\.1:\d+)$') { return [pscustomobject]@{ Process = $process; Url = $Matches[1] } }
+        Start-Sleep -Milliseconds 100
+    }
+    $process.Kill(); throw 'rag-hub did not report its address within 30 s'
+}
+
+function Wait-Ready([string]$Url) {
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        $response = Invoke-WebRequest -Uri "$Url/readyz" -SkipHttpErrorCheck -TimeoutSec 5
+        if ($response.StatusCode -eq 200) { return $response }
+        Start-Sleep -Milliseconds 100
+    } while ((Get-Date) -lt $deadline)
+    return $response
+}
+
+Invoke-Step 'contract-runtime' {
+    $checks = [System.Collections.Generic.List[string]]::new()
+    $problems = [System.Collections.Generic.List[string]]::new()
+    $dataRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('rag-verify-' + [guid]::NewGuid().ToString('N').Substring(0, 10))
+    $hub = $null
+    try {
+        $hub = Start-HubProcess -DataRoot $dataRoot -Name 'hub-1'
+        $url = $hub.Url
+
+        $health = Invoke-WebRequest -Uri "$url/healthz" -SkipHttpErrorCheck
+        if ($health.StatusCode -ne 200 -or $health.Content -ne '{"status":"ok"}') { $problems.Add("healthz: $($health.StatusCode) $($health.Content)") }
+        $checks.Add('healthz is exactly {"status":"ok"}')
+
+        $ready = Wait-Ready $url
+        if ($ready.StatusCode -ne 200 -or $ready.Content -ne '{"status":"ready"}') { $problems.Add("readyz: $($ready.StatusCode) $($ready.Content)") }
+        $checks.Add('readyz turns ready once the database is open')
+
+        $version = Invoke-RestMethod -Uri "$url/api/v1/version"
+        if ($version.version -ne $WorkspaceVersion) { $problems.Add("api version $($version.version) != workspace $WorkspaceVersion") }
+        $checks.Add('api version equals the workspace version')
+
+        $page = Invoke-WebRequest -Uri "$url/" -SkipHttpErrorCheck
+        if ($page.StatusCode -ne 200 -or $page.Content -notmatch '<div id="root">') { $problems.Add("GET / returned $($page.StatusCode)") }
+        if (-not ("$($page.Headers['Content-Security-Policy'])" -match "default-src 'self'")) { $problems.Add('GET / has no CSP') }
+        $checks.Add('built web app served by the Hub with CSP')
+
+        foreach ($path in '/ask', '/chat', '/api/v1/ask', '/api/v1/chat') {
+            foreach ($method in 'GET', 'POST') {
+                $response = Invoke-WebRequest -Uri "$url$path" -Method $method -SkipHttpErrorCheck
+                if ($response.StatusCode -ne 404) { $problems.Add("$method $path returned $($response.StatusCode)") }
+            }
+        }
+        $checks.Add('no /ask or /chat route (GET and POST)')
+
+        $exe = Join-Path $TargetDir 'debug/rag-hub.exe'
+        $second = Start-Process -FilePath $exe -ArgumentList @('run', '--bind', '127.0.0.1:0', '--data-root', "`"$dataRoot`"") -RedirectStandardOutput (Join-Path $LogDir 'hub-second.stdout.log') -RedirectStandardError (Join-Path $LogDir 'hub-second.stderr.log') -PassThru -Wait -WindowStyle Hidden
+        if ($second.ExitCode -ne 3) { $problems.Add("second Hub on the same data root exited $($second.ExitCode), expected 3") }
+        $checks.Add('second Hub on the same data root exits 3')
+
+        # Service mode is only for the Service Control Manager (L01-T03).
+        $svcMode = Start-Process -FilePath $exe -ArgumentList @('service', '--service-name', 'RAGStudioHubVerify', '--bind', '127.0.0.1:0', '--data-root', "`"$dataRoot`"") -RedirectStandardOutput (Join-Path $LogDir 'hub-service-mode.stdout.log') -RedirectStandardError (Join-Path $LogDir 'hub-service-mode.stderr.log') -PassThru -Wait -WindowStyle Hidden
+        if ($svcMode.ExitCode -ne 2) { $problems.Add("service mode outside the SCM exited $($svcMode.ExitCode), expected 2") }
+        if ((Invoke-WebRequest -Uri "$url/readyz" -SkipHttpErrorCheck).StatusCode -ne 200) { $problems.Add('first Hub not ready after the service-mode attempt') }
+        $checks.Add('service mode outside the Service Control Manager exits 2, first Hub unaffected')
+
+        $browser = Find-EdgeBrowser
+        if (-not $browser) { $problems.Add('Microsoft Edge not found: the rendered page cannot be checked') }
+        else {
+            $rendered = Invoke-RenderedPage -Url "$url/" -BrowserPath $browser -ReadyExpression "document.querySelector('[data-testid=hub-readiness]')" -Expressions @{
+                version   = "document.querySelector('[data-testid=hub-version]')?.textContent ?? null"
+                readiness = "document.querySelector('[data-testid=hub-readiness]')?.textContent ?? null"
+                scripts   = "[...document.scripts].map(s => new URL(s.src, location.href).pathname).join(',')"
+                inputs    = "document.querySelectorAll('input, textarea, [contenteditable]').length"
+            }
+            if (-not $rendered.__ready) { $problems.Add('page did not render the Hub status in time') }
+            if ($rendered.version -ne $WorkspaceVersion) { $problems.Add("rendered version '$($rendered.version)' != $WorkspaceVersion") }
+            if ($rendered.readiness -ne 'Sẵn sàng') { $problems.Add("rendered readiness '$($rendered.readiness)'") }
+            if ("$($rendered.scripts)" -match '@vite|/src/') { $problems.Add("page loads dev scripts: $($rendered.scripts)") }
+            if ([int]$rendered.inputs -ne 0) { $problems.Add("page has $($rendered.inputs) text input(s); L01 UI has none") }
+        }
+        $checks.Add('headless Edge renders the real version from the Hub, no Vite')
+
+        # Crash, then restart on the same data root.
+        $hub.Process.Kill(); $hub.Process.WaitForExit()
+        $hub = Start-HubProcess -DataRoot $dataRoot -Name 'hub-2'
+        $ready = Wait-Ready $hub.Url
+        if ($ready.StatusCode -ne 200) { $problems.Add("after kill and restart readyz is $($ready.StatusCode)") }
+        $checks.Add('killed Hub restarts on the same data root and is ready')
+    }
+    finally {
+        if ($hub -and -not $hub.Process.HasExited) { $hub.Process.Kill(); $hub.Process.WaitForExit() }
+        Remove-Item -LiteralPath $dataRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
+}
+
+# ------------------------------------------------- verifier self-test (L01-T05)
+Invoke-Step 'verifier-self-test' {
+    $checks = [System.Collections.Generic.List[string]]::new()
+    $problems = [System.Collections.Generic.List[string]]::new()
+
+    # 1. Unknown or not-yet-implemented gates are errors, never PASS.
+    foreach ($bad in 'L99', 'L05', 'E01', 'l01', 'L01;whoami', 'L00') {
+        $global:LASTEXITCODE = -999
+        $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
+        if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }
+    }
+    $checks.Add('unknown, lower-case, injected and unimplemented gates exit 2')
+
+    # 2. A deliberately failing Rust test turns the suite red; fixed, it passes.
+    $canary = 'rag_core::verify_canary::verify_canary'
+    $failRun = Invoke-Native -LogName 'self-rust-canary-fail' -Command 'cargo' -Arguments @('test', '-p', 'rag-core', '--locked', '--lib', 'verify_canary') -Environment @{ RAG_VERIFY_CANARY = 'fail' }
+    $failParsed = Read-CargoTestOutput -Lines $failRun.Lines
+    $failVerdict = Test-SuiteResult -ExitCode $failRun.ExitCode -Passed $failParsed.Summary.passed -Failed $failParsed.Summary.failed -Results $failParsed.Results -MinTests 1 -Required @($canary)
+    if ($failRun.ExitCode -eq 0 -or $failVerdict.Status -ne 'FAIL') { $problems.Add("failing Rust canary was not detected (exit $($failRun.ExitCode), verdict $($failVerdict.Status))") }
+    $okRun = Invoke-Native -LogName 'self-rust-canary-ok' -Command 'cargo' -Arguments @('test', '-p', 'rag-core', '--locked', '--lib', 'verify_canary') -Environment @{ RAG_VERIFY_CANARY = 'pass' }
+    $okParsed = Read-CargoTestOutput -Lines $okRun.Lines
+    $okVerdict = Test-SuiteResult -ExitCode $okRun.ExitCode -Passed $okParsed.Summary.passed -Failed $okParsed.Summary.failed -Results $okParsed.Results -MinTests 1 -Required @($canary)
+    if ($okVerdict.Status -ne 'PASS') { $problems.Add("fixed Rust canary did not pass: $($okVerdict.Problems -join '; ')") }
+    $checks.Add('Rust: deliberate failure is FAIL, the fixed run is PASS')
+
+    # 3. A Rust run filtered down to zero tests exits 0 but must be FAIL.
+    $emptyRun = Invoke-Native -LogName 'self-rust-empty' -Command 'cargo' -Arguments @('test', '-p', 'rag-core', '--locked', '--lib', '--', 'no_such_test_name_xyz')
+    $emptyParsed = Read-CargoTestOutput -Lines $emptyRun.Lines
+    $emptyVerdict = Test-SuiteResult -ExitCode $emptyRun.ExitCode -Passed $emptyParsed.Summary.passed -Failed $emptyParsed.Summary.failed -Results $emptyParsed.Results -MinTests 1
+    if ($emptyRun.ExitCode -ne 0) { $problems.Add("empty Rust run should exit 0 natively, got $($emptyRun.ExitCode)") }
+    if ($emptyVerdict.Status -ne 'FAIL') { $problems.Add('empty Rust suite was accepted') }
+    $checks.Add('Rust: filtered-to-zero suite (native exit 0) is FAIL')
+
+    # 4. A missing required test is FAIL even when everything else passed.
+    if ($script:RustRun) {
+        $missingVerdict = Test-SuiteResult -ExitCode 0 -Passed $script:RustRun.Summary.passed -Failed 0 -Results $script:RustRun.Results -MinTests 1 -Required @('rag_core::no_such::test')
+        if ($missingVerdict.Status -ne 'FAIL') { $problems.Add('missing required Rust test was accepted') }
+    }
+    else { $problems.Add('no Rust run to check the required-test rule against') }
+    $checks.Add('missing required test is FAIL')
+
+    # 5. Web: deliberate failure, fixed run, filtered-to-zero run.
+    $webFail = Invoke-Vitest -LogName 'self-web-canary-fail' -Extra @('src/verify-canary.test.ts') -Environment @{ RAG_VERIFY_CANARY = 'fail' }
+    $webFailVerdict = Test-SuiteResult -ExitCode $webFail.Run.ExitCode -Passed $webFail.Parsed.Passed -Failed $webFail.Parsed.Failed -Results $webFail.Parsed.Results -MinTests 1 -Required @('verify canary') -OkValue 'passed'
+    if ($webFail.Run.ExitCode -eq 0 -or $webFailVerdict.Status -ne 'FAIL') { $problems.Add("failing web canary was not detected (exit $($webFail.Run.ExitCode))") }
+    $webOk = Invoke-Vitest -LogName 'self-web-canary-ok' -Extra @('src/verify-canary.test.ts') -Environment @{ RAG_VERIFY_CANARY = 'pass' }
+    $webOkVerdict = Test-SuiteResult -ExitCode $webOk.Run.ExitCode -Passed $webOk.Parsed.Passed -Failed $webOk.Parsed.Failed -Results $webOk.Parsed.Results -MinTests 1 -Required @('verify canary') -OkValue 'passed'
+    if ($webOkVerdict.Status -ne 'PASS') { $problems.Add("fixed web canary did not pass: $($webOkVerdict.Problems -join '; ')") }
+    $webEmpty = Invoke-Vitest -LogName 'self-web-empty' -Extra @('-t', 'no_such_test_name_xyz', '--passWithNoTests')
+    $webEmptyVerdict = Test-SuiteResult -ExitCode $webEmpty.Run.ExitCode -Passed $webEmpty.Parsed.Passed -Failed $webEmpty.Parsed.Failed -Results $webEmpty.Parsed.Results -MinTests 1 -OkValue 'passed'
+    if ($webEmptyVerdict.Status -ne 'FAIL') { $problems.Add('empty web suite was accepted') }
+    $checks.Add('web: deliberate failure is FAIL, fixed run PASS, filtered-to-zero FAIL')
+
+    [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
+}
+
+# ------------------------------------------------------------------ verdict
+$failed = @($Steps | Where-Object { $_.status -ne 'PASS' })
+$result = if ($failed.Count -eq 0) { 'AUTO_PASS' } else { 'FAIL' }
+$exitCode = if ($failed.Count -eq 0) { 0 } else { 1 }
+$reportPath = Write-Report -Result $result -ExitCode $exitCode
+
+Write-Host ''
+Write-Host ("{0} {1}: {2}/{3} steps passed · rust {4} · web {5}" -f $Gate, $result, ($Steps.Count - $failed.Count), $Steps.Count, $Counts['rust_tests_passed'], $Counts['web_tests_passed'])
+Write-Host "report: $(Get-RelativePath $reportPath)"
+if ($failed.Count -gt 0) { Write-Host ("failed: " + (($failed | ForEach-Object { $_.name }) -join ', ')) -ForegroundColor Red }
+Write-Host 'AUTO_PASS covers automated checks only; manual and network checks of the gate are recorded in STATUS.md.'
+exit $exitCode
