@@ -71,6 +71,15 @@ Mở `http://127.0.0.1:8640/` trên chính máy H: trang quản lý hiện phiê
 - **Một writer:** Hub giữ khóa `<data root>\hub.lock` suốt thời gian chạy. Chạy `rag-hub run` trên cùng data root khi service đang chạy sẽ thoát với mã `3`; đây là hành vi đúng, không phải sự cố.
 - **Tự khởi động:** service khởi động trễ sau khi Windows lên. Nếu tiến trình chết, SCM tự khởi động lại theo recovery (sự kiện System 7031).
 - **Sao lưu:** chưa có quy trình; thuộc L14. Không chép file `db\` khi service đang chạy.
+- **Tài khoản vận hành đầu tiên (L02):** không có mật khẩu mặc định. Dừng service, rồi tạo tài khoản từ console cục bộ trên H, nhập mật khẩu hai lần hoặc qua stdin:
+
+  ```powershell
+  Stop-Service RAGStudioHub
+  rag-hub.exe admin create-operator --login <tên> --data-root <data root>
+  Start-Service RAGStudioHub
+  ```
+
+  Mã thoát: `0` đã tạo, `2` mật khẩu yếu hoặc tên đã có (15–128 ký tự, không chứa tên đăng nhập), `3` Hub đang chạy trên cùng data root. Tài khoản vận hành quản lý người dùng và project nhưng không đọc được nội dung project. Profile `lan` từ chối khởi động (mã `4`) khi chưa có tài khoản vận hành nào.
 
 ## 6. Gỡ (cần admin)
 
@@ -107,7 +116,7 @@ Cuối cùng, script **luôn gỡ** service và xóa dữ liệu thử. Kết qu
 
 | Dấu hiệu | Kiểm tra | Cách xử lý |
 |---|---|---|
-| Service dừng ngay sau khi khởi động | `sc.exe query RAGStudioHub` → `SERVICE_EXIT_CODE`; log trong data root | `3` data root đang bị Hub khác giữ; `4` cấu hình sai (bind không phải loopback, data root không hợp lệ); `5` cổng đã dùng |
+| Service dừng ngay sau khi khởi động | `sc.exe query RAGStudioHub` → `SERVICE_EXIT_CODE`; log trong data root | `3` data root đang bị Hub khác giữ; `4` cấu hình sai (bind không phải loopback ở profile `dev`, data root không hợp lệ; ở profile `lan` thêm: chứng thư hết hạn, không khớp tên, không nối tới CA, khóa không khớp, subnet `/0`, chưa có tài khoản vận hành); `5` cổng đã dùng |
 | Lỗi 1053 khi khởi động | Data root không hợp lệ nên Hub thoát trước khi gặp SCM | Sửa `--data-root` bằng cách gỡ rồi cài lại với đường dẫn đúng |
 | `/readyz` trả `db_unavailable` | Log: lỗi mở DB, migration hoặc `quick_check` | Không xóa DB. Dừng service, giữ nguyên `db\`, báo người phụ trách; khôi phục thuộc L14 |
 | Cài báo cổng đã dùng | `Get-NetTCPConnection -LocalPort 8640 -State Listen` | Dừng tiến trình đang chiếm cổng hoặc cài với `-Bind 127.0.0.1:<cổng khác>` |
@@ -115,4 +124,4 @@ Cuối cùng, script **luôn gỡ** service và xóa dữ liệu thử. Kết qu
 
 ## 9. Ngoài phạm vi runbook này
 
-Mở firewall, bind địa chỉ LAN, chứng thư TLS, tài khoản người dùng, đăng ký thiết bị AI và cấu hình tunnel. Các việc này thuộc L02 trở đi và cần người dùng cho phép riêng.
+Mở firewall, bind địa chỉ LAN, cấp chứng thư TLS thật cho H, tạo tài khoản người dùng thật, đăng ký thiết bị AI và cấu hình tunnel. Profile `lan` và chứng thư lab đã được kiểm ở L02 chỉ trên loopback (`scripts/smoke-auth.ps1`, [ADR 0002](../adr/0002-access.md)). Script cài service hiện vẫn chặn bind không phải loopback. Đưa Hub ra LAN thuộc L04 và cần người dùng cho phép riêng.
