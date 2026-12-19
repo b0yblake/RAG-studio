@@ -1029,6 +1029,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "rag-search"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "rag-auth",
+ "rag-core",
+ "rag-documents",
+ "rag-eval",
+ "rag-index",
+ "rag-store",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
 name = "rag-store"
 version = "0.1.0"
 dependencies = [
