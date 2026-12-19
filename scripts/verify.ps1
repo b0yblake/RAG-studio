@@ -8,6 +8,7 @@ pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L01
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L02
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L03
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L04
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L05
 
 A gate also runs the required tests of every earlier implemented gate
 (regression).
@@ -36,7 +37,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
 # Gates whose suites exist. Extend phase by phase; never add a gate here
 # before its checks are written.
-$ImplementedGates = @('L01', 'L02', 'L03', 'L04')
+$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05')
 
 function Exit-Usage([string]$Message) {
     [Console]::Error.WriteLine("verify: $Message")
@@ -441,6 +442,47 @@ Invoke-Step 'contract-static' {
         $checks.Add('ADR 0006, UAT procedure, smoke-web.ps1 and LabHub.ps1 present and harmless; no service worker or Cache Storage; text areas only in the document editor')
     }
 
+    if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L05')) {
+        # L05: decisions and the read-only API recorded, the device smoke
+        # present and harmless, and the bridge on machine B holds no
+        # database, no Hub library, no model and no TLS bypass (PLAN 4.4).
+        foreach ($doc in 'docs/adr/0007-device-pairing-and-ai-read.md', 'docs/api/read-only.md', 'docs/uat/lan-devices.md') {
+            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $doc))) { $problems.Add("$doc missing") }
+        }
+        $smoke = Join-Path $RepoRoot 'scripts/smoke-device.ps1'
+        if (-not (Test-Path -LiteralPath $smoke)) { $problems.Add('scripts/smoke-device.ps1 missing') }
+        else {
+            $tokens = $null; $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($smoke, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { $problems.Add("scripts/smoke-device.ps1 has $($parseErrors.Count) parse error(s)") }
+            if ((Get-Content -LiteralPath $smoke -Raw) -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b|New-Service|sc(\.exe)?\s+create|SkipCertificateCheck') {
+                $problems.Add('smoke-device.ps1 touches the firewall, a certificate store or a service, or turns certificate checks off')
+            }
+        }
+        $bridgeManifest = Join-Path $RepoRoot 'apps/bridge/Cargo.toml'
+        if (-not (Test-Path -LiteralPath $bridgeManifest)) { $problems.Add('apps/bridge/Cargo.toml missing') }
+        else {
+            # Only what ships in rag-bridge.exe counts; dev-dependencies run the
+            # Hub in-process for the integration test.
+            $section = ''
+            $lineNumber = 0
+            foreach ($line in Get-Content -LiteralPath $bridgeManifest) {
+                $lineNumber++
+                if ($line -match '^\s*\[(.+)\]\s*$') { $section = $Matches[1]; continue }
+                if ($section -notmatch '(^|\.)(build-)?dependencies$' -or $section -match 'dev-dependencies') { continue }
+                if ($line -match '^\s*(rusqlite|rag-store|rag-hub|rag-auth|rag-documents|rag-index|rag-search|reqwest|ureq|hyper|ort|candle-[a-z-]+|tch|llama[a-z0-9_-]*|fastembed|tokenizers|onnxruntime)\s*=') {
+                    $problems.Add("rag-bridge ships $($Matches[1]) (apps/bridge/Cargo.toml:$lineNumber)")
+                }
+            }
+        }
+        $bridgeSources = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'apps/bridge/src') -Recurse -File -Filter *.rs -ErrorAction SilentlyContinue)
+        if ($bridgeSources.Count -eq 0) { $problems.Add('apps/bridge/src has no Rust source') }
+        foreach ($hit in ($bridgeSources | Select-String -Pattern '(?i)dangerous\(\)|NoCertificateVerification|danger_accept_invalid')) {
+            $problems.Add("TLS bypass in bridge source: $(Get-RelativePath $hit.Path):$($hit.LineNumber)")
+        }
+        $checks.Add('ADR 0007, read-only API, device UAT procedure and smoke-device.ps1 present and harmless; rag-bridge ships no database, Hub library, model runtime or TLS bypass')
+    }
+
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
 }
 
@@ -560,7 +602,7 @@ Invoke-Step 'verifier-self-test' {
     $problems = [System.Collections.Generic.List[string]]::new()
 
     # 1. Unknown or not-yet-implemented gates are errors, never PASS.
-    foreach ($bad in 'L99', 'L05', 'L06', 'E01', 'l01', 'l02', 'l03', 'l04', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L00') {
+    foreach ($bad in 'L99', 'L06', 'L07', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L00') {
         $global:LASTEXITCODE = -999
         $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
         if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }

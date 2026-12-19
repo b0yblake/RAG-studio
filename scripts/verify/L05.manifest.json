@@ -1,0 +1,56 @@
+{
+  "gate": "L05",
+  "note": "Required tests added by L05 (device pairing, read-only device credentials over REST, the rag-bridge client with DPAPI, cloud channels with K03, the Web AI connections page). verify.ps1 also requires every test of the earlier gates' manifests (L01-L04). Renaming or removing one requires updating this manifest in the same change. The end-to-end run with the real binaries is scripts/smoke-device.ps1 -Profile lab; two machines and a real AI client are not part of this manifest.",
+  "rust": {
+    "min_tests": 216,
+    "required": [
+      "rag_auth::devices::tests::claim_challenges_must_be_lower_case_sha256_hex",
+      "rag_auth::devices::tests::codes_are_ten_crockford_symbols_and_typing_slips_are_forgiven",
+      "rag_auth::devices::tests::secrets_are_redacted_from_debug_output",
+      "rag_auth::devices::tests::tokens_carry_a_prefix_and_only_access_tokens_authenticate",
+      "devices_http::wrong_expired_used_and_mismatched_codes_all_fail",
+      "devices_http::a_confirmed_device_gets_a_read_only_credential_and_the_hub_keeps_no_secret",
+      "devices_http::a_device_credential_reads_only_status_search_and_chunks_of_its_project",
+      "devices_http::refresh_rotates_access_expires_and_a_reused_refresh_token_revokes",
+      "devices_http::revoking_one_device_leaves_the_others_working",
+      "devices_http::two_people_two_devices_two_projects_stay_apart_across_a_restart",
+      "devices_http::cloud_channels_need_the_project_and_the_document_to_share",
+      "devices_http::a_device_reads_the_current_revision_and_nothing_else_of_the_hub",
+      "devices_http::a_cloud_device_gets_no_replaced_rule_and_no_rule_without_its_exception",
+      "rag_bridge::cli::tests::reads_need_a_binding_and_help_goes_to_stdout",
+      "rag_bridge::cli::tests::secrets_are_not_accepted_as_arguments",
+      "rag_bridge::http::tests::endpoints_are_https_or_loopback_http_without_a_path",
+      "rag_bridge::http::tests::replies_are_read_by_length_by_chunks_or_to_the_end",
+      "rag_bridge::hub::tests::issued_credentials_must_look_like_device_tokens",
+      "rag_bridge::hub::tests::path_values_are_percent_encoded",
+      "rag_bridge::hub::tests::refusals_map_to_exit_codes",
+      "rag_bridge::hub::tests::retries_are_bounded_and_never_resend_what_the_hub_may_have_done",
+      "rag_bridge::secrets::tests::a_sealed_secret_opens_only_with_its_entropy_and_never_shows_in_clear",
+      "rag_bridge::store::tests::records_round_trip_and_ids_never_escape_the_folder",
+      "rag_bridge::store::tests::secrets_are_stored_sealed_and_read_back",
+      "rag_bridge::store::tests::the_renewal_lock_is_exclusive_and_released",
+      "bridge_hub::the_bridge_pairs_reads_renews_and_survives_restart_and_revocation"
+    ]
+  },
+  "web": {
+    "min_tests": 74,
+    "required": [
+      "Connections pairs a device: code once, Hub address, confirmation of the claiming device, then the device list",
+      "Connections drops the code when it expires and offers a new one",
+      "Connections explains a refused confirmation and shows the pairing closed",
+      "Connections cancels an open pairing",
+      "Connections offers Claude cloud only when the project opened it, and never ChatGPT",
+      "Connections shows why a code was refused and hands a lost session back",
+      "Connections revokes one device and reloads the list",
+      "Connections lets only a project admin open cloud channels",
+      "Connections has no chat input and no ask button (PLAN 4.6)",
+      "connections client asks for a code with the project, channel and label, sending the CSRF token",
+      "connections client confirms with the project the page shows",
+      "connections client lists, revokes and reads channels",
+      "connections client reports the Hub error code, a network failure and an unreadable reply",
+      "parsers refuse replies with missing or wrong fields",
+      "parsers read optional fields that are absent as null",
+      "App switches a signed-in person between the library and AI connections"
+    ]
+  }
+}
