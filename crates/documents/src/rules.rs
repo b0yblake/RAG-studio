@@ -16,7 +16,7 @@
 //! conflicts as `conflict`.
 //!
 //! Relations are bound to the document (its published head), not yet to a
-//! revision or a range of lines; see ADR 0003.
+//! revision or a range of lines; see ADR 0005 §7.
 
 use std::collections::HashSet;
 
