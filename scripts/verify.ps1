@@ -6,6 +6,7 @@ RAG Studio release checks for one gate.
 .DESCRIPTION
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L01
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L02
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L03
 
 A gate also runs the required tests of every earlier implemented gate
 (regression).
@@ -34,7 +35,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
 # Gates whose suites exist. Extend phase by phase; never add a gate here
 # before its checks are written.
-$ImplementedGates = @('L01', 'L02')
+$ImplementedGates = @('L01', 'L02', 'L03')
 
 function Exit-Usage([string]$Message) {
     [Console]::Error.WriteLine("verify: $Message")
@@ -307,10 +308,13 @@ Invoke-Step 'contract-static' {
     $owners = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'apps'), (Join-Path $RepoRoot 'crates') -Recurse -Filter Cargo.toml |
             Where-Object { $_.FullName -notmatch '[\\/](node_modules|target)[\\/]' -and (Select-String -LiteralPath $_.FullName -Pattern '^\s*(rusqlite|rag-store)\s*=' -Quiet) } |
             ForEach-Object { Get-RelativePath $_.FullName })
-    # rag-auth works on the store's transactions inside the Hub process (L02).
-    $allowed = @('apps/hub/Cargo.toml', 'crates/auth/Cargo.toml', 'crates/store/Cargo.toml')
+    # rag-auth (L02) and rag-documents, rag-index, rag-search (L03) work on
+    # the store's transactions inside the Hub process; no other binary uses
+    # them. rag-eval grades JSON and has no database.
+    $allowed = @('apps/hub/Cargo.toml', 'crates/auth/Cargo.toml', 'crates/store/Cargo.toml',
+        'crates/documents/Cargo.toml', 'crates/index/Cargo.toml', 'crates/search/Cargo.toml')
     foreach ($owner in $owners) { if ($allowed -notcontains $owner) { $problems.Add("database dependency outside the Hub: $owner") } }
-    $checks.Add('only rag-hub, rag-auth and rag-store link the database')
+    $checks.Add('only rag-hub and the libraries it runs in-process (auth, documents, index, search, store) link the database')
 
     # The Web client keeps no local data and calls no chat/ask endpoint.
     $sources = Get-ChildItem -LiteralPath (Join-Path $WebDir 'src') -Recurse -File -Include *.ts, *.tsx
@@ -375,6 +379,30 @@ Invoke-Step 'contract-static' {
             $problems.Add("CORS or TLS bypass in Hub source: $(Get-RelativePath $hit.Path):$($hit.LineNumber)")
         }
         $checks.Add('ADR 0002 and smoke-auth.ps1 present; no CORS header or TLS bypass in Hub source')
+    }
+
+    if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L03')) {
+        # L03: decisions recorded, smoke script present and harmless, and the
+        # retrieval path needs no model or outbound client.
+        if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'docs/adr/0005-documents-and-search.md'))) { $problems.Add('docs/adr/0005-documents-and-search.md missing') }
+        $smoke = Join-Path $RepoRoot 'scripts/smoke-revisions.ps1'
+        if (-not (Test-Path -LiteralPath $smoke)) { $problems.Add('scripts/smoke-revisions.ps1 missing') }
+        else {
+            $tokens = $null; $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($smoke, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { $problems.Add("scripts/smoke-revisions.ps1 has $($parseErrors.Count) parse error(s)") }
+            if ((Get-Content -LiteralPath $smoke -Raw) -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b|New-Service|sc(\.exe)?\s+create') {
+                $problems.Add('smoke-revisions.ps1 touches the firewall, a certificate store or a service')
+            }
+        }
+        foreach ($crate in 'documents', 'index', 'search', 'eval') {
+            $manifest = Join-Path $RepoRoot "crates/$crate/Cargo.toml"
+            if (-not (Test-Path -LiteralPath $manifest)) { $problems.Add("crates/$crate/Cargo.toml missing"); continue }
+            foreach ($hit in (Select-String -LiteralPath $manifest -Pattern '^\s*(reqwest|ureq|hyper|isahc|curl|ort|candle-[a-z-]+|tch|llama[a-z0-9_-]*|fastembed|tokenizers|onnxruntime)\s*=')) {
+                $problems.Add("model runtime or HTTP client in crates/$crate/Cargo.toml:$($hit.LineNumber)")
+            }
+        }
+        $checks.Add('ADR 0005 and smoke-revisions.ps1 present; smoke leaves firewall, certificates and services alone; no model runtime or HTTP client in documents, index, search, eval')
     }
 
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
@@ -496,7 +524,7 @@ Invoke-Step 'verifier-self-test' {
     $problems = [System.Collections.Generic.List[string]]::new()
 
     # 1. Unknown or not-yet-implemented gates are errors, never PASS.
-    foreach ($bad in 'L99', 'L05', 'E01', 'l01', 'l02', 'L01;whoami', 'L02;whoami', 'L00') {
+    foreach ($bad in 'L99', 'L04', 'L05', 'E01', 'l01', 'l02', 'l03', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L00') {
         $global:LASTEXITCODE = -999
         $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
         if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }
