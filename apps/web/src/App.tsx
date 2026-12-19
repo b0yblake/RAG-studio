@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { fetchHubStatus, type HubStatus, type Readiness } from './hub.ts';
+import { Library } from './Library.tsx';
+import { createLibraryClient, type LibraryClient } from './libraryApi.ts';
 import { createSessionClient, type SessionClient } from './session.ts';
 import { SessionPanel } from './SessionPanel.tsx';
 
@@ -20,11 +22,14 @@ function readinessText(readiness: Readiness): string {
 export interface AppProps {
   load?: () => Promise<HubStatus>;
   session?: SessionClient;
+  library?: LibraryClient;
+  pollMs?: number;
 }
 
 const defaultSession = createSessionClient();
+const defaultLibrary = createLibraryClient();
 
-export function App({ load = fetchHubStatus, session = defaultSession }: AppProps) {
+export function App({ load = fetchHubStatus, session = defaultSession, library = defaultLibrary, pollMs }: AppProps) {
   const [state, setState] = useState<ViewState>({ kind: 'loading' });
 
   useEffect(() => {
@@ -79,7 +84,18 @@ export function App({ load = fetchHubStatus, session = defaultSession }: AppProp
           Kiểm tra lại
         </button>
       </section>
-      <SessionPanel client={session} />
+      <SessionPanel
+        client={session}
+        renderSignedIn={(projects, reload) => (
+          <Library
+            client={library}
+            projects={projects}
+            {...(pollMs === undefined ? {} : { pollMs })}
+            onSessionLost={reload}
+            onProjectLost={reload}
+          />
+        )}
+      />
     </main>
   );
 }

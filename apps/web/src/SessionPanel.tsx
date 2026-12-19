@@ -1,6 +1,6 @@
-import { type SyntheticEvent, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, type SyntheticEvent, useCallback, useEffect, useState } from 'react';
 
-import type { ProjectRole, SessionClient, SessionState } from './session.ts';
+import type { ProjectRole, ProjectSummary, SessionClient, SessionState } from './session.ts';
 
 const ROLE_LABELS: Readonly<Record<ProjectRole, string>> = {
   project_admin: 'Quản trị project',
@@ -15,7 +15,16 @@ const SIGN_IN_ERRORS: Readonly<Record<string, string>> = {
 
 type ViewState = { kind: 'loading' } | SessionState;
 
-export function SessionPanel({ client }: { client: SessionClient }) {
+export interface SessionPanelProps {
+  client: SessionClient;
+  /**
+   * What to show while signed in (the library). It is unmounted on sign-out
+   * or when the session ends, which drops everything it showed.
+   */
+  renderSignedIn?: (projects: ProjectSummary[], reload: () => void) => ReactNode;
+}
+
+export function SessionPanel({ client, renderSignedIn }: SessionPanelProps) {
   const [state, setState] = useState<ViewState>({ kind: 'loading' });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -23,6 +32,10 @@ export function SessionPanel({ client }: { client: SessionClient }) {
   const reload = useCallback(async () => {
     setState(await client.load());
   }, [client]);
+
+  const refresh = useCallback(() => {
+    void reload();
+  }, [reload]);
 
   useEffect(() => {
     let active = true;
@@ -66,6 +79,7 @@ export function SessionPanel({ client }: { client: SessionClient }) {
   };
 
   return (
+    <>
     <section className="card" aria-labelledby="session-heading">
       <h2 id="session-heading">Tài khoản</h2>
       {state.kind === 'loading' && <p role="status">Đang kiểm tra phiên…</p>}
@@ -118,5 +132,7 @@ export function SessionPanel({ client }: { client: SessionClient }) {
         </>
       )}
     </section>
+    {state.kind === 'signed_in' && renderSignedIn?.(state.projects, refresh)}
+    </>
   );
 }

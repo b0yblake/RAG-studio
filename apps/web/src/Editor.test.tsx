@@ -1,0 +1,262 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { Editor, type EditorProps } from './Editor.tsx';
+import type { DocumentInfo, JobInfo, LibraryClient, ListedDocument } from './libraryApi.ts';
+import { draft, err, fakeClient, job, network, ok, row } from './testFakes.ts';
+
+afterEach(cleanup);
+
+const V1 = '# Đối soát\n\n## Nội bộ\nALPHA731 được xử lý sau 24 giờ.\n';
+const V2 = V1.replace('24 giờ', '48 giờ');
+
+function doc(over: Partial<DocumentInfo> = {}): DocumentInfo {
+  return {
+    id: 'd1',
+    path: 'business/payment.md',
+    media_type: 'text/markdown',
+    restricted: false,
+    state: 'active',
+    etag: 'e1',
+    head: { revision_id: 'rev-d1-1-aaaaaaaa', author_id: 'u-a', size: V1.length, published_at: null },
+    updated_at: '2026-12-19T10:00:00Z',
+    ...over,
+  };
+}
+
+function setup(client: LibraryClient, listed: ListedDocument, over: Partial<EditorProps> = {}) {
+  const props: EditorProps = {
+    client,
+    projectId: 'p1',
+    target: { kind: 'existing', document: listed },
+    row: listed,
+    offline: false,
+    jobPollMs: 5,
+    onClose: vi.fn(),
+    onChanged: vi.fn(),
+    onSessionLost: vi.fn(),
+    ...over,
+  };
+  render(<Editor {...props} />);
+  return props;
+}
+
+const textarea = () => screen.getByTestId<HTMLTextAreaElement>('editor-text');
+const state = () => screen.getByTestId('editor-state').textContent;
+const type = (text: string) => {
+  fireEvent.change(textarea(), { target: { value: text } });
+};
+
+describe('Editor', () => {
+  it('starts a draft on first save and then saves with the draft ETag', async () => {
+    const startDraft = vi.fn(() => Promise.resolve(ok(draft({ id: 'dr1', etag: 'de1' }))));
+    const saveDraft = vi.fn(() => Promise.resolve(ok(draft({ id: 'dr1', etag: 'de2' }))));
+    const client = fakeClient({ open: () => Promise.resolve(ok({ document: doc(), content: V1 })), startDraft, saveDraft });
+    const props = setup(client, row({ id: 'd1', path: 'business/payment.md', can_write: true }));
+    await waitFor(() => {
+      expect(textarea().value).toBe(V1);
+    });
+    type(V2);
+    expect(state()).toBe('Có thay đổi chưa lưu.');
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+    await waitFor(() => {
+      expect(state()).toContain('Đã lưu nháp');
+    });
+    expect(startDraft).toHaveBeenCalledWith('p1', 'd1', V2);
+    expect(props.onChanged).toHaveBeenCalled();
+    type(`${V2}thêm\n`);
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+    await waitFor(() => {
+      expect(saveDraft).toHaveBeenCalledWith('p1', 'dr1', 'de1', `${V2}thêm\n`);
+    });
+  });
+
+  it('publishes once for a double click and follows the job to published', async () => {
+    const jobs: JobInfo[] = [job({ id: 'j1', state: 'indexing' }), job({ id: 'j1', state: 'published', revision_id: 'rev-d1-2-bbbbbbbb' })];
+    const publish = vi.fn(() => Promise.resolve(ok({ job: job({ id: 'j1' }), replayed: false })));
+    const client = fakeClient({
+      open: () => Promise.resolve(ok({ document: doc(), content: V1 })),
+      openDraft: () => Promise.resolve(ok({ draft: draft({ id: 'dr1', etag: 'de1' }), content: V2 })),
+      publish,
+      job: () => Promise.resolve(ok(jobs.shift() ?? job({ id: 'j1', state: 'published' }))),
+    });
+    const listed = row({ id: 'd1', path: 'business/payment.md', can_write: true, my_draft: { draft: draft({ id: 'dr1' }), job: null } });
+    const keys = vi.fn(() => 'web-key-0001');
+    const props = setup(client, listed, { newKey: keys });
+    await waitFor(() => {
+      expect(textarea().value).toBe(V2);
+    });
+    const button = screen.getByRole('button', { name: 'Công bố' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(state()).toContain('Đã công bố revision rev-d1-2');
+    });
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(publish).toHaveBeenCalledWith('p1', 'd1', {
+      documentEtag: 'e1',
+      draftId: 'dr1',
+      baseRevisionId: 'rev-d1-1-aaaaaaaa',
+      key: 'web-key-0001',
+    });
+    expect(props.onChanged).toHaveBeenCalled();
+    // Nothing left to compare: the published text is the new original.
+    fireEvent.click(screen.getByRole('tab', { name: 'So sánh với bản gốc' }));
+    expect(screen.getByTestId('diff-empty')).toBeTruthy();
+  });
+
+  it('keeps the text through a network error and retries with the same key', async () => {
+    const publish = vi
+      .fn<LibraryClient['publish']>()
+      .mockResolvedValueOnce(network())
+      .mockResolvedValueOnce(ok({ job: job({ id: 'j1', state: 'published', revision_id: 'rev-2' }), replayed: true }));
+    const client = fakeClient({
+      open: () => Promise.resolve(ok({ document: doc(), content: V1 })),
+      openDraft: () => Promise.resolve(ok({ draft: draft({ id: 'dr1' }), content: V2 })),
+      publish,
+    });
+    const keys = vi.fn().mockReturnValueOnce('web-key-0001').mockReturnValueOnce('web-key-0002');
+    setup(client, row({ id: 'd1', path: 'business/payment.md', can_write: true, my_draft: { draft: draft({ id: 'dr1' }), job: null } }), {
+      newKey: keys,
+    });
+    await waitFor(() => {
+      expect(textarea().value).toBe(V2);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Công bố' }));
+    await waitFor(() => {
+      expect(state()).toContain('Mất kết nối tới Hub');
+    });
+    expect(textarea().value).toBe(V2);
+    fireEvent.click(screen.getByRole('button', { name: 'Công bố' }));
+    await waitFor(() => {
+      expect(state()).toContain('Đã công bố');
+    });
+    expect(publish.mock.calls.map((call) => call[2].key)).toEqual(['web-key-0001', 'web-key-0001']);
+    expect(keys).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows who published first, compares and carries the text onto the new head', async () => {
+    const heads = [
+      { document: doc(), content: V1 },
+      { document: doc({ etag: 'e2', head: { revision_id: 'rev-d1-2-eeeeeeee', author_id: 'u-e', size: 1, published_at: null } }), content: V1.replace('24 giờ', '36 giờ') },
+    ];
+    let current = { document: doc(), content: V1 };
+    const startDraft = vi.fn(() => Promise.resolve(ok(draft({ id: 'dr2', base_revision_id: 'rev-d1-2-eeeeeeee' }))));
+    const publish = vi
+      .fn<LibraryClient['publish']>()
+      .mockResolvedValueOnce(err(409, 'base_changed', { head_revision_id: 'rev-d1-2-eeeeeeee' }))
+      .mockResolvedValueOnce(ok({ job: job({ id: 'j2', state: 'published', revision_id: 'rev-d1-3' }), replayed: false }));
+    const client = fakeClient({
+      open: () => Promise.resolve(ok(current)),
+      openDraft: () => Promise.resolve(ok({ draft: draft({ id: 'dr1' }), content: V2 })),
+      startDraft,
+      publish,
+    });
+    setup(client, row({ id: 'd1', path: 'business/payment.md', can_write: true, my_draft: { draft: draft({ id: 'dr1' }), job: null } }));
+    await waitFor(() => {
+      expect(textarea().value).toBe(V2);
+    });
+    current = heads[1] ?? current;
+    fireEvent.click(screen.getByRole('button', { name: 'Công bố' }));
+    const conflict = await screen.findByTestId('conflict');
+    expect(state()).toContain('Xung đột');
+    expect(conflict.textContent).toContain('36 giờ');
+    expect(conflict.textContent).toContain('48 giờ');
+    expect(screen.getByRole('button', { name: 'Công bố' })).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo nháp mới từ bản mới nhất' }));
+    await waitFor(() => {
+      expect(state()).toContain('Đã tạo nháp mới trên bản mới nhất');
+    });
+    expect(startDraft).toHaveBeenCalledWith('p1', 'd1', V2);
+    expect(screen.getByTestId('diff-view').textContent).toContain('36 giờ');
+    fireEvent.click(screen.getByRole('button', { name: 'Công bố' }));
+    await waitFor(() => {
+      expect(state()).toContain('Đã công bố');
+    });
+    expect(publish.mock.calls[1]?.[2]).toMatchObject({ draftId: 'dr2', baseRevisionId: 'rev-d1-2-eeeeeeee', documentEtag: 'e2' });
+    expect(publish.mock.calls[0]?.[2].key).not.toBe(publish.mock.calls[1]?.[2].key);
+  });
+
+  it('offers to keep mine or take the Hub copy when the draft was saved elsewhere', async () => {
+    const saveDraft = vi
+      .fn<LibraryClient['saveDraft']>()
+      .mockResolvedValueOnce(err(412, 'etag_mismatch'))
+      .mockResolvedValueOnce(ok(draft({ id: 'dr1', etag: 'de3' })));
+    const openDraft = vi
+      .fn<LibraryClient['openDraft']>()
+      .mockResolvedValueOnce(ok({ draft: draft({ id: 'dr1', etag: 'de1' }), content: V1 }))
+      .mockResolvedValueOnce(ok({ draft: draft({ id: 'dr1', etag: 'de2' }), content: `${V1}tab khác\n` }));
+    const client = fakeClient({ open: () => Promise.resolve(ok({ document: doc(), content: V1 })), openDraft, saveDraft });
+    setup(client, row({ id: 'd1', path: 'business/payment.md', can_write: true, my_draft: { draft: draft({ id: 'dr1' }), job: null } }));
+    await waitFor(() => {
+      expect(state()).not.toBe('Đang tải…');
+    });
+    type(V2);
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+    const conflict = await screen.findByTestId('conflict');
+    expect(conflict.textContent).toContain('tab khác');
+    fireEvent.click(screen.getByRole('button', { name: 'Giữ nội dung của tôi' }));
+    await waitFor(() => {
+      expect(state()).toContain('Đã lưu nội dung của bạn');
+    });
+    expect(saveDraft.mock.calls[1]).toEqual(['p1', 'dr1', 'de2', V2]);
+  });
+
+  it('refuses to edit without the write permission', async () => {
+    const client = fakeClient({ open: () => Promise.resolve(ok({ document: doc(), content: V1 })) });
+    setup(client, row({ id: 'd1', path: 'business/payment.md', can_write: false }));
+    await waitFor(() => {
+      expect(textarea().value).toBe(V1);
+    });
+    expect(screen.getByTestId('editor-readonly')).toBeTruthy();
+    expect(textarea().readOnly).toBe(true);
+    expect(screen.getByRole('button', { name: 'Lưu nháp' })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('button', { name: 'Công bố' })).toHaveProperty('disabled', true);
+  });
+
+  it('creates a new document, previews it and publishes it', async () => {
+    const createDocument = vi.fn(() =>
+      Promise.resolve(ok({ document: doc({ id: 'd9', head: null }), draft: draft({ id: 'dr9', document_id: 'd9', base_revision_id: null }) })),
+    );
+    const publish = vi.fn(() => Promise.resolve(ok({ job: job({ id: 'j9', state: 'published', revision_id: 'rev-9' }), replayed: false })));
+    const client = fakeClient({
+      createDocument,
+      open: () => Promise.resolve(ok({ document: doc({ id: 'd9', etag: 'e9', head: null }), content: null })),
+      publish,
+    });
+    render(
+      <Editor
+        client={client}
+        projectId="p1"
+        target={{ kind: 'new' }}
+        row={null}
+        offline={false}
+        jobPollMs={5}
+        newKey={() => 'web-key-0009'}
+        onClose={vi.fn()}
+        onChanged={vi.fn()}
+        onSessionLost={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Công bố' })).toHaveProperty('disabled', true);
+    fireEvent.change(screen.getByLabelText('Đường dẫn trong project'), { target: { value: 'nghiep-vu/moi.md' } });
+    type('# Mới\n\n**quan trọng**\n');
+    fireEvent.click(screen.getByRole('tab', { name: 'Xem trước' }));
+    expect(screen.getByTestId('markdown-preview').querySelector('strong')?.textContent).toBe('quan trọng');
+    fireEvent.click(screen.getByRole('button', { name: 'Công bố' }));
+    await waitFor(() => {
+      expect(state()).toContain('Đã công bố');
+    });
+    expect(createDocument).toHaveBeenCalledWith('p1', 'nghiep-vu/moi.md', '# Mới\n\n**quan trọng**\n');
+    expect(publish).toHaveBeenCalledWith('p1', 'd9', { documentEtag: 'e9', draftId: 'dr9', baseRevisionId: null, key: 'web-key-0009' });
+  });
+
+  it('says so when the Hub is unreachable and keeps the buffer visible', async () => {
+    const client = fakeClient({ open: () => Promise.resolve(ok({ document: doc(), content: V1 })) });
+    setup(client, row({ id: 'd1', path: 'business/payment.md', can_write: true }), { offline: true });
+    await waitFor(() => {
+      expect(textarea().value).toBe(V1);
+    });
+    expect(screen.getByTestId('editor-offline').textContent).toContain('không lưu vào trình duyệt');
+  });
+});
