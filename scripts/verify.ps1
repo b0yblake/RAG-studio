@@ -82,13 +82,26 @@ function Get-RelativePath([string]$Path) {
 
 function Invoke-Native {
     <# Runs a native command from the repo root, logs its output and returns
-       the exit code read immediately after the process ends. #>
+       the exit code read immediately after the process ends.
+
+       -OneStream sends stderr into the same OS pipe as stdout (cmd.exe 2>&1)
+       so lines keep the order in which they were written. Needed for
+       `cargo test`: cargo names each test binary on stderr while the tests
+       report on stdout; read as two pipes, a "Running" line can arrive
+       before the previous binary's results and the results would be
+       credited to the wrong target. Arguments must then be plain words. #>
     param(
         [Parameter(Mandatory)][string]$LogName,
         [Parameter(Mandatory)][string]$Command,
         [string[]]$Arguments = @(),
-        [hashtable]$Environment = @{}
+        [hashtable]$Environment = @{},
+        [switch]$OneStream
     )
+    if ($OneStream) {
+        foreach ($word in @($Command) + $Arguments) {
+            if ($word -notmatch '^[A-Za-z0-9._:=/-]+$') { throw "Invoke-Native -OneStream takes plain words only: '$word'" }
+        }
+    }
     $log = Join-Path $LogDir "$LogName.log"
     $saved = @{}
     foreach ($key in $Environment.Keys) {
@@ -100,7 +113,13 @@ function Invoke-Native {
     Push-Location -LiteralPath $RepoRoot
     try {
         $global:LASTEXITCODE = -999
-        $lines = @(& $Command @Arguments 2>&1 | ForEach-Object { "$_" })
+        $lines = if ($OneStream) {
+            # PowerShell quotes the one argument; /s makes cmd drop those quotes.
+            @(& cmd.exe /d /s /c (((@($Command) + $Arguments) -join ' ') + ' 2>&1') | ForEach-Object { "$_" })
+        }
+        else {
+            @(& $Command @Arguments 2>&1 | ForEach-Object { "$_" })
+        }
         $code = $global:LASTEXITCODE
     }
     finally {
@@ -221,7 +240,7 @@ Invoke-Step 'rust-build' { Step-Native 'rust-build' 'cargo' @('build', '--worksp
 
 $script:RustRun = $null
 Invoke-Step 'rust-test' {
-    $run = Invoke-Native -LogName 'rust-test' -Command 'cargo' -Arguments @('test', '--workspace', '--locked', '--no-fail-fast')
+    $run = Invoke-Native -LogName 'rust-test' -Command 'cargo' -Arguments @('test', '--workspace', '--locked', '--no-fail-fast') -OneStream
     $parsed = Read-CargoTestOutput -Lines $run.Lines
     $script:RustRun = $parsed
     $verdict = Test-SuiteResult -ExitCode $run.ExitCode -Passed $parsed.Summary.passed -Failed $parsed.Summary.failed `
@@ -486,18 +505,18 @@ Invoke-Step 'verifier-self-test' {
 
     # 2. A deliberately failing Rust test turns the suite red; fixed, it passes.
     $canary = 'rag_core::verify_canary::verify_canary'
-    $failRun = Invoke-Native -LogName 'self-rust-canary-fail' -Command 'cargo' -Arguments @('test', '-p', 'rag-core', '--locked', '--lib', 'verify_canary') -Environment @{ RAG_VERIFY_CANARY = 'fail' }
+    $failRun = Invoke-Native -LogName 'self-rust-canary-fail' -Command 'cargo' -Arguments @('test', '-p', 'rag-core', '--locked', '--lib', 'verify_canary') -Environment @{ RAG_VERIFY_CANARY = 'fail' } -OneStream
     $failParsed = Read-CargoTestOutput -Lines $failRun.Lines
     $failVerdict = Test-SuiteResult -ExitCode $failRun.ExitCode -Passed $failParsed.Summary.passed -Failed $failParsed.Summary.failed -Results $failParsed.Results -MinTests 1 -Required @($canary)
     if ($failRun.ExitCode -eq 0 -or $failVerdict.Status -ne 'FAIL') { $problems.Add("failing Rust canary was not detected (exit $($failRun.ExitCode), verdict $($failVerdict.Status))") }
-    $okRun = Invoke-Native -LogName 'self-rust-canary-ok' -Command 'cargo' -Arguments @('test', '-p', 'rag-core', '--locked', '--lib', 'verify_canary') -Environment @{ RAG_VERIFY_CANARY = 'pass' }
+    $okRun = Invoke-Native -LogName 'self-rust-canary-ok' -Command 'cargo' -Arguments @('test', '-p', 'rag-core', '--locked', '--lib', 'verify_canary') -Environment @{ RAG_VERIFY_CANARY = 'pass' } -OneStream
     $okParsed = Read-CargoTestOutput -Lines $okRun.Lines
     $okVerdict = Test-SuiteResult -ExitCode $okRun.ExitCode -Passed $okParsed.Summary.passed -Failed $okParsed.Summary.failed -Results $okParsed.Results -MinTests 1 -Required @($canary)
     if ($okVerdict.Status -ne 'PASS') { $problems.Add("fixed Rust canary did not pass: $($okVerdict.Problems -join '; ')") }
     $checks.Add('Rust: deliberate failure is FAIL, the fixed run is PASS')
 
     # 3. A Rust run filtered down to zero tests exits 0 but must be FAIL.
-    $emptyRun = Invoke-Native -LogName 'self-rust-empty' -Command 'cargo' -Arguments @('test', '-p', 'rag-core', '--locked', '--lib', '--', 'no_such_test_name_xyz')
+    $emptyRun = Invoke-Native -LogName 'self-rust-empty' -Command 'cargo' -Arguments @('test', '-p', 'rag-core', '--locked', '--lib', '--', 'no_such_test_name_xyz') -OneStream
     $emptyParsed = Read-CargoTestOutput -Lines $emptyRun.Lines
     $emptyVerdict = Test-SuiteResult -ExitCode $emptyRun.ExitCode -Passed $emptyParsed.Summary.passed -Failed $emptyParsed.Summary.failed -Results $emptyParsed.Results -MinTests 1
     if ($emptyRun.ExitCode -ne 0) { $problems.Add("empty Rust run should exit 0 natively, got $($emptyRun.ExitCode)") }
