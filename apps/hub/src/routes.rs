@@ -43,8 +43,37 @@ pub(crate) fn api_routes(state: AppState) -> Router<AppState> {
         .route(api::SEARCH_PATH, post(crate::search_routes::search))
         .route(api::STATUS_PATH, get(crate::search_routes::status))
         .route(api::CHUNK_PATH, get(crate::search_routes::get_chunk))
+        .merge(pairing_routes())
         .merge(document_routes())
         .route_layer(middleware::from_fn_with_state(state, origin_guard))
+        .merge(device_routes())
+}
+
+/// What a signed-in person does about devices and cloud channels (L05).
+fn pairing_routes() -> Router<AppState> {
+    use crate::device_routes as dev;
+    Router::new()
+        .route(api::PAIRINGS_PATH, post(dev::issue_pairing))
+        .route(api::PAIRING_PATH, get(dev::get_pairing))
+        .route(api::PAIRING_CONFIRM_PATH, post(dev::confirm_pairing))
+        .route(api::PAIRING_CANCEL_PATH, post(dev::cancel_pairing))
+        .route(api::BINDINGS_PATH, get(dev::list_bindings))
+        .route(api::BINDING_REVOKE_PATH, post(dev::revoke_binding))
+        .route(
+            api::PROJECT_CHANNELS_PATH,
+            get(dev::get_project_channels).put(dev::set_project_channels),
+        )
+        .route(api::DOCUMENT_CHANNELS_PATH, put(dev::set_document_channels))
+}
+
+/// What a device calls without a session: outside the origin guard (it is
+/// not a browser), refusing session cookies, limited per address (L05).
+fn device_routes() -> Router<AppState> {
+    use crate::device_routes as dev;
+    Router::new()
+        .route(api::PAIRING_CLAIM_PATH, post(dev::claim))
+        .route(api::PAIRING_REDEEM_PATH, post(dev::redeem))
+        .route(api::DEVICE_TOKEN_PATH, post(dev::refresh_token))
 }
 
 /// Document routes accept larger bodies than the 64 KiB default.
@@ -234,7 +263,7 @@ fn doc_error(ctx: &Ctx, error: DocError) -> Response {
     }
 }
 
-fn rate_limited(ctx: &Ctx, retry_after_secs: u64) -> Response {
+pub(crate) fn rate_limited(ctx: &Ctx, retry_after_secs: u64) -> Response {
     let mut response = ctx.error(
         StatusCode::TOO_MANY_REQUESTS,
         error_code::RATE_LIMITED,
@@ -251,6 +280,18 @@ pub(crate) fn respond(ctx: &Ctx, result: Result<Response, Fail>) -> Response {
 }
 
 // --------------------------------------------------------------- store ----
+
+/// The request's time, UTC `YYYY-MM-DDTHH:MM:SSZ`: the system clock, or the
+/// fixed test clock of a debug build (rule effective dates, code and token
+/// lifetimes).
+pub(crate) fn clock(conn: &Connection, fixed: Option<String>) -> rusqlite::Result<String> {
+    match fixed {
+        Some(now) => Ok(now),
+        None => conn.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')", [], |row| {
+            row.get(0)
+        }),
+    }
+}
 
 fn store_fail(error: impl std::fmt::Display) -> Fail {
     Fail::Store(error.to_string())
@@ -329,11 +370,22 @@ fn is_safe(method: &Method) -> bool {
 /// State-changing requests must come from the Hub's own origin. Requests
 /// without `Origin` are refused too: browsers always send it on such
 /// requests, so a missing header means a non-browser or a downgrade.
+///
+/// The exception is a device: a request with an `Authorization` header and
+/// no session cookie is not a browser riding a session (a page cannot set
+/// that header cross-site without CORS, which the Hub never grants). The
+/// handler then accepts the device credential only where a device may read
+/// ([`crate::device_routes::Reader`]) and refuses it everywhere else.
 async fn origin_guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
     if is_safe(request.method()) {
         return next.run(request).await;
     }
     let headers = request.headers();
+    if crate::device_routes::bearer(headers).is_some()
+        && cookie(headers, state.site().session_cookie()).is_none()
+    {
+        return next.run(request).await;
+    }
     let origin_ok = headers
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
@@ -363,7 +415,7 @@ async fn origin_guard(State(state): State<AppState>, request: Request, next: Nex
     )
 }
 
-fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+pub(crate) fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -375,7 +427,9 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 /// A valid session of an active account. On state-changing requests the
-/// `X-CSRF-Token` header must match the session.
+/// `X-CSRF-Token` header must match the session. A device credential is
+/// never a session: alone it answers `session_required`, with a cookie
+/// `ambiguous_credentials`.
 pub(crate) struct Auth(pub(crate) ActiveSession);
 
 impl FromRequestParts<AppState> for Auth {
@@ -390,7 +444,14 @@ impl FromRequestParts<AppState> for Auth {
                 "sign in first",
             )
         };
-        let Some(token) = cookie(&parts.headers, state.site().session_cookie()) else {
+        let session_cookie = cookie(&parts.headers, state.site().session_cookie());
+        if let Some(bearer) = crate::device_routes::bearer(&parts.headers) {
+            return Err(match session_cookie {
+                Some(_) => crate::device_routes::ambiguous(&ctx),
+                None => crate::device_routes::refuse_device(state, &ctx, bearer).await,
+            });
+        }
+        let Some(token) = session_cookie else {
             return Err(unauthenticated());
         };
         let session = match read(state, move |conn| sessions::validate(conn, &token)).await {

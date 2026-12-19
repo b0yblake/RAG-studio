@@ -6,6 +6,7 @@
 
 pub mod admin;
 pub mod config;
+mod device_routes;
 mod docs_routes;
 pub mod jobs;
 pub mod limiter;

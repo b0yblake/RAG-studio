@@ -20,11 +20,13 @@ use rag_store::Store;
 use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
-use crate::limiter::LoginLimiter;
+use crate::limiter::{self, Limiter, LoginLimiter};
 use crate::site::{Profile, Site};
 
 /// Largest request body the API accepts.
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
+
+const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Address of the TCP peer, set by the accept loop. Absent in in-process
 /// tests.
@@ -43,6 +45,12 @@ struct Inner {
     build: BuildInfo,
     site: Site,
     login_limiter: LoginLimiter,
+    /// Pairing claims, redemptions and token refreshes per address, and
+    /// reads per device binding (L05).
+    claim_limiter: LoginLimiter,
+    redeem_limiter: LoginLimiter,
+    refresh_limiter: LoginLimiter,
+    device_limiter: Limiter<String>,
     slot: RwLock<StoreSlot>,
     shutting_down: AtomicBool,
     /// Wakes the publish worker when a job is accepted.
@@ -70,6 +78,10 @@ impl AppState {
                 build,
                 site,
                 login_limiter: LoginLimiter::default(),
+                claim_limiter: Limiter::new(limiter::CLAIMS_PER_MINUTE, MINUTE),
+                redeem_limiter: Limiter::new(limiter::REDEEMS_PER_MINUTE, MINUTE),
+                refresh_limiter: Limiter::new(limiter::REFRESHES_PER_MINUTE, MINUTE),
+                device_limiter: Limiter::new(limiter::DEVICE_READS_PER_MINUTE, MINUTE),
                 slot: RwLock::new(StoreSlot::Starting),
                 shutting_down: AtomicBool::new(false),
                 worker_wake: tokio::sync::Notify::new(),
@@ -117,6 +129,22 @@ impl AppState {
 
     pub(crate) fn login_limiter(&self) -> &LoginLimiter {
         &self.inner.login_limiter
+    }
+
+    pub(crate) fn claim_limiter(&self) -> &LoginLimiter {
+        &self.inner.claim_limiter
+    }
+
+    pub(crate) fn redeem_limiter(&self) -> &LoginLimiter {
+        &self.inner.redeem_limiter
+    }
+
+    pub(crate) fn refresh_limiter(&self) -> &LoginLimiter {
+        &self.inner.refresh_limiter
+    }
+
+    pub(crate) fn device_limiter(&self) -> &Limiter<String> {
+        &self.inner.device_limiter
     }
 
     fn slot(&self) -> StoreSlot {

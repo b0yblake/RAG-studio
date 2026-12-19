@@ -43,6 +43,26 @@ pub const STATUS_PATH: &str = "/api/v1/projects/{project_id}/status";
 pub const CHUNK_PATH: &str =
     "/api/v1/projects/{project_id}/snapshots/{snapshot_id}/chunks/{chunk_id}";
 
+// Device pairing and read-only AI credentials (L05, ADR 0007).
+/// A signed-in person asks for a one-time pairing code.
+pub const PAIRINGS_PATH: &str = "/api/v1/pairings";
+pub const PAIRING_PATH: &str = "/api/v1/pairings/{pairing_id}";
+pub const PAIRING_CONFIRM_PATH: &str = "/api/v1/pairings/{pairing_id}/confirm";
+pub const PAIRING_CANCEL_PATH: &str = "/api/v1/pairings/{pairing_id}/cancel";
+/// The device sends the code it was given (no session).
+pub const PAIRING_CLAIM_PATH: &str = "/api/v1/pairings/claim";
+/// The device takes its credential once the person confirmed (no session).
+pub const PAIRING_REDEEM_PATH: &str = "/api/v1/pairings/{pairing_id}/redeem";
+/// The device exchanges its refresh token (no session).
+pub const DEVICE_TOKEN_PATH: &str = "/api/v1/device/token";
+pub const BINDINGS_PATH: &str = "/api/v1/bindings";
+pub const BINDING_REVOKE_PATH: &str = "/api/v1/bindings/{binding_id}/revoke";
+/// Cloud channels opened for a project (project admins change them).
+pub const PROJECT_CHANNELS_PATH: &str = "/api/v1/projects/{project_id}/channels";
+/// Cloud channels one document is shared with (project admins).
+pub const DOCUMENT_CHANNELS_PATH: &str =
+    "/api/v1/projects/{project_id}/documents/{document_id}/channels";
+
 /// Header carrying the client's retry key on publish requests.
 pub const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
 
@@ -77,6 +97,17 @@ pub const REGISTERED_ROUTES: &[&str] = &[
     SEARCH_PATH,
     STATUS_PATH,
     CHUNK_PATH,
+    PAIRINGS_PATH,
+    PAIRING_PATH,
+    PAIRING_CONFIRM_PATH,
+    PAIRING_CANCEL_PATH,
+    PAIRING_CLAIM_PATH,
+    PAIRING_REDEEM_PATH,
+    DEVICE_TOKEN_PATH,
+    BINDINGS_PATH,
+    BINDING_REVOKE_PATH,
+    PROJECT_CHANNELS_PATH,
+    DOCUMENT_CHANNELS_PATH,
 ];
 
 /// Studio has no chat and generates no answers (PLAN 4.6). No route may
@@ -116,6 +147,12 @@ pub mod error_code {
     pub const ETAG_MISMATCH: &str = "etag_mismatch";
     /// The draft's base is no longer the head: redo it on the head (409).
     pub const BASE_CHANGED: &str = "base_changed";
+    /// The endpoint needs a person's session; device credentials only
+    /// read status, search and chunks (401).
+    pub const SESSION_REQUIRED: &str = "session_required";
+    /// A request carried both a session cookie and a device credential
+    /// (400).
+    pub const AMBIGUOUS_CREDENTIALS: &str = "ambiguous_credentials";
 }
 
 pub mod readiness_reason {
