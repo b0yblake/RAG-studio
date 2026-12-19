@@ -135,6 +135,18 @@ impl Fail {
             Self::Auth(AuthError::RateLimited { retry_after_secs }) => {
                 rate_limited(ctx, retry_after_secs)
             }
+            Self::Auth(AuthError::CredentialRejected(code)) => {
+                let mut response = ctx.error(
+                    StatusCode::UNAUTHORIZED,
+                    code,
+                    "the device credential was refused",
+                );
+                response.headers_mut().insert(
+                    header::WWW_AUTHENTICATE,
+                    HeaderValue::from_static("Bearer realm=\"rag-hub\""),
+                );
+                response
+            }
             Self::Auth(AuthError::Internal(reason)) => {
                 tracing::error!(request_id = %ctx.request_id, %reason, "internal error");
                 ctx.error(

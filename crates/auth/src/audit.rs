@@ -32,6 +32,35 @@ pub struct Event<'a> {
     pub reason: Option<&'a str>,
 }
 
+/// Records an event done with a device credential: the actor is the device
+/// (`actor_kind = 'device'`, `device_id` = binding), on behalf of
+/// `user_id`. `event.actor` is ignored.
+pub fn record_device(
+    conn: &Connection,
+    event: &Event<'_>,
+    user_id: &str,
+    binding_id: &str,
+    outcome: Outcome,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        &format!(
+            "INSERT INTO audit (at_utc, request_id, actor_kind, actor_id, device_id, action, project_id, object_id, result, reason)
+             VALUES ({NOW}, ?1, 'device', ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+        ),
+        params![
+            event.request_id,
+            user_id,
+            binding_id,
+            event.action,
+            event.project_id,
+            event.object_id,
+            outcome.as_str(),
+            event.reason,
+        ],
+    )?;
+    Ok(())
+}
+
 pub fn record(conn: &Connection, event: &Event<'_>, outcome: Outcome) -> rusqlite::Result<()> {
     let (kind, actor_id) = match event.actor {
         Some(principal) => ("user", Some(principal.user_id.as_str())),

@@ -9,6 +9,7 @@
 
 pub mod accounts;
 pub mod audit;
+pub mod devices;
 pub mod password;
 pub mod policy;
 pub mod projects;
@@ -44,6 +45,11 @@ pub enum AuthError {
     InvalidCredentials,
     #[error("too many attempts")]
     RateLimited { retry_after_secs: u64 },
+    /// A device credential was refused (HTTP 401). The code tells the
+    /// device what to do: `token_expired` (refresh), anything else (pair
+    /// again).
+    #[error("device credential rejected: {0}")]
+    CredentialRejected(&'static str),
     #[error("internal: {0}")]
     Internal(String),
 }

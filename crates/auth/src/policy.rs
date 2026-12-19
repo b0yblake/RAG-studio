@@ -62,6 +62,14 @@ pub enum Action<'a> {
     ApproveRule {
         document_id: &'a str,
     },
+    /// Open or close cloud channels for the project, revoke other people's
+    /// device bindings in it (L05). Project admins only.
+    ManageChannels,
+    /// Share a document with cloud channels the project has opened (L05).
+    /// Project admins only.
+    ShareDocument {
+        document_id: &'a str,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,7 +238,7 @@ pub fn authorize(
 
     Ok(match action {
         Action::ViewProject => allow,
-        Action::RenameProject | Action::ViewMembers => admin_only(role),
+        Action::RenameProject | Action::ViewMembers | Action::ManageChannels => admin_only(role),
         Action::ManageMember { target_user_id } => {
             if role != Role::ProjectAdmin || target_user_id == me {
                 Decision::Forbidden
@@ -244,7 +252,9 @@ pub fn authorize(
                 None => Decision::NotFound,
             }
         }
-        Action::WithdrawDocument { document_id } | Action::ApproveRule { document_id } => {
+        Action::WithdrawDocument { document_id }
+        | Action::ApproveRule { document_id }
+        | Action::ShareDocument { document_id } => {
             match can_see_document(conn, role, project_id, document_id, me)? {
                 Some(_) => admin_only(role),
                 None => Decision::NotFound,
