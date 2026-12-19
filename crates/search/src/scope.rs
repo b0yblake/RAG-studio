@@ -99,11 +99,16 @@ pub fn scope(
         Decision::Allow { role } => role,
         decision => return Ok(Err(decision_error(decision).into())),
     };
-    let snapshot_id: Option<String> = conn.query_row(
-        "SELECT active_snapshot_id FROM projects WHERE id = ?1",
+    let (snapshot_id, cloud_channels): (Option<String>, String) = conn.query_row(
+        "SELECT active_snapshot_id, cloud_channels FROM projects WHERE id = ?1",
         [project_id],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
+    // A cloud channel reads nothing until the project's admin opened it
+    // (ADR 0001 §4, ADR 0007), and then only documents shared with it. A
+    // closed channel answers like an empty store (seed case R12), with no
+    // hint of what it cannot see.
+    let project_open = channel == Channel::Internal || lists_channel(&cloud_channels, channel);
     let Some(snapshot) = snapshot_id.clone() else {
         return Ok(Ok(Scope {
             project_id: project_id.to_owned(),
@@ -146,7 +151,7 @@ pub fn scope(
         if restricted && role != Role::ProjectAdmin && !granted.contains(&doc.document_id) {
             continue;
         }
-        if !channel_allows(channel, &classification, &channels) {
+        if !project_open || !channel_allows(channel, &classification, &channels) {
             continue;
         }
         docs.push(doc);
@@ -166,9 +171,11 @@ pub fn scope(
 fn channel_allows(channel: Channel, classification: &str, allowed: &str) -> bool {
     match channel {
         Channel::Internal => true,
-        cloud => {
-            classification == "cloud_allowed"
-                && allowed.contains(&format!("\"{}\"", cloud.as_str()))
-        }
+        cloud => classification == "cloud_allowed" && lists_channel(allowed, cloud),
     }
+}
+
+/// Whether a stored JSON array of channel names names `channel`.
+fn lists_channel(json: &str, channel: Channel) -> bool {
+    json.contains(&format!("\"{}\"", channel.as_str()))
 }

@@ -415,6 +415,17 @@ fn a_cursor_is_bound_to_its_reader_channel_snapshot_chunk_and_time() {
             )
         }
     });
+    // Shared, but the project has not opened the channel: not readable.
+    assert!(
+        kb.get_as(&kb.reader, Channel::ClaudeCloud, &chunk, &snapshot, None)
+            .is_err()
+    );
+    kb.lab.write(|tx| {
+        tx.execute(
+            "UPDATE projects SET cloud_channels = '[\"claude_cloud\"]'",
+            [],
+        )
+    });
     assert!(
         kb.get_as(&kb.reader, Channel::ClaudeCloud, &chunk, &snapshot, None)
             .is_ok()

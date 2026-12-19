@@ -562,6 +562,17 @@ fn cloud_channels_only_see_documents_shared_with_them() {
             [],
         )
     });
+    // The project has not opened the channel yet: still nothing (L05).
+    let closed = w
+        .find_as(&w.reader, Channel::ClaudeCloud, "PAY-409", Some(10))
+        .expect("search");
+    assert_eq!((closed.status, closed.hits.len()), ("no_match", 0));
+    w.lab.write(|tx| {
+        tx.execute(
+            "UPDATE projects SET cloud_channels = '[\"claude_cloud\"]'",
+            [],
+        )
+    });
     let claude = w
         .find_as(&w.reader, Channel::ClaudeCloud, "PAY-409", Some(10))
         .expect("search");

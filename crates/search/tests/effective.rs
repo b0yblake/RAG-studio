@@ -156,6 +156,12 @@ impl P1 {
                 "UPDATE documents SET classification = 'cloud_allowed', allowed_channels = ?2
                  WHERE id = ?1",
                 [&doc, &channels],
+            )?;
+            // The project opens both cloud channels; each document still
+            // decides which of them may read it.
+            tx.execute(
+                "UPDATE projects SET cloud_channels = '[\"chatgpt\",\"claude_cloud\"]'",
+                [],
             )
         });
     }
