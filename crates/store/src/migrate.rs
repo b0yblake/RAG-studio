@@ -27,6 +27,11 @@ pub static MIGRATIONS: &[Migration] = &[
         name: "documents",
         sql: include_str!("../migrations/0003_documents.sql"),
     },
+    Migration {
+        version: 4,
+        name: "devices",
+        sql: include_str!("../migrations/0004_devices.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {
