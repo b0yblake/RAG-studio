@@ -1,0 +1,16 @@
+[package]
+name = "rag-index"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Chunking with line locators, Vietnamese folding, literal codes and the FTS5 keyword index of the RAG Studio Hub."
+
+[lints]
+workspace = true
+
+[dependencies]
+rag-store = { version = "0.1.0", path = "../store" }
+sha2 = "0.11.3"
+unicode-normalization = "0.1.26"
