@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 
+import { Connections } from './Connections.tsx';
+import { createConnectionsClient, type ConnectionsClient } from './connectionsApi.ts';
 import { fetchHubStatus, type HubStatus, type Readiness } from './hub.ts';
 import { Library } from './Library.tsx';
 import { createLibraryClient, type LibraryClient } from './libraryApi.ts';
-import { createSessionClient, type SessionClient } from './session.ts';
+import { createSessionClient, type ProjectSummary, type SessionClient } from './session.ts';
 import { SessionPanel } from './SessionPanel.tsx';
 
 type ViewState = { kind: 'loading' } | HubStatus;
@@ -23,13 +25,75 @@ export interface AppProps {
   load?: () => Promise<HubStatus>;
   session?: SessionClient;
   library?: LibraryClient;
+  connections?: ConnectionsClient;
   pollMs?: number;
 }
 
 const defaultSession = createSessionClient();
 const defaultLibrary = createLibraryClient();
+const defaultConnections = createConnectionsClient();
 
-export function App({ load = fetchHubStatus, session = defaultSession, library = defaultLibrary, pollMs }: AppProps) {
+type Tab = 'library' | 'connections';
+
+const TABS: readonly { id: Tab; label: string }[] = [
+  { id: 'library', label: 'Thư viện' },
+  { id: 'connections', label: 'Kết nối AI' },
+];
+
+/** What a signed-in person works with: the library, or AI connections. */
+function Workspace({
+  projects,
+  reload,
+  library,
+  connections,
+  pollMs,
+}: {
+  projects: ProjectSummary[];
+  reload: () => void;
+  library: LibraryClient;
+  connections: ConnectionsClient;
+  pollMs: number | undefined;
+}) {
+  const [tab, setTab] = useState<Tab>('library');
+  return (
+    <>
+      <nav className="tabs" role="tablist" aria-label="Khu vực làm việc">
+        {TABS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === item.id}
+            onClick={() => {
+              setTab(item.id);
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
+      {tab === 'library' ? (
+        <Library
+          client={library}
+          projects={projects}
+          {...(pollMs === undefined ? {} : { pollMs })}
+          onSessionLost={reload}
+          onProjectLost={reload}
+        />
+      ) : (
+        <Connections client={connections} projects={projects} onSessionLost={reload} />
+      )}
+    </>
+  );
+}
+
+export function App({
+  load = fetchHubStatus,
+  session = defaultSession,
+  library = defaultLibrary,
+  connections = defaultConnections,
+  pollMs,
+}: AppProps) {
   const [state, setState] = useState<ViewState>({ kind: 'loading' });
 
   useEffect(() => {
@@ -87,12 +151,12 @@ export function App({ load = fetchHubStatus, session = defaultSession, library =
       <SessionPanel
         client={session}
         renderSignedIn={(projects, reload) => (
-          <Library
-            client={library}
+          <Workspace
             projects={projects}
-            {...(pollMs === undefined ? {} : { pollMs })}
-            onSessionLost={reload}
-            onProjectLost={reload}
+            reload={reload}
+            library={library}
+            connections={connections}
+            pollMs={pollMs}
           />
         )}
       />

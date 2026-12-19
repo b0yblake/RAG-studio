@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { App } from './App.tsx';
 import type { HubStatus } from './hub.ts';
 import type { SessionClient, SessionState } from './session.ts';
+import { fakeClient, network, ok } from './testFakes.ts';
 
 const BUILD = { product: 'RAG Studio Hub', version: '9.8.7', api_version: 'v1', build_profile: 'debug' };
 
@@ -61,6 +62,38 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra lại' }));
     expect((await screen.findByTestId('hub-version')).textContent).toBe('9.8.7');
     expect(calls).toBe(2);
+  });
+
+  it('switches a signed-in person between the library and AI connections', async () => {
+    const signedIn = stubSession({
+      kind: 'signed_in',
+      user: { id: 'u1', login: 'editora', display_name: 'A', hub_operator: false },
+      projects: [{ id: 'p1', name: 'Thanh toán', role: 'editor' }],
+    });
+    render(
+      <App
+        session={signedIn}
+        load={() => Promise.resolve<HubStatus>({ kind: 'online', build: BUILD, readiness: { status: 'ready' } })}
+        library={fakeClient()}
+        connections={{
+          issue: () => Promise.resolve(network()),
+          pairing: () => Promise.resolve(network()),
+          confirm: () => Promise.resolve(network()),
+          cancel: () => Promise.resolve(network()),
+          bindings: () => Promise.resolve(ok([])),
+          revoke: () => Promise.resolve(network()),
+          channels: () => Promise.resolve(network()),
+          setChannels: () => Promise.resolve(network()),
+        }}
+      />,
+    );
+    const tabs = await screen.findAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Thư viện', 'Kết nối AI']);
+    expect(screen.getByRole('heading', { name: 'Thư viện tài liệu' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Kết nối AI' }));
+    expect(await screen.findByRole('heading', { name: 'Kết nối AI' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Thư viện tài liệu' })).toBeNull();
+    expect(screen.getByRole('tab', { name: 'Kết nối AI' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('has no chat input and no ask button (PLAN 4.6)', async () => {

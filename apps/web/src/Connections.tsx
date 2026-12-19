@@ -1,0 +1,579 @@
+// AI connections (L05-T01, ADR 0007): pair a device for one project and one
+// channel, confirm the device that claimed the code, see and revoke one's
+// devices. A project admin opens or closes cloud channels for the project.
+//
+// The code is shown once, kept only in this page's state and dropped as
+// soon as the pairing ends. The device's secret and tokens never reach the
+// browser: the bridge on the device talks to the Hub itself. The command
+// shown never contains the code: the bridge asks for it.
+//
+// A device paired here reads status, search results and passages of its
+// project; it does not edit, publish or administer. There is no question
+// box and no chat here either (PLAN 4.6).
+
+import { type SyntheticEvent, useCallback, useEffect, useState } from 'react';
+
+import type { Outcome } from './api.ts';
+import type { Binding, ChannelsInfo, ConnectionsClient, IssuedPairing, Pairing } from './connectionsApi.ts';
+import type { ProjectRole, ProjectSummary } from './session.ts';
+
+/** How often an open pairing is checked while the page waits. */
+export const PAIRING_POLL_MS = 2000;
+
+const ROLE_LABELS: Readonly<Record<ProjectRole, string>> = {
+  project_admin: 'Quản trị project',
+  editor: 'Biên tập',
+  reader: 'Đọc',
+};
+
+export const CHANNEL_LABELS: Readonly<Record<string, string>> = {
+  internal: 'Nội bộ (AI chạy trên máy trong LAN)',
+  claude_cloud: 'Claude cloud',
+  chatgpt: 'ChatGPT',
+};
+
+const STATUS_LABELS: Readonly<Record<string, string>> = {
+  pending: 'Chờ thiết bị nhận',
+  active: 'Đang dùng',
+  revoked: 'Đã thu hồi',
+  expired: 'Hết hạn',
+};
+
+const ERRORS: Readonly<Record<string, string>> = {
+  rate_limited: 'Đã tạo quá nhiều mã. Hãy đóng mã đang mở hoặc thử lại sau ít phút.',
+  channel_not_enabled: 'Project chưa mở kênh này. Quản trị project phải mở kênh trước.',
+  invalid_channel: 'Kênh không hợp lệ.',
+  invalid_device_label: 'Tên thiết bị cần 1–64 ký tự, không có ký tự điều khiển.',
+  project_mismatch: 'Thiết bị chờ một project khác. Mã đã bị hủy; hãy tạo mã mới.',
+  pairing_closed: 'Mã đã hết hạn hoặc đã bị hủy. Hãy tạo mã mới.',
+  pairing_not_claimed: 'Chưa có thiết bị nào nhập mã.',
+  role_required: 'Chỉ quản trị project làm được việc này.',
+  not_found: 'Không tìm thấy, hoặc bạn không còn quyền.',
+  network: 'Không kết nối được Hub.',
+};
+
+function message(outcome: Outcome<unknown>): string {
+  return outcome.ok ? '' : (ERRORS[outcome.code] ?? 'Hub từ chối yêu cầu.');
+}
+
+function when(iso: string | null): string {
+  return iso === null ? '—' : `${iso.replace('T', ' ').slice(0, 16)} UTC`;
+}
+
+const OPEN_STATES: readonly Pairing['state'][] = ['issued', 'claimed', 'confirmed'];
+
+// ------------------------------------------------------------- pairing ----
+
+interface Active {
+  issued: IssuedPairing;
+  /** Shown while the pairing is open; dropped when it ends. */
+  code: string | null;
+  pairing: Pairing | null;
+}
+
+interface PairDeviceProps {
+  client: ConnectionsClient;
+  projectId: string;
+  pollMs: number;
+  onSessionLost: () => void;
+  onChanged: () => void;
+}
+
+function PairDevice({ client, projectId, pollMs, onSessionLost, onChanged }: PairDeviceProps) {
+  const [channels, setChannels] = useState<ChannelsInfo | null>(null);
+  const [channel, setChannel] = useState('internal');
+  const [label, setLabel] = useState('');
+  const [active, setActive] = useState<Active | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const failed = useCallback(
+    (outcome: Outcome<unknown>) => {
+      if (!outcome.ok && outcome.status === 401) {
+        onSessionLost();
+        return;
+      }
+      setError(message(outcome));
+    },
+    [onSessionLost],
+  );
+
+  useEffect(() => {
+    let live = true;
+    void client.channels(projectId).then((outcome) => {
+      if (!live) return;
+      if (outcome.ok) setChannels(outcome.value);
+      else if (outcome.status === 401) onSessionLost();
+    });
+    return () => {
+      live = false;
+    };
+  }, [client, projectId, onSessionLost]);
+
+  // Devices pair for the internal channel, or for Claude cloud once the
+  // project opened it. ChatGPT connects through OAuth (L09), never here.
+  const offered = ['internal', ...(channels?.channels.filter((c) => c === 'claude_cloud') ?? [])];
+  const picked = offered.includes(channel) ? channel : 'internal';
+
+  const state = active?.pairing?.state ?? (active === null ? null : 'issued');
+  const open = state !== null && OPEN_STATES.includes(state);
+  const pairingId = active?.issued.id ?? null;
+
+  // While the pairing is open, ask the Hub how it is going.
+  useEffect(() => {
+    if (pairingId === null || !open) return undefined;
+    let live = true;
+    const timer = setInterval(() => {
+      void client.pairing(pairingId).then((outcome) => {
+        if (!live) return;
+        if (!outcome.ok) {
+          if (outcome.status === 401) onSessionLost();
+          return;
+        }
+        const next = outcome.value;
+        const ended = !OPEN_STATES.includes(next.state);
+        setActive((current) =>
+          current === null || current.issued.id !== next.id
+            ? current
+            : { ...current, pairing: next, code: ended ? null : current.code },
+        );
+        if (next.state === 'completed') onChanged();
+      });
+    }, pollMs);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [client, pairingId, open, pollMs, onSessionLost, onChanged]);
+
+  const onIssue = async (event: SyntheticEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    const outcome = await client.issue(projectId, picked, label.trim());
+    setBusy(false);
+    if (outcome.ok) {
+      setActive({ issued: outcome.value, code: outcome.value.code, pairing: null });
+    } else {
+      failed(outcome);
+    }
+  };
+
+  const onConfirm = async () => {
+    if (active === null) return;
+    setBusy(true);
+    setError(null);
+    // The page sends the project it shows: a pairing for another project
+    // is cancelled by the Hub.
+    const outcome = await client.confirm(active.issued.id, projectId);
+    setBusy(false);
+    if (outcome.ok) {
+      setActive((current) =>
+        current === null || current.pairing === null
+          ? current
+          : { ...current, pairing: { ...current.pairing, state: 'confirmed' } },
+      );
+      onChanged();
+    } else {
+      failed(outcome);
+      const refreshed = await client.pairing(active.issued.id);
+      if (refreshed.ok) {
+        const ended = !OPEN_STATES.includes(refreshed.value.state);
+        setActive((current) =>
+          current === null ? current : { ...current, pairing: refreshed.value, code: ended ? null : current.code },
+        );
+      }
+    }
+  };
+
+  const onCancel = async () => {
+    if (active === null) return;
+    setBusy(true);
+    const outcome = await client.cancel(active.issued.id);
+    setBusy(false);
+    if (outcome.ok) {
+      setActive((current) => (current === null ? current : { ...current, pairing: outcome.value, code: null }));
+      onChanged();
+    } else {
+      failed(outcome);
+    }
+  };
+
+  return (
+    <div data-testid="pair-device">
+      <h3>Ghép thiết bị mới</h3>
+      {active === null || !open ? (
+        <form className="toolbar" onSubmit={(event) => void onIssue(event)}>
+          <label>
+            Kênh
+            <select
+              data-testid="pair-channel"
+              value={picked}
+              onChange={(event) => {
+                setChannel(event.target.value);
+              }}
+            >
+              {offered.map((value) => (
+                <option key={value} value={value}>
+                  {CHANNEL_LABELS[value] ?? value}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Tên thiết bị
+            <input
+              data-testid="pair-label"
+              value={label}
+              required
+              maxLength={64}
+              placeholder="Laptop của B"
+              onChange={(event) => {
+                setLabel(event.target.value);
+              }}
+            />
+          </label>
+          <button type="submit" disabled={busy || label.trim() === ''}>
+            Tạo mã ghép
+          </button>
+        </form>
+      ) : null}
+      {error !== null && (
+        <p role="alert" className="offline" data-testid="pair-error">
+          {error}
+        </p>
+      )}
+      {active !== null && (
+        <PairingView active={active} busy={busy} onConfirm={() => void onConfirm()} onCancel={() => void onCancel()} />
+      )}
+    </div>
+  );
+}
+
+function PairingView({
+  active,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  active: Active;
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const { issued, pairing, code } = active;
+  const state = pairing?.state ?? 'issued';
+  const command = `rag-bridge pair --hub ${issued.hub_url} --project ${issued.project_id} --device-name "${issued.device_label}"`;
+  return (
+    <div className="pairing" data-testid="pairing" data-state={state}>
+      {code !== null && (
+        <>
+          <p>
+            Mã ghép cho <strong>{issued.device_label}</strong> · {CHANNEL_LABELS[issued.channel] ?? issued.channel} · hết
+            hạn {when(issued.expires_at)}
+          </p>
+          <p>
+            <output className="code" data-testid="pairing-code">
+              {code}
+            </output>
+          </p>
+          <p>
+            Trên máy dùng AI, chạy lệnh dưới đây rồi nhập mã khi bridge hỏi. Không đưa mã vào dòng lệnh. Địa chỉ Hub:{' '}
+            <code data-testid="pairing-hub">{issued.hub_url}</code>
+          </p>
+          <pre className="excerpt" data-testid="pairing-command">
+            {command}
+          </pre>
+        </>
+      )}
+      {state === 'issued' && <p role="status">Đang chờ thiết bị nhập mã…</p>}
+      {state === 'claimed' && pairing !== null && (
+        <div role="status" data-testid="pairing-claimed">
+          <p>
+            Thiết bị <strong data-testid="claimed-name">{pairing.device_name ?? '—'}</strong> từ địa chỉ{' '}
+            <code data-testid="claimed-peer">{pairing.claim_peer ?? '—'}</code> đã nhập mã. Chỉ xác nhận nếu đúng là
+            thiết bị của bạn.
+          </p>
+        </div>
+      )}
+      {state === 'confirmed' && <p role="status">Đã xác nhận. Đang chờ thiết bị nhận thông tin xác thực…</p>}
+      {state === 'completed' && (
+        <p role="status" className="ready" data-testid="pairing-done">
+          Đã kết nối thiết bị {issued.device_label}.
+        </p>
+      )}
+      {state === 'expired' && (
+        <p role="status" className="offline" data-testid="pairing-ended">
+          Mã đã hết hạn. Hãy tạo mã mới.
+        </p>
+      )}
+      {state === 'cancelled' && (
+        <p role="status" className="offline" data-testid="pairing-ended">
+          Đã hủy ghép thiết bị.
+        </p>
+      )}
+      <div className="actions">
+        {state === 'claimed' && (
+          <button type="button" onClick={onConfirm} disabled={busy}>
+            Xác nhận thiết bị
+          </button>
+        )}
+        {OPEN_STATES.includes(state) && (
+          <button type="button" onClick={onCancel} disabled={busy}>
+            Hủy ghép
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------- devices ----
+
+function DeviceList({
+  client,
+  version,
+  onSessionLost,
+}: {
+  client: ConnectionsClient;
+  version: number;
+  onSessionLost: () => void;
+}) {
+  const [list, setList] = useState<Outcome<Binding[]> | null>(null);
+  const [reload, setReload] = useState(0);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void client.bindings().then((outcome) => {
+      if (!live) return;
+      if (!outcome.ok && outcome.status === 401) onSessionLost();
+      setList(outcome);
+    });
+    return () => {
+      live = false;
+    };
+  }, [client, version, reload, onSessionLost]);
+
+  const onRevoke = async (id: string) => {
+    setBusy(id);
+    setError(null);
+    const outcome = await client.revoke(id);
+    setBusy(null);
+    if (!outcome.ok) {
+      if (outcome.status === 401) onSessionLost();
+      setError(message(outcome));
+    }
+    setReload((n) => n + 1);
+  };
+
+  return (
+    <div data-testid="device-list">
+      <h3>Thiết bị của bạn</h3>
+      {list === null && <p role="status">Đang tải…</p>}
+      {list !== null && !list.ok && (
+        <p role="alert" className="offline">
+          {message(list)}
+        </p>
+      )}
+      {list?.ok === true && list.value.length === 0 && <p data-testid="device-empty">Chưa có thiết bị nào.</p>}
+      {list?.ok === true && list.value.length > 0 && (
+        <table className="documents">
+          <thead>
+            <tr>
+              <th>Thiết bị</th>
+              <th>Project</th>
+              <th>Kênh</th>
+              <th>Trạng thái</th>
+              <th>Dùng gần nhất</th>
+              <th>Hết hạn</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {list.value.map((binding) => (
+              <tr key={binding.id} data-testid="device-row" data-status={binding.status}>
+                <td>
+                  {binding.device_label}
+                  {binding.device_name !== null && binding.device_name !== binding.device_label && (
+                    <span className="muted"> · {binding.device_name}</span>
+                  )}
+                </td>
+                <td>{binding.project_name ?? <span className="muted">(không còn quyền)</span>}</td>
+                <td>{CHANNEL_LABELS[binding.channel] ?? binding.channel}</td>
+                <td>{STATUS_LABELS[binding.status] ?? binding.status}</td>
+                <td>{when(binding.last_used_at)}</td>
+                <td>{when(binding.expires_at)}</td>
+                <td className="row-actions">
+                  {(binding.status === 'active' || binding.status === 'pending') && (
+                    <button type="button" disabled={busy !== null} onClick={() => void onRevoke(binding.id)}>
+                      Thu hồi
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {error !== null && (
+        <p role="alert" className="offline">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ channels ----
+
+function ProjectChannels({
+  client,
+  projectId,
+  onSessionLost,
+}: {
+  client: ConnectionsClient;
+  projectId: string;
+  onSessionLost: () => void;
+}) {
+  const [info, setInfo] = useState<ChannelsInfo | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void client.channels(projectId).then((outcome) => {
+      if (!live) return;
+      if (outcome.ok) {
+        setInfo(outcome.value);
+        setPicked(outcome.value.channels);
+      } else if (outcome.status === 401) {
+        onSessionLost();
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [client, projectId, onSessionLost]);
+
+  if (info === null) return null;
+
+  const onSave = async (event: SyntheticEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setNote(null);
+    const outcome = await client.setChannels(projectId, picked);
+    setBusy(false);
+    if (outcome.ok) {
+      setInfo(outcome.value);
+      setPicked(outcome.value.channels);
+      setNote('Đã lưu.');
+    } else {
+      if (outcome.status === 401) onSessionLost();
+      setNote(message(outcome));
+    }
+  };
+
+  return (
+    <form data-testid="project-channels" onSubmit={(event) => void onSave(event)}>
+      <h3>Kênh cloud của project</h3>
+      <p className="muted">
+        Mặc định chỉ nội bộ. Mở một kênh cloud chưa chia sẻ tài liệu nào: AI qua kênh đó chỉ thấy tài liệu được chia sẻ
+        riêng với kênh.
+      </p>
+      {info.available.map((channel) => (
+        <label key={channel} className="check">
+          <input
+            type="checkbox"
+            checked={picked.includes(channel)}
+            onChange={(event) => {
+              const on = event.target.checked;
+              setPicked((current) => (on ? [...current, channel] : current.filter((c) => c !== channel)));
+            }}
+          />
+          {CHANNEL_LABELS[channel] ?? channel}
+        </label>
+      ))}
+      <button type="submit" disabled={busy}>
+        Lưu kênh
+      </button>
+      {note !== null && (
+        <p role="status" data-testid="channels-note">
+          {note}
+        </p>
+      )}
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------- page ----
+
+export interface ConnectionsProps {
+  client: ConnectionsClient;
+  projects: ProjectSummary[];
+  pollMs?: number;
+  /** The Hub answered 401: the session ended. */
+  onSessionLost: () => void;
+}
+
+export function Connections({ client, projects, pollMs = PAIRING_POLL_MS, onSessionLost }: ConnectionsProps) {
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [version, setVersion] = useState(0);
+  const stillThere = chosen !== null && projects.some((project) => project.id === chosen);
+  const project = projects.find((p) => p.id === (stillThere ? chosen : projects[0]?.id)) ?? null;
+  const changed = useCallback(() => {
+    setVersion((n) => n + 1);
+  }, []);
+
+  return (
+    <section className="card" aria-labelledby="connections-heading">
+      <h2 id="connections-heading">Kết nối AI</h2>
+      <p className="muted">
+        Ghép một thiết bị (bridge trên máy dùng AI) với một project. Thiết bị chỉ đọc trạng thái, kết quả tìm và trích
+        đoạn của project đó; không sửa, không công bố, không quản trị. Mỗi thiết bị có thông tin xác thực riêng và thu
+        hồi được riêng.
+      </p>
+      {project === null ? (
+        <p data-testid="connections-no-project">Chưa có project nào được cấp quyền.</p>
+      ) : (
+        <>
+          <label>
+            Project
+            <select
+              data-testid="connections-project"
+              value={project.id}
+              onChange={(event) => {
+                setChosen(event.target.value);
+              }}
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} · {ROLE_LABELS[p.role]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <PairDevice
+            key={`pair-${project.id}`}
+            client={client}
+            projectId={project.id}
+            pollMs={pollMs}
+            onSessionLost={onSessionLost}
+            onChanged={changed}
+          />
+          {project.role === 'project_admin' && (
+            <ProjectChannels
+              key={`channels-${project.id}`}
+              client={client}
+              projectId={project.id}
+              onSessionLost={onSessionLost}
+            />
+          )}
+        </>
+      )}
+      <DeviceList client={client} version={version} onSessionLost={onSessionLost} />
+    </section>
+  );
+}

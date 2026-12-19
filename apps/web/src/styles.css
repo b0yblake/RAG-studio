@@ -246,3 +246,22 @@ pre.excerpt {
 .state-published {
   color: #1a7f37;
 }
+
+output.code {
+  display: inline-block;
+  font-family: Consolas, ui-monospace, monospace;
+  font-size: 1.75rem;
+  letter-spacing: 0.15em;
+  padding: 0.25rem 0.75rem;
+  border: 1px dashed currentColor;
+  border-radius: 0.25rem;
+}
+
+label.check {
+  flex-direction: row;
+  align-items: center;
+}
+
+.pairing {
+  margin: 0.75rem 0;
+}
