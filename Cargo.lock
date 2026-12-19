@@ -963,6 +963,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rag-documents"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "rag-auth",
+ "rag-core",
+ "rag-index",
+ "rag-store",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "unicode-normalization",
+ "uuid",
+]
+
+[[package]]
 name = "rag-hub"
 version = "0.1.0"
 dependencies = [
