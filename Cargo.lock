@@ -979,6 +979,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rag-eval"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "rag-hub"
 version = "0.1.0"
 dependencies = [
