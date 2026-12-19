@@ -1,0 +1,36 @@
+{
+  "gate": "L04",
+  "note": "Required tests added by L04 (library listing over REST, Web library, editor, publish, conflict, sync). verify.ps1 also requires every test of the earlier gates' manifests (L01, L02, L03). Renaming or removing one requires updating this manifest in the same change. The two-machine UAT (L04-T04) is not part of this manifest: see docs/uat/lan-web.md.",
+  "rust": {
+    "min_tests": 188,
+    "required": [
+      "documents_http::l04_the_library_lists_only_what_each_caller_may_open"
+    ]
+  },
+  "web": {
+    "min_tests": 58,
+    "required": [
+      "Library shows a reader the documents, revisions and authors, and no write action",
+      "Library shows an editor the actions the Hub allows, row by row",
+      "Library never shows a late reply for the project the user just left",
+      "Library picks up a publication on the next poll and reopens the document and the search",
+      "Library stops polling while the tab is hidden and asks again when it shows",
+      "Library hides library data while the Hub is unreachable and takes everything again after",
+      "Library clears the project when access is lost and the session when it ends",
+      "Library filters by name without accents or case",
+      "Library has no question box, chat or generated answer anywhere",
+      "Editor starts a draft on first save and then saves with the draft ETag",
+      "Editor publishes once for a double click and follows the job to published",
+      "Editor keeps the text through a network error and retries with the same key",
+      "Editor shows who published first, compares and carries the text onto the new head",
+      "Editor offers to keep mine or take the Hub copy when the draft was saved elsewhere",
+      "Editor refuses to edit without the write permission",
+      "Editor says so when the Hub is unreachable and keeps the buffer visible",
+      "library client reads the library and asks \"anything new?\" with its ETag",
+      "library client maps sign-out, lost access, errors and bad replies without inventing data",
+      "library client saves with If-Match and publishes with If-Match, Idempotency-Key and CSRF",
+      "MarkdownPreview never interprets HTML from the document",
+      "diffLines rebuilds both texts from the diff"
+    ]
+  }
+}

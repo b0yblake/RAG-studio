@@ -7,6 +7,7 @@ RAG Studio release checks for one gate.
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L01
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L02
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L03
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L04
 
 A gate also runs the required tests of every earlier implemented gate
 (regression).
@@ -35,7 +36,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
 # Gates whose suites exist. Extend phase by phase; never add a gate here
 # before its checks are written.
-$ImplementedGates = @('L01', 'L02', 'L03')
+$ImplementedGates = @('L01', 'L02', 'L03', 'L04')
 
 function Exit-Usage([string]$Message) {
     [Console]::Error.WriteLine("verify: $Message")
@@ -405,6 +406,41 @@ Invoke-Step 'contract-static' {
         $checks.Add('ADR 0005 and smoke-revisions.ps1 present; smoke leaves firewall, certificates and services alone; no model runtime or HTTP client in documents, index, search, eval')
     }
 
+    if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L04')) {
+        # L04: decisions and the two-machine UAT procedure recorded, the Web
+        # smoke present and harmless, no offline cache in the Web client,
+        # and the only text area is the document editor (ADR 0006 widens
+        # ADR 0002 section 10; still no question or chat box).
+        foreach ($doc in 'docs/adr/0006-web-library-and-sync.md', 'docs/uat/lan-web.md') {
+            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $doc))) { $problems.Add("$doc missing") }
+        }
+        foreach ($name in 'scripts/smoke-web.ps1', 'scripts/lib/LabHub.ps1') {
+            $path = Join-Path $RepoRoot $name
+            if (-not (Test-Path -LiteralPath $path)) { $problems.Add("$name missing"); continue }
+            $tokens = $null; $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { $problems.Add("$name has $($parseErrors.Count) parse error(s)") }
+            if ((Get-Content -LiteralPath $path -Raw) -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b|New-Service|sc(\.exe)?\s+create|ignore-certificate-errors(?!-spki-list)') {
+                $problems.Add("$name touches the firewall, a certificate store or a service, or turns certificate checks off")
+            }
+        }
+        foreach ($hit in ($sources | Select-String -CaseSensitive -Pattern '\bserviceWorker\b|\bcaches\.|\bCacheStorage\b|navigator\.storage')) {
+            $problems.Add("offline cache in web source: $(Get-RelativePath $hit.Path):$($hit.LineNumber)")
+        }
+        $appSources = $sources | Where-Object { $_.Name -notmatch '\.test\.tsx?$' }
+        foreach ($hit in ($appSources | Select-String -Pattern '<textarea\b|contentEditable|contenteditable')) {
+            if ($hit.Line -match 'content[Ee]ditable' -or $hit.Path -notmatch '[\\/]Editor\.tsx$') {
+                $problems.Add("text area outside the document editor: $(Get-RelativePath $hit.Path):$($hit.LineNumber)")
+            }
+        }
+        if (Test-Path -LiteralPath $dist) {
+            foreach ($item in Get-ChildItem -LiteralPath $dist -Recurse -File) {
+                if ($item.Name -match '(?i)^(sw|service-?worker|workbox[^/]*)\.js$|\.webmanifest$') { $problems.Add("dist ships an offline worker or manifest: $($item.Name)") }
+            }
+        }
+        $checks.Add('ADR 0006, UAT procedure, smoke-web.ps1 and LabHub.ps1 present and harmless; no service worker or Cache Storage; text areas only in the document editor')
+    }
+
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
 }
 
@@ -524,7 +560,7 @@ Invoke-Step 'verifier-self-test' {
     $problems = [System.Collections.Generic.List[string]]::new()
 
     # 1. Unknown or not-yet-implemented gates are errors, never PASS.
-    foreach ($bad in 'L99', 'L04', 'L05', 'E01', 'l01', 'l02', 'l03', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L00') {
+    foreach ($bad in 'L99', 'L05', 'L06', 'E01', 'l01', 'l02', 'l03', 'l04', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L00') {
         $global:LASTEXITCODE = -999
         $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
         if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }
