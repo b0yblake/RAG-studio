@@ -57,6 +57,11 @@ pub enum Action<'a> {
     WithdrawDocument {
         document_id: &'a str,
     },
+    /// Declare which rule a document carries, what it supersedes and which
+    /// exceptions must be shown with it (K03). Project admins only.
+    ApproveRule {
+        document_id: &'a str,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +164,25 @@ fn has_grant(
     .map(|found| found == 1)
 }
 
+/// Restricted documents of the project the user may read through an active
+/// grant (direct or through a group). Search uses it to decide, before
+/// ranking, which restricted documents are in scope; project admins see
+/// every restricted document without a grant.
+pub fn granted_documents(
+    conn: &Connection,
+    project_id: &str,
+    user_id: &str,
+) -> rusqlite::Result<std::collections::HashSet<String>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT DISTINCT document_id FROM grants
+         WHERE project_id = ?1 AND document_id IS NOT NULL AND revoked_at IS NULL
+           AND permission IN ('read', 'write')
+           AND (user_id = ?2 OR group_id IN (SELECT group_id FROM group_members WHERE user_id = ?2))",
+    )?;
+    let ids = stmt.query_map(params![project_id, user_id], |row| row.get::<_, String>(0))?;
+    ids.collect()
+}
+
 /// Whether the document is visible to this role: unrestricted documents to
 /// every member, restricted ones to project admins and grantees.
 fn can_see_document(
@@ -220,7 +244,7 @@ pub fn authorize(
                 None => Decision::NotFound,
             }
         }
-        Action::WithdrawDocument { document_id } => {
+        Action::WithdrawDocument { document_id } | Action::ApproveRule { document_id } => {
             match can_see_document(conn, role, project_id, document_id, me)? {
                 Some(_) => admin_only(role),
                 None => Decision::NotFound,
