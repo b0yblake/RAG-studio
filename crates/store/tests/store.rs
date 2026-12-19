@@ -352,14 +352,24 @@ fn fts5_index_follows_chunks_and_folds_diacritics() {
                 "INSERT INTO revisions (id, document_id, author_id, blob_hash, state, created_at) VALUES ('r1', 'd1', 'u1', ?1, 'published', ?2)",
                 params!["b".repeat(64), NOW],
             )?;
+            // Schema 0003: chunk sets hold chunks; the indexer writes the
+            // search keys with rowid = chunks.pk (L03, crates/index).
             tx.execute(
-                "INSERT INTO snapshots (id, project_id, state, created_at) VALUES ('s1', 'p1', 'active', ?1)",
-                [NOW],
+                "INSERT INTO chunk_sets (id, project_id, blob_hash, path, chunker, chunk_count, created_at)
+                 VALUES ('cs1', 'p1', ?1, 'kb/D1.md', 'test', 1, ?2)",
+                params!["b".repeat(64), NOW],
+            )?;
+            let text = "Đối soát nội bộ chạy lúc 22 giờ, mã PAY-409.";
+            tx.execute(
+                "INSERT INTO chunks (id, chunk_set_id, ordinal, line_start, line_end, byte_start, byte_end,
+                                     orig_start, orig_end, heading, section_path, source_text, index_text,
+                                     source_hash, input_hash, len_heading, len_body, len_codes)
+                 VALUES ('c1', 'cs1', 0, 3, 3, 0, ?2, 0, ?2, 'Quy trình', 'Quy trình', ?1, ?1, 'h1', 'i1', 2, 11, 0)",
+                params![text, text.len() as i64],
             )?;
             tx.execute(
-                "INSERT INTO chunks (id, snapshot_id, project_id, document_id, revision_id, ordinal, line_start, line_end, heading, text, fingerprint, created_at)
-                 VALUES ('c1', 's1', 'p1', 'd1', 'r1', 0, 3, 3, 'Quy trình', 'Đối soát nội bộ chạy lúc 22 giờ, mã PAY-409.', 'f1', ?1)",
-                [NOW],
+                "INSERT INTO chunks_fts (rowid, heading, body, codes) VALUES (?1, 'Quy trình', ?2, '')",
+                params![tx.last_insert_rowid(), text],
             )?;
             Ok(())
         })
