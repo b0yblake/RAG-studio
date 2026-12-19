@@ -589,6 +589,148 @@ pub fn get_document(
     Ok(Ok(Opened { view, content }))
 }
 
+/// The caller's own unfinished draft of a document and the last job they
+/// asked for on it (shown as draft / indexing / conflict / failed).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MyDraft {
+    pub draft: DraftView,
+    pub job: Option<crate::publish::JobView>,
+}
+
+/// One row of the library, as the caller may see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedDocument {
+    pub view: DocumentView,
+    /// Display name of the head's author.
+    pub head_author_name: Option<String>,
+    /// Whether the caller may start or save a draft of it.
+    pub can_write: bool,
+    /// Whether the caller may withdraw it (project admins).
+    pub can_withdraw: bool,
+    pub my_draft: Option<MyDraft>,
+}
+
+/// The library of one project for one caller (L04-T01).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Library {
+    pub role: Role,
+    /// Whether the caller may create documents in the project.
+    pub can_create: bool,
+    pub documents: Vec<ListedDocument>,
+}
+
+/// Lists the documents of a project the caller may see, by path. Each row
+/// goes through the same decision as opening it ([`get_document`]), so the
+/// list never names a document that opening would hide: drafts that were
+/// never published only for people who may write them, restricted
+/// documents only for admins and grantees, withdrawn ones only for admins.
+/// Access is decided again on every call; a caller who lost the project
+/// gets "not found", like any other route.
+pub fn list_documents(
+    conn: &Connection,
+    actor: &Principal,
+    project_id: &str,
+) -> DocResult<Library> {
+    let role = match allow_read(conn, actor, project_id, Action::ViewProject)? {
+        Ok(role) => role,
+        Err(error) => return Ok(Err(error)),
+    };
+    let can_create = policy::authorize(
+        conn,
+        actor,
+        project_id,
+        Action::WriteDocument { document_id: None },
+    )?
+    .is_allowed();
+    let ids: Vec<String> = {
+        let mut stmt = conn.prepare_cached(
+            "SELECT id FROM documents WHERE project_id = ?1
+             ORDER BY path COLLATE NOCASE, id",
+        )?;
+        let rows = stmt.query_map([project_id], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    let mut documents = Vec::new();
+    for id in ids {
+        // A row the caller may not open is left out without a trace.
+        let Ok((doc, _)) = visible_document(conn, actor, project_id, &id)? else {
+            continue;
+        };
+        let decide = |action| -> rusqlite::Result<bool> {
+            Ok(policy::authorize(conn, actor, project_id, action)?.is_allowed())
+        };
+        let active = doc.state == "active";
+        let can_write = active
+            && decide(Action::WriteDocument {
+                document_id: Some(&id),
+            })?;
+        let can_withdraw = active && decide(Action::WithdrawDocument { document_id: &id })?;
+        let view = document_view(conn, doc)?;
+        let head_author_name = match &view.head {
+            Some(head) => conn
+                .query_row(
+                    "SELECT display_name FROM users WHERE id = ?1",
+                    [&head.author_id],
+                    |row| row.get(0),
+                )
+                .optional()?,
+            None => None,
+        };
+        let my_draft = if can_write {
+            my_draft(conn, &actor.user_id, &id)?
+        } else {
+            None
+        };
+        documents.push(ListedDocument {
+            view,
+            head_author_name,
+            can_write,
+            can_withdraw,
+            my_draft,
+        });
+    }
+    Ok(Ok(Library {
+        role,
+        can_create,
+        documents,
+    }))
+}
+
+/// The caller's newest open or publishing draft of the document, with the
+/// last job the caller requested on it.
+fn my_draft(
+    conn: &Connection,
+    user_id: &str,
+    document_id: &str,
+) -> rusqlite::Result<Option<MyDraft>> {
+    let draft_id: Option<String> = conn
+        .query_row(
+            "SELECT id FROM drafts
+             WHERE document_id = ?1 AND author_id = ?2 AND state IN ('open', 'publishing')
+             ORDER BY updated_at DESC, id DESC LIMIT 1",
+            params![document_id, user_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(draft_id) = draft_id else {
+        return Ok(None);
+    };
+    let draft = must_draft(conn, &draft_id)?;
+    let job_id: Option<String> = conn
+        .query_row(
+            "SELECT id FROM jobs WHERE draft_id = ?1 AND actor_id = ?2
+             ORDER BY created_at DESC, id DESC LIMIT 1",
+            params![draft_id, user_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let job = match job_id {
+        Some(id) => crate::publish::load_job(conn, &id)?,
+        None => None,
+    };
+    Ok(Some(MyDraft { draft, job }))
+}
+
 /// The exact bytes of the published head of an active document.
 pub fn get_source(
     conn: &Connection,
