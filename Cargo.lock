@@ -953,6 +953,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rag-bridge"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "getrandom 0.4.4",
+ "rag-core",
+ "rag-hub",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.101.0",
+ "zeroize",
+]
+
+[[package]]
 name = "rag-core"
 version = "0.1.0"
 dependencies = [
