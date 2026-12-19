@@ -2080,3 +2080,211 @@ fn lan06_withdrawal_and_revocation_stop_the_next_read_and_old_ids_never_open() {
         "B's refused reads are audited"
     );
 }
+
+// ------------------------------------------------------------------ L04 ----
+
+fn listed<'a>(library: &'a Value, path: &str) -> Option<&'a Value> {
+    library["documents"]
+        .as_array()
+        .expect("documents")
+        .iter()
+        .find(|row| row["path"] == path)
+}
+
+fn paths(library: &Value) -> Vec<String> {
+    library["documents"]
+        .as_array()
+        .expect("documents")
+        .iter()
+        .map(|row| text(&row["path"]))
+        .collect()
+}
+
+/// L04-T01: the library names only what each caller may open, with the
+/// actions the server would allow; readers never learn that drafts or
+/// restricted documents exist, outsiders get the same not found as an
+/// unknown project, and a change of role or membership shows on the next
+/// call. The ETag lets a polling tab ask "anything new?" for 304.
+#[test]
+fn l04_the_library_lists_only_what_each_caller_may_open() {
+    let t = team();
+    let (doc, r1) = publish_at(&t.editor_a, &t.p1, PATH, P1_TEXT, false);
+    let only = create(
+        &t.editor_a,
+        &t.p1,
+        json!({ "path": "drafts/only.md", "content": "# Nháp\n\nDRAFT404 chưa công bố.\n" }),
+    );
+    assert_eq!(only.status, 201, "{}", only.body);
+    let only_draft = text(&only.json()["draft"]["id"]);
+    let (secret, _) = publish_at(
+        &t.admin1,
+        &t.p1,
+        "secret/plan.md",
+        "# Kế hoạch mật\n\nSIGMA555 chỉ nhóm đặc biệt được xem.\n",
+        true,
+    );
+    publish_at(&t.editor_a, &t.p2, "p2/other.md", P2_TEXT, false);
+
+    // Reader B: the published, unrestricted document only, read-only.
+    let reply = t.reader_b.request("GET", &documents(&t.p1), None);
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert_eq!(reply.header("cache-control"), Some("no-store"));
+    let b = reply.json();
+    assert_eq!(b["role"], "reader");
+    assert_eq!(b["can_create"], false);
+    assert_eq!(paths(&b), vec![PATH.to_owned()]);
+    let row = listed(&b, PATH).expect("payment");
+    assert_eq!(row["id"], doc.as_str());
+    assert_eq!(row["head"]["revision_id"], r1.as_str());
+    assert_eq!(row["head_author_name"], "editora");
+    assert_eq!(row["state"], "active");
+    assert_eq!(row["can_write"], false);
+    assert_eq!(row["can_withdraw"], false);
+    assert!(row["my_draft"].is_null());
+    for mark in [
+        "drafts/only.md",
+        "DRAFT404",
+        "secret",
+        "SIGMA555",
+        "p2/other.md",
+        "24 giờ",
+    ] {
+        assert!(!reply.body.contains(mark), "reader list leaks {mark}");
+    }
+
+    // Editor E: may write the unpublished document (no head) but its draft
+    // is A's, so it is not E's draft; the restricted one stays hidden.
+    let e = t.editor_e.request("GET", &documents(&t.p1), None).json();
+    assert_eq!(e["role"], "editor");
+    assert_eq!(e["can_create"], true);
+    assert_eq!(paths(&e), vec!["business/payment.md", "drafts/only.md"]);
+    let unpublished = listed(&e, "drafts/only.md").expect("only");
+    assert!(unpublished["head"].is_null());
+    assert_eq!(unpublished["can_write"], true);
+    assert!(unpublished["my_draft"].is_null(), "{unpublished}");
+    assert_eq!(listed(&e, PATH).expect("payment")["can_withdraw"], false);
+
+    // Editor A sees the own draft, still open, no job yet.
+    let a = t.editor_a.request("GET", &documents(&t.p1), None).json();
+    let mine = &listed(&a, "drafts/only.md").expect("only")["my_draft"];
+    assert_eq!(mine["draft"]["id"], only_draft.as_str());
+    assert_eq!(mine["draft"]["state"], "open");
+    assert!(mine["job"].is_null());
+    assert!(listed(&a, "secret/plan.md").is_none());
+
+    // Admin: everything, withdraw allowed; P2 never shows in P1.
+    let admin = t.admin1.request("GET", &documents(&t.p1), None).json();
+    assert_eq!(admin["role"], "project_admin");
+    assert_eq!(
+        paths(&admin),
+        vec!["business/payment.md", "drafts/only.md", "secret/plan.md"]
+    );
+    let row = listed(&admin, "secret/plan.md").expect("secret");
+    assert_eq!(row["id"], secret.as_str());
+    assert_eq!(row["restricted"], true);
+    assert_eq!(row["can_withdraw"], true);
+
+    // Outsider C and an unknown project: the same not found, no trace.
+    let unknown = t.reader_c.request(
+        "GET",
+        &documents("00000000-0000-4000-8000-000000000000"),
+        None,
+    );
+    assert_not_found(&unknown, "unknown project");
+    let outsider = t.reader_c.request("GET", &documents(&t.p1), None);
+    assert_not_found(&outsider, "outsider");
+    assert_eq!(outsider.json()["error"], unknown.json()["error"]);
+    assert!(!outsider.body.contains(PATH));
+    assert!(outsider.header("etag").is_none());
+
+    // Polling: 304 while nothing B may see changed. A's saved draft is not
+    // B's business; A's publication is.
+    let etag = t
+        .reader_b
+        .request("GET", &documents(&t.p1), None)
+        .header("etag")
+        .expect("etag")
+        .to_owned();
+    let same = t
+        .reader_b
+        .request_with("GET", &documents(&t.p1), &[("If-None-Match", &etag)], None);
+    assert_eq!(same.status, 304, "{}", same.body);
+    assert!(same.body.is_empty());
+    assert_eq!(same.header("etag"), Some(etag.as_str()));
+    let branch = t
+        .editor_a
+        .request("POST", &new_draft(&t.p1, &doc), Some("{}"));
+    assert_eq!(branch.status, 201, "{}", branch.body);
+    let v2 = text(&branch.json()["draft"]["id"]);
+    let saved = save(
+        &t.editor_a,
+        &t.p1,
+        &v2,
+        branch.header("etag"),
+        &P1_TEXT.replace("24 giờ", "48 giờ"),
+    );
+    assert_eq!(saved.status, 200, "{}", saved.body);
+    let still =
+        t.reader_b
+            .request_with("GET", &documents(&t.p1), &[("If-None-Match", &etag)], None);
+    assert_eq!(still.status, 304, "a saved draft changes nothing for B");
+    let a_mine = t.editor_a.request("GET", &documents(&t.p1), None).json();
+    assert_eq!(
+        listed(&a_mine, PATH).expect("payment")["my_draft"]["draft"]["id"],
+        v2.as_str()
+    );
+    let r2 = publish(&t.editor_a, &t.p1, &doc, &v2);
+    let changed =
+        t.reader_b
+            .request_with("GET", &documents(&t.p1), &[("If-None-Match", &etag)], None);
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    assert_ne!(changed.header("etag"), Some(etag.as_str()));
+    assert_eq!(
+        listed(&changed.json(), PATH).expect("payment")["head"]["revision_id"],
+        r2.as_str()
+    );
+    let a_after = t.editor_a.request("GET", &documents(&t.p1), None).json();
+    assert!(
+        listed(&a_after, PATH).expect("payment")["my_draft"].is_null(),
+        "a published draft is no longer pending"
+    );
+
+    // Roles are read again on every call.
+    let b_id = user_id(&t.reader_b);
+    let member = format!("/api/v1/projects/{}/members/{b_id}", t.p1);
+    let promoted = t.admin1.request(
+        "PUT",
+        &member,
+        Some(&json!({ "role": "editor" }).to_string()),
+    );
+    assert_eq!(promoted.status, 200, "{}", promoted.body);
+    let b2 = t.reader_b.request("GET", &documents(&t.p1), None).json();
+    assert_eq!(b2["role"], "editor");
+    assert_eq!(b2["can_create"], true);
+    assert_eq!(listed(&b2, PATH).expect("payment")["can_write"], true);
+
+    // Withdrawn: gone for everyone but admins, who see it without actions.
+    withdraw_over_rest(&t.admin1, &t.p1, &doc);
+    let b3 = t.reader_b.request("GET", &documents(&t.p1), None).json();
+    assert!(listed(&b3, PATH).is_none(), "{b3}");
+    let admin3 = t.admin1.request("GET", &documents(&t.p1), None).json();
+    let gone = listed(&admin3, PATH).expect("admin sees withdrawn");
+    assert_eq!(gone["state"], "withdrawn");
+    assert_eq!(gone["can_write"], false);
+    assert_eq!(gone["can_withdraw"], false);
+
+    // Removal stops the next call with the same session, and is audited.
+    let removed = t.admin1.request("DELETE", &member, None);
+    assert_eq!(removed.status, 204, "{}", removed.body);
+    assert_not_found(
+        &t.reader_b
+            .request_with("GET", &documents(&t.p1), &[("If-None-Match", &etag)], None),
+        "after removal",
+    );
+    assert!(
+        t.lab.count(
+            "SELECT count(*) FROM audit WHERE action = 'document.list' AND result = 'denied'"
+        ) >= 2,
+        "refused lists are audited"
+    );
+}

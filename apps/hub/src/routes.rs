@@ -51,7 +51,10 @@ pub(crate) fn api_routes(state: AppState) -> Router<AppState> {
 fn document_routes() -> Router<AppState> {
     use crate::docs_routes as docs;
     Router::new()
-        .route(api::DOCUMENTS_PATH, post(docs::create_document))
+        .route(
+            api::DOCUMENTS_PATH,
+            get(docs::list_documents).post(docs::create_document),
+        )
         .route(api::DOCUMENT_PATH, get(docs::get_document))
         .route(api::DOCUMENT_SOURCE_PATH, get(docs::get_source))
         .route(

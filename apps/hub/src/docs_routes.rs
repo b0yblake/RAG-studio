@@ -236,6 +236,93 @@ pub(crate) async fn get_document(
     respond(&ctx, result)
 }
 
+#[derive(Serialize)]
+struct MyDraftBody {
+    draft: DraftBody,
+    job: Option<JobBody>,
+}
+
+#[derive(Serialize)]
+struct ListedBody {
+    #[serde(flatten)]
+    document: DocumentBody,
+    head_author_name: Option<String>,
+    can_write: bool,
+    can_withdraw: bool,
+    /// The caller's own unfinished draft, if any.
+    my_draft: Option<MyDraftBody>,
+}
+
+#[derive(Serialize)]
+struct LibraryReply {
+    project_id: String,
+    role: &'static str,
+    can_create: bool,
+    documents: Vec<ListedBody>,
+}
+
+/// `GET P/documents` (L04-T01): the documents the caller may see, with
+/// what the caller may do on each. The reply carries an ETag of its bytes;
+/// a client that polls sends it back in `If-None-Match` and gets 304 while
+/// nothing it may see has changed. Access is decided on every call, 304
+/// included.
+pub(crate) async fn list_documents(
+    State(state): State<AppState>,
+    ctx: Ctx,
+    Auth(session): Auth,
+    Path(project_id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let result = async {
+        let (actor, p) = (session.principal.clone(), project_id.clone());
+        let library = match read(&state, move |conn| {
+            service::list_documents(conn, &actor, &p)
+        })
+        .await?
+        {
+            Ok(library) => library,
+            Err(error) => {
+                return Err(
+                    denied(&state, &ctx, &session, "document.list", &project_id, error).await,
+                );
+            }
+        };
+        let reply = LibraryReply {
+            project_id: project_id.clone(),
+            role: library.role.as_str(),
+            can_create: library.can_create,
+            documents: library
+                .documents
+                .into_iter()
+                .map(|row| ListedBody {
+                    document: row.view.into(),
+                    head_author_name: row.head_author_name,
+                    can_write: row.can_write,
+                    can_withdraw: row.can_withdraw,
+                    my_draft: row.my_draft.map(|mine| MyDraftBody {
+                        draft: mine.draft.into(),
+                        job: mine.job.map(JobBody::from),
+                    }),
+                })
+                .collect(),
+        };
+        let bytes = serde_json::to_vec(&reply).map_err(|error| Fail::Store(error.to_string()))?;
+        let etag = format!("L{}", &rag_documents::sha256_hex(&bytes)[..32]);
+        let unchanged = headers
+            .get(header::IF_NONE_MATCH)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.trim() == format!("\"{etag}\""));
+        let response = if unchanged {
+            StatusCode::NOT_MODIFIED.into_response()
+        } else {
+            ([(header::CONTENT_TYPE, "application/json")], bytes).into_response()
+        };
+        Ok(with_etag(response, &etag))
+    }
+    .await;
+    respond(&ctx, result)
+}
+
 /// The exact published bytes, as a download that browsers never render.
 pub(crate) async fn get_source(
     State(state): State<AppState>,
