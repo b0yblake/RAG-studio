@@ -7,7 +7,7 @@
 //! the login reply, nor in logs or the audit.
 
 use axum::Router;
-use axum::extract::{FromRequest, FromRequestParts, Path, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
@@ -19,6 +19,7 @@ use rag_auth::projects::{self, MemberView, ProjectView};
 use rag_auth::sessions::{self, ActiveSession, NewSession};
 use rag_auth::{AuthError, Principal, Role, password};
 use rag_core::api::{self, error_code};
+use rag_documents::DocError;
 use rag_store::StoreError;
 use rag_store::rusqlite::{self, Connection, Transaction};
 use serde::de::DeserializeOwned;
@@ -39,13 +40,37 @@ pub(crate) fn api_routes(state: AppState) -> Router<AppState> {
         .route(api::PROJECT_PATH, get(get_project).patch(rename_project))
         .route(api::MEMBERS_PATH, get(list_members).post(add_member))
         .route(api::MEMBER_PATH, put(set_member_role).delete(remove_member))
+        .route(api::SEARCH_PATH, post(crate::search_routes::search))
+        .route(api::STATUS_PATH, get(crate::search_routes::status))
+        .route(api::CHUNK_PATH, get(crate::search_routes::get_chunk))
+        .merge(document_routes())
         .route_layer(middleware::from_fn_with_state(state, origin_guard))
+}
+
+/// Document routes accept larger bodies than the 64 KiB default.
+fn document_routes() -> Router<AppState> {
+    use crate::docs_routes as docs;
+    Router::new()
+        .route(api::DOCUMENTS_PATH, post(docs::create_document))
+        .route(api::DOCUMENT_PATH, get(docs::get_document))
+        .route(api::DOCUMENT_SOURCE_PATH, get(docs::get_source))
+        .route(
+            api::DOCUMENT_REVISION_SOURCE_PATH,
+            get(docs::get_revision_source),
+        )
+        .route(api::DOCUMENT_DRAFTS_PATH, post(docs::create_draft))
+        .route(api::DRAFT_PATH, get(docs::get_draft).put(docs::save_draft))
+        .route(api::DOCUMENT_PUBLISH_PATH, post(docs::publish))
+        .route(api::JOB_PATH, get(docs::get_job))
+        .route(api::DOCUMENT_WITHDRAW_PATH, post(docs::withdraw))
+        .layer(DefaultBodyLimit::max(docs::DOCUMENT_BODY_BYTES))
 }
 
 // ------------------------------------------------------------ failures ----
 
 pub(crate) enum Fail {
     Auth(AuthError),
+    Doc(DocError),
     /// The store did not answer. Logged; the client sees `unavailable`.
     Store(String),
     /// The store is not open (starting, failed or stopping).
@@ -58,9 +83,30 @@ impl From<AuthError> for Fail {
     }
 }
 
+impl From<rag_search::SearchError> for Fail {
+    fn from(error: rag_search::SearchError) -> Self {
+        use rag_search::SearchError;
+        match error {
+            SearchError::Auth(auth) => Self::Auth(auth),
+            SearchError::Invalid(code) => Self::Auth(AuthError::Invalid(code)),
+            SearchError::StaleSnapshot { .. } => Self::Auth(AuthError::Conflict("stale_snapshot")),
+        }
+    }
+}
+
+impl From<DocError> for Fail {
+    fn from(error: DocError) -> Self {
+        match error {
+            DocError::Auth(auth) => Self::Auth(auth),
+            other => Self::Doc(other),
+        }
+    }
+}
+
 impl Fail {
     pub(crate) fn respond(self, ctx: &Ctx) -> Response {
         match self {
+            Self::Doc(error) => doc_error(ctx, error),
             Self::Auth(AuthError::Unauthenticated) => ctx.error(
                 StatusCode::UNAUTHORIZED,
                 error_code::UNAUTHENTICATED,
@@ -111,6 +157,68 @@ impl Fail {
     }
 }
 
+/// Document outcomes. A 412 names the current ETag so the client can fetch
+/// it, compare with what it holds and retry; the client's text is never
+/// discarded by the Hub, only not saved.
+fn doc_error(ctx: &Ctx, error: DocError) -> Response {
+    match error {
+        DocError::Auth(auth) => Fail::Auth(auth).respond(ctx),
+        DocError::Invalid(code) => ctx.error(StatusCode::BAD_REQUEST, code, "invalid request"),
+        DocError::TooLarge => ctx.error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            error_code::DOCUMENT_TOO_LARGE,
+            "documents are limited to 512 KiB",
+        ),
+        DocError::UnsupportedMediaType(code) => ctx.error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            code,
+            "only Markdown (.md) and plain text (.txt) in UTF-8",
+        ),
+        DocError::Unsafe(code) => ctx.error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            code,
+            "the content was refused for safety",
+        ),
+        DocError::PreconditionRequired => ctx.error(
+            StatusCode::PRECONDITION_REQUIRED,
+            error_code::PRECONDITION_REQUIRED,
+            "send If-Match with the ETag you last read",
+        ),
+        DocError::PreconditionFailed { current_etag } => {
+            let mut response = ctx.error(
+                StatusCode::PRECONDITION_FAILED,
+                error_code::ETAG_MISMATCH,
+                "it changed since you read it: reload, compare and save again",
+            );
+            if let Ok(value) = HeaderValue::from_str(&format!("\"{current_etag}\"")) {
+                response.headers_mut().insert(header::ETAG, value);
+            }
+            response
+        }
+        DocError::Conflict(code) => ctx.error(StatusCode::CONFLICT, code, "conflict"),
+        DocError::BaseChanged {
+            head_revision_id,
+            etag,
+        } => {
+            // Tells the client where to start again: a new draft from this
+            // head, with the changes carried over, then publish with `etag`.
+            let body = serde_json::json!({
+                "error": {
+                    "code": error_code::BASE_CHANGED,
+                    "message": "someone published first: start a new draft from head_revision_id, carry your changes over and publish again",
+                    "head_revision_id": head_revision_id,
+                },
+                "request_id": ctx.request_id,
+            });
+            let mut response = (StatusCode::CONFLICT, Json(body)).into_response();
+            if let Ok(value) = HeaderValue::from_str(&format!("\"{etag}\"")) {
+                response.headers_mut().insert(header::ETAG, value);
+            }
+            response
+        }
+    }
+}
+
 fn rate_limited(ctx: &Ctx, retry_after_secs: u64) -> Response {
     let mut response = ctx.error(
         StatusCode::TOO_MANY_REQUESTS,
@@ -123,7 +231,7 @@ fn rate_limited(ctx: &Ctx, retry_after_secs: u64) -> Response {
     response
 }
 
-fn respond(ctx: &Ctx, result: Result<Response, Fail>) -> Response {
+pub(crate) fn respond(ctx: &Ctx, result: Result<Response, Fail>) -> Response {
     result.unwrap_or_else(|fail| fail.respond(ctx))
 }
 
@@ -133,7 +241,7 @@ fn store_fail(error: impl std::fmt::Display) -> Fail {
     Fail::Store(error.to_string())
 }
 
-async fn read<T: Send + 'static>(
+pub(crate) async fn read<T: Send + 'static>(
     state: &AppState,
     f: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
 ) -> Result<T, Fail> {
@@ -144,7 +252,7 @@ async fn read<T: Send + 'static>(
         .map_err(store_fail)
 }
 
-async fn write<T: Send + 'static>(
+pub(crate) async fn write<T: Send + 'static>(
     state: &AppState,
     f: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T> + Send + 'static,
 ) -> Result<T, Fail> {
@@ -157,7 +265,7 @@ async fn write<T: Send + 'static>(
 
 /// Records a denied request. Best effort: the request stays denied even if
 /// the audit cannot be written.
-async fn record_denial(
+pub(crate) async fn record_denial(
     state: &AppState,
     ctx: &Ctx,
     actor: Option<&Principal>,
@@ -188,7 +296,7 @@ async fn record_denial(
     }
 }
 
-fn denial_reason(error: &AuthError) -> &'static str {
+pub(crate) fn denial_reason(error: &AuthError) -> &'static str {
     match error {
         AuthError::Unauthenticated => "inactive_account",
         AuthError::NotFound => "not_visible",

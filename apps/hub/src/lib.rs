@@ -6,10 +6,13 @@
 
 pub mod admin;
 pub mod config;
+mod docs_routes;
+pub mod jobs;
 pub mod limiter;
 pub mod logging;
 pub mod routes;
 pub mod runtime;
+mod search_routes;
 pub mod server;
 #[cfg(windows)]
 pub mod service;

@@ -20,7 +20,7 @@ use rag_core::data_root::DataRoot;
 use rag_core::net::{BindError, require_loopback};
 use rag_store::{DataRootLock, Store, StoreError};
 use tokio::net::TcpListener;
-use tokio::sync::{Semaphore, oneshot};
+use tokio::sync::{Semaphore, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
@@ -216,15 +216,24 @@ impl Hub {
         };
 
         let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let (worker_stop, worker_stop_rx) = watch::channel(false);
+        let worker = crate::jobs::spawn(
+            state.clone(),
+            worker_stop_rx,
+            crate::jobs::fail_point_from_env(),
+        );
         let task_state = state.clone();
         let task = tokio::spawn(async move {
             serve(listener, app, filter, acceptor, stop_rx, task_state.clone()).await;
 
-            // Wait for the store to finish opening, then stop the writer
-            // (queued writes complete) before releasing the data root.
+            // Wait for the store to finish opening and for the worker to
+            // finish its step, then stop the writer (queued writes
+            // complete) before releasing the data root.
             if let Some(opener) = opener {
                 let _ = opener.await;
             }
+            let _ = worker_stop.send(true);
+            let _ = worker.await;
             let mut result = Ok(());
             if let Some(store) = task_state.take_store() {
                 let stopped =

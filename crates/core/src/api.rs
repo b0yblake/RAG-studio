@@ -19,6 +19,33 @@ pub const PROJECT_PATH: &str = "/api/v1/projects/{project_id}";
 pub const MEMBERS_PATH: &str = "/api/v1/projects/{project_id}/members";
 pub const MEMBER_PATH: &str = "/api/v1/projects/{project_id}/members/{user_id}";
 
+// Documents, drafts and published sources (L03, PLAN 4.2).
+pub const DOCUMENTS_PATH: &str = "/api/v1/projects/{project_id}/documents";
+pub const DOCUMENT_PATH: &str = "/api/v1/projects/{project_id}/documents/{document_id}";
+pub const DOCUMENT_SOURCE_PATH: &str =
+    "/api/v1/projects/{project_id}/documents/{document_id}/source";
+pub const DOCUMENT_DRAFTS_PATH: &str =
+    "/api/v1/projects/{project_id}/documents/{document_id}/drafts";
+pub const DRAFT_PATH: &str = "/api/v1/projects/{project_id}/drafts/{draft_id}";
+pub const DOCUMENT_PUBLISH_PATH: &str =
+    "/api/v1/projects/{project_id}/documents/{document_id}/publish";
+pub const JOB_PATH: &str = "/api/v1/projects/{project_id}/jobs/{job_id}";
+pub const DOCUMENT_WITHDRAW_PATH: &str =
+    "/api/v1/projects/{project_id}/documents/{document_id}/withdraw";
+/// The exact bytes of one published revision, as cited by a search hit.
+pub const DOCUMENT_REVISION_SOURCE_PATH: &str =
+    "/api/v1/projects/{project_id}/documents/{document_id}/revisions/{revision_id}/source";
+/// Keyword search over what the caller may read now (L03-T03, PLAN 4.2).
+pub const SEARCH_PATH: &str = "/api/v1/projects/{project_id}/search";
+/// Index status over what the caller may read now (L03-T05, PLAN 4.2).
+pub const STATUS_PATH: &str = "/api/v1/projects/{project_id}/status";
+/// One window of a chunk returned by a search of that snapshot (K04).
+pub const CHUNK_PATH: &str =
+    "/api/v1/projects/{project_id}/snapshots/{snapshot_id}/chunks/{chunk_id}";
+
+/// Header carrying the client's retry key on publish requests.
+pub const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
+
 /// Header carrying the CSRF token on state-changing requests.
 pub const CSRF_HEADER: &str = "x-csrf-token";
 
@@ -38,6 +65,18 @@ pub const REGISTERED_ROUTES: &[&str] = &[
     PROJECT_PATH,
     MEMBERS_PATH,
     MEMBER_PATH,
+    DOCUMENTS_PATH,
+    DOCUMENT_PATH,
+    DOCUMENT_SOURCE_PATH,
+    DOCUMENT_DRAFTS_PATH,
+    DRAFT_PATH,
+    DOCUMENT_PUBLISH_PATH,
+    JOB_PATH,
+    DOCUMENT_WITHDRAW_PATH,
+    DOCUMENT_REVISION_SOURCE_PATH,
+    SEARCH_PATH,
+    STATUS_PATH,
+    CHUNK_PATH,
 ];
 
 /// Studio has no chat and generates no answers (PLAN 4.6). No route may
@@ -69,6 +108,14 @@ pub mod error_code {
     pub const PAYLOAD_TOO_LARGE: &str = "payload_too_large";
     /// The store could not answer; the request is denied (fail closed).
     pub const UNAVAILABLE: &str = "unavailable";
+    /// A document is over the pilot limit of 512 KiB (413).
+    pub const DOCUMENT_TOO_LARGE: &str = "document_too_large";
+    /// A write without `If-Match`, or with `*` (428).
+    pub const PRECONDITION_REQUIRED: &str = "precondition_required";
+    /// `If-Match` names an ETag that is no longer current (412).
+    pub const ETAG_MISMATCH: &str = "etag_mismatch";
+    /// The draft's base is no longer the head: redo it on the head (409).
+    pub const BASE_CHANGED: &str = "base_changed";
 }
 
 pub mod readiness_reason {

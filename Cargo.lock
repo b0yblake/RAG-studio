@@ -999,6 +999,8 @@ dependencies = [
  "ipnet",
  "rag-auth",
  "rag-core",
+ "rag-documents",
+ "rag-search",
  "rag-store",
  "rcgen",
  "rpassword",

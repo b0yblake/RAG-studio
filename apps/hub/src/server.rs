@@ -45,6 +45,16 @@ struct Inner {
     login_limiter: LoginLimiter,
     slot: RwLock<StoreSlot>,
     shutting_down: AtomicBool,
+    /// Wakes the publish worker when a job is accepted.
+    worker_wake: tokio::sync::Notify,
+    /// Signs `get_chunk` cursors; lives only in this process, so a restart
+    /// invalidates every cursor. `None` only if the system RNG failed:
+    /// chunk reads then fail closed.
+    cursor_key: Option<rag_search::CursorKey>,
+    /// Fixed UTC time for rule effective dates (K03 tests). Debug builds
+    /// only; release builds always read the system clock.
+    #[cfg(debug_assertions)]
+    test_clock: RwLock<Option<String>>,
 }
 
 /// State shared by every request. Cheap to clone.
@@ -62,12 +72,47 @@ impl AppState {
                 login_limiter: LoginLimiter::default(),
                 slot: RwLock::new(StoreSlot::Starting),
                 shutting_down: AtomicBool::new(false),
+                worker_wake: tokio::sync::Notify::new(),
+                cursor_key: rag_search::CursorKey::generate().ok(),
+                #[cfg(debug_assertions)]
+                test_clock: RwLock::new(None),
             }),
         }
     }
 
     pub fn site(&self) -> &Site {
         &self.inner.site
+    }
+
+    pub(crate) fn cursor_key(&self) -> Option<&rag_search::CursorKey> {
+        self.inner.cursor_key.as_ref()
+    }
+
+    /// Fixes the clock used for rule effective dates, or releases it with
+    /// `None`. For tests of debug builds; no route reaches it.
+    #[cfg(debug_assertions)]
+    pub fn set_test_clock(&self, utc: Option<&str>) {
+        *self
+            .inner
+            .test_clock
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = utc.map(str::to_owned);
+    }
+
+    /// The fixed test time, if any (always `None` in release builds).
+    pub(crate) fn test_clock(&self) -> Option<String> {
+        #[cfg(debug_assertions)]
+        {
+            self.inner
+                .test_clock
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            None
+        }
     }
 
     pub(crate) fn login_limiter(&self) -> &LoginLimiter {
@@ -121,6 +166,16 @@ impl AppState {
 
     pub fn begin_shutdown(&self) {
         self.inner.shutting_down.store(true, Ordering::Release);
+    }
+
+    /// Signals the publish worker that a job is waiting (never lost: a
+    /// signal sent while it works is kept for its next wait).
+    pub(crate) fn wake_worker(&self) {
+        self.inner.worker_wake.notify_one();
+    }
+
+    pub(crate) fn worker_wake(&self) -> &tokio::sync::Notify {
+        &self.inner.worker_wake
     }
 
     pub fn is_shutting_down(&self) -> bool {

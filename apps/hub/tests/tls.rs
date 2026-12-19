@@ -475,7 +475,10 @@ fn only_approved_endpoints_are_exposed() {
         "/api/v1/internal/jobs",
         "/api/v1/admin",
         "/api/v1/embedding",
-        "/api/v1/projects/x/documents",
+        // Documents are routes since L03; their storage internals are not.
+        "/api/v1/projects/x/blobs",
+        "/api/v1/projects/x/chunks",
+        "/api/v1/projects/x/documents/y/revisions",
     ] {
         let reply = send(addr, Some(&tls), &host, "GET", path, &[], None).expect("https");
         assert_eq!(reply.status, 404, "{path}: {}", reply.body);

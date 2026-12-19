@@ -171,6 +171,12 @@ impl Site {
         self.inner.profile
     }
 
+    /// The Hub's own origin, for links it builds (search `source_url`).
+    /// From configuration, never from a request header or a document.
+    pub fn base_url(&self) -> &str {
+        &self.inner.origins[0]
+    }
+
     pub fn host_allowed(&self, host: &str) -> bool {
         self.inner
             .hosts

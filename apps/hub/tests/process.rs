@@ -290,3 +290,342 @@ fn logs_never_contain_passwords_cookies_or_csrf_tokens() {
         "no raw Cookie header in logs"
     );
 }
+
+/// L03: at trace level, the log holds neither the search query, nor the
+/// document text, nor the publish `Idempotency-Key`.
+#[test]
+fn logs_never_contain_search_queries_document_text_or_retry_keys() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().join("hub");
+    assert_eq!(
+        create_operator(&root, "operator", &format!("{LAB_PASSWORD}\n")).0,
+        0
+    );
+    let log_path = dir.path().join("hub.log");
+    let log = std::fs::File::create(&log_path).expect("log file");
+    let hub = spawn_hub_with(&root, |command| {
+        command.env("RAG_HUB_LOG", "trace").stderr(Stdio::from(log));
+    });
+    assert_eq!(common::wait_until_settled(hub.addr).0, 200, "hub ready");
+    let mut op = common::Browser::dev(hub.addr);
+    assert_eq!(op.login("operator", LAB_PASSWORD).status, 200);
+    let body = json!({ "login": "admin1", "display_name": "admin1", "password": LAB_PASSWORD });
+    let reply = op.request("POST", "/api/v1/users", Some(&body.to_string()));
+    assert_eq!(reply.status, 201, "{}", reply.body);
+    let admin_id = reply.json()["user"]["id"].as_str().expect("id").to_owned();
+    let body = json!({ "name": "Lab", "admin_user_id": admin_id }).to_string();
+    let reply = op.request("POST", "/api/v1/projects", Some(&body));
+    assert_eq!(reply.status, 201, "{}", reply.body);
+    let project = reply.json()["project"]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+
+    let mut admin = common::Browser::dev(hub.addr);
+    assert_eq!(admin.login("admin1", LAB_PASSWORD).status, 200);
+    let text = "# Quy định\n\n## Lưu kết quả\nDOCTEXT5521 giữ kết quả trong 48 giờ.\n";
+    let body = json!({ "path": "rules/keep.md", "content": text }).to_string();
+    let reply = admin.request(
+        "POST",
+        &format!("/api/v1/projects/{project}/documents"),
+        Some(&body),
+    );
+    assert_eq!(reply.status, 201, "{}", reply.body);
+    let doc = reply.json()["document"]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let draft = reply.json()["draft"]["id"].as_str().expect("id").to_owned();
+    let meta = admin.request(
+        "GET",
+        &format!("/api/v1/projects/{project}/documents/{doc}"),
+        None,
+    );
+    let etag = meta.header("etag").expect("etag").to_owned();
+    let key = "lab-retry-key-RK90417";
+    let reply = admin.request_with(
+        "POST",
+        &format!("/api/v1/projects/{project}/documents/{doc}/publish"),
+        &[("If-Match", &etag), ("Idempotency-Key", key)],
+        Some(&json!({ "draft_id": draft, "base_revision_id": null }).to_string()),
+    );
+    assert_eq!(reply.status, 202, "{}", reply.body);
+    let location = reply.header("location").expect("location").to_owned();
+    let started = std::time::Instant::now();
+    loop {
+        let job = admin.request("GET", &location, None).json()["job"]["state"].clone();
+        if job == "published" {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "job: {job}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let query = "QMARK7731 tra cuu rieng";
+    let search = format!("/api/v1/projects/{project}/search");
+    let reply = admin.request(
+        "POST",
+        &search,
+        Some(&json!({ "query": query }).to_string()),
+    );
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let found = admin.request(
+        "POST",
+        &search,
+        Some(&json!({ "query": "DOCTEXT5521" }).to_string()),
+    );
+    assert_eq!(
+        found.json()["hits"][0]["locator"]["line_start"],
+        4,
+        "{}",
+        found.body
+    );
+    // Opening the chunk and the status log neither the text nor a cursor.
+    let snapshot = found.json()["snapshot"]
+        .as_str()
+        .expect("snapshot")
+        .to_owned();
+    let chunk = found.json()["hits"][0]["chunk_id"]
+        .as_str()
+        .expect("chunk")
+        .to_owned();
+    let window = admin.request(
+        "GET",
+        &format!("/api/v1/projects/{project}/snapshots/{snapshot}/chunks/{chunk}"),
+        None,
+    );
+    assert_eq!(window.status, 200, "{}", window.body);
+    assert!(window.body.contains("DOCTEXT5521"));
+    let refused = admin.request(
+        "GET",
+        &format!(
+            "/api/v1/projects/{project}/snapshots/{snapshot}/chunks/{chunk}?cursor=CURSOR8813.1.0"
+        ),
+        None,
+    );
+    assert_eq!(refused.status, 400, "{}", refused.body);
+    let status = admin.request("GET", &format!("/api/v1/projects/{project}/status"), None);
+    assert_eq!(status.status, 200, "{}", status.body);
+    drop(hub);
+
+    let log = std::fs::read_to_string(&log_path).expect("read log");
+    assert!(log.contains("hub listening"), "the log was captured");
+    for kept_out in [
+        "QMARK7731",
+        "tra cuu rieng",
+        "DOCTEXT5521",
+        "48 giờ",
+        "CURSOR8813",
+        key,
+    ] {
+        assert!(!log.contains(kept_out), "log holds {kept_out:?}");
+    }
+}
+
+/// Signs in, returning the browser.
+fn signed_in(addr: SocketAddr, login: &str) -> common::Browser<'static> {
+    let mut browser = common::Browser::dev(addr);
+    let reply = browser.login(login, LAB_PASSWORD);
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    browser
+}
+
+/// `POST …/publish` that may lose its reply when the Hub dies right after
+/// committing the job (the worker can win the race to the fail point).
+fn post_publish(
+    who: &common::Browser<'_>,
+    project: &str,
+    doc: &str,
+    draft: &str,
+    etag: &str,
+    key: &str,
+) -> std::io::Result<common::Reply> {
+    let cookie = format!("rag_session={}", who.session.as_deref().expect("session"));
+    let csrf = who.csrf.clone().expect("csrf");
+    common::send(
+        who.addr,
+        None,
+        &who.host,
+        "POST",
+        &format!("/api/v1/projects/{project}/documents/{doc}/publish"),
+        &[
+            ("Cookie", &cookie),
+            ("Origin", &who.origin),
+            ("X-CSRF-Token", &csrf),
+            ("If-Match", etag),
+            ("Idempotency-Key", key),
+        ],
+        Some(
+            &serde_json::json!({ "draft_id": draft, "base_revision_id": serde_json::Value::Null })
+                .to_string(),
+        ),
+    )
+}
+
+fn wait_published(who: &common::Browser<'_>, location: &str) -> serde_json::Value {
+    let started = Instant::now();
+    loop {
+        let job = who.request("GET", location, None).json()["job"].clone();
+        match job["state"].as_str() {
+            Some("queued" | "indexing" | "validating") => {}
+            _ => return job,
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "job: {job}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// L03-T04: the real Hub process dies at each worker step (debug build,
+/// `RAG_HUB_FAILPOINT`, exit 86, as a kill would); restarted, it finishes
+/// the publish once, and a retry with the same key finds the same job.
+#[test]
+fn a_hub_killed_at_each_worker_step_finishes_the_publish_after_restart() {
+    use serde_json::json;
+    for point in ["after_claim", "after_index", "during_activation"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("hub");
+        assert_eq!(
+            create_operator(&root, "operator", &format!("{LAB_PASSWORD}\n")).0,
+            0
+        );
+        let text = "# Lưu kết quả\n\n## Thời hạn\nKILL7 giữ kết quả trong 24 giờ.\n";
+        // A first Hub sets up a project with one published document and a
+        // new draft, then stops.
+        let (project, doc, draft, etag) = {
+            let hub = spawn_hub(&root);
+            assert_eq!(common::wait_until_settled(hub.addr).0, 200);
+            let op = signed_in(hub.addr, "operator");
+            let body =
+                json!({ "login": "admin1", "display_name": "admin1", "password": LAB_PASSWORD });
+            let reply = op.request("POST", "/api/v1/users", Some(&body.to_string()));
+            let admin_id = reply.json()["user"]["id"].as_str().expect("id").to_owned();
+            let body = json!({ "name": "Lab", "admin_user_id": admin_id }).to_string();
+            let reply = op.request("POST", "/api/v1/projects", Some(&body));
+            let project = reply.json()["project"]["id"]
+                .as_str()
+                .expect("id")
+                .to_owned();
+            let admin = signed_in(hub.addr, "admin1");
+            let reply = admin.request(
+                "POST",
+                &format!("/api/v1/projects/{project}/documents"),
+                Some(&json!({ "path": "policy/keep.md", "content": text }).to_string()),
+            );
+            assert_eq!(reply.status, 201, "{}", reply.body);
+            let doc = reply.json()["document"]["id"]
+                .as_str()
+                .expect("id")
+                .to_owned();
+            let first = reply.json()["draft"]["id"].as_str().expect("id").to_owned();
+            let meta = admin.request(
+                "GET",
+                &format!("/api/v1/projects/{project}/documents/{doc}"),
+                None,
+            );
+            let etag = meta.header("etag").expect("etag").to_owned();
+            let reply = post_publish(&admin, &project, &doc, &first, &etag, "setup-key-0001")
+                .expect("publish");
+            assert_eq!(reply.status, 202, "{}", reply.body);
+            let job = wait_published(&admin, reply.header("location").expect("location"));
+            assert_eq!(job["state"], "published");
+            let reply = admin.request(
+                "POST",
+                &format!("/api/v1/projects/{project}/documents/{doc}/drafts"),
+                Some(&json!({ "content": text.replace("24 giờ", "48 giờ") }).to_string()),
+            );
+            assert_eq!(reply.status, 201, "{}", reply.body);
+            let draft = reply.json()["draft"]["id"].as_str().expect("id").to_owned();
+            let meta = admin.request(
+                "GET",
+                &format!("/api/v1/projects/{project}/documents/{doc}"),
+                None,
+            );
+            let etag = meta.header("etag").expect("etag").to_owned();
+            (project, doc, draft, etag)
+        };
+        // Base must be the published head for the publish of the new draft.
+        let key = format!("kill-{point}-0001");
+
+        let mut armed = spawn_hub_with(&root, |command| {
+            command.env("RAG_HUB_FAILPOINT", point);
+        });
+        assert_eq!(common::wait_until_settled(armed.addr).0, 200);
+        let admin = signed_in(armed.addr, "admin1");
+        let head = admin
+            .request(
+                "GET",
+                &format!("/api/v1/projects/{project}/documents/{doc}"),
+                None,
+            )
+            .json()["document"]["head"]["revision_id"]
+            .clone();
+        let send = |who: &common::Browser<'_>| {
+            let cookie = format!("rag_session={}", who.session.as_deref().expect("session"));
+            let csrf = who.csrf.clone().expect("csrf");
+            common::send(
+                who.addr,
+                None,
+                &who.host,
+                "POST",
+                &format!("/api/v1/projects/{project}/documents/{doc}/publish"),
+                &[
+                    ("Cookie", &cookie),
+                    ("Origin", &who.origin),
+                    ("X-CSRF-Token", &csrf),
+                    ("If-Match", &etag),
+                    ("Idempotency-Key", &key),
+                ],
+                Some(&json!({ "draft_id": draft, "base_revision_id": head }).to_string()),
+            )
+        };
+        let _ = send(&admin);
+        let started = Instant::now();
+        let code = loop {
+            if let Some(status) = armed.child.try_wait().expect("wait") {
+                break status.code();
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "{point}: still running"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(code, Some(86), "{point}: stopped at the fail point");
+        drop(armed);
+
+        // Restarted without the fail point: the same key finds the same job,
+        // which completes once.
+        let hub = spawn_hub(&root);
+        assert_eq!(common::wait_until_settled(hub.addr).0, 200, "{point}");
+        let admin = signed_in(hub.addr, "admin1");
+        let retry = send(&admin).expect("retry");
+        assert_eq!(retry.status, 202, "{point}: {}", retry.body);
+        assert_eq!(retry.json()["replayed"], true, "{point}: one job only");
+        let job = wait_published(&admin, retry.header("location").expect("location"));
+        assert_eq!(job["state"], "published", "{point}: {job}");
+        let revision = job["revision_id"].as_str().expect("revision").to_owned();
+        let meta = admin.request(
+            "GET",
+            &format!("/api/v1/projects/{project}/documents/{doc}"),
+            None,
+        );
+        assert_eq!(
+            meta.json()["document"]["head"]["revision_id"],
+            revision.as_str()
+        );
+        let found = admin.request(
+            "POST",
+            &format!("/api/v1/projects/{project}/search"),
+            Some(&json!({ "query": "KILL7", "k": 10 }).to_string()),
+        );
+        let hits = found.json()["hits"].clone();
+        assert_eq!(hits.as_array().map(Vec::len), Some(1), "{point}: {hits}");
+        assert_eq!(hits[0]["revision"], revision.as_str());
+        assert!(
+            hits[0]["excerpt"]
+                .as_str()
+                .expect("excerpt")
+                .contains("48 giờ")
+        );
+    }
+}

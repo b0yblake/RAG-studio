@@ -216,11 +216,22 @@ impl<'a> Browser<'a> {
     }
 
     pub fn request(&self, method: &str, path: &str, body: Option<&str>) -> Reply {
+        self.request_with(method, path, &[], body)
+    }
+
+    /// Like [`Browser::request`], with extra headers such as `If-Match`.
+    pub fn request_with(
+        &self,
+        method: &str,
+        path: &str,
+        extra: &[(&str, &str)],
+        body: Option<&str>,
+    ) -> Reply {
         let cookie = self
             .session
             .as_ref()
             .map(|token| format!("{}={token}", self.session_cookie));
-        let mut headers: Vec<(&str, &str)> = Vec::new();
+        let mut headers: Vec<(&str, &str)> = extra.to_vec();
         if let Some(cookie) = &cookie {
             headers.push(("Cookie", cookie));
         }

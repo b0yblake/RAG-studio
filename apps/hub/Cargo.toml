@@ -17,6 +17,8 @@ hyper-util = { version = "0.1.22", features = ["tokio", "server", "server-gracef
 ipnet = "2.12.3"
 rag-auth = { version = "0.1.0", path = "../../crates/auth" }
 rag-core = { version = "0.1.0", path = "../../crates/core" }
+rag-documents = { version = "0.1.0", path = "../../crates/documents" }
+rag-search = { version = "0.1.0", path = "../../crates/search" }
 rag-store = { version = "0.1.0", path = "../../crates/store" }
 rpassword = "7.5.5"
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12", "prefer-post-quantum"] }
