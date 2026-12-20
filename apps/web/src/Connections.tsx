@@ -71,6 +71,27 @@ interface Active {
   pairing: Pairing | null;
 }
 
+// The Hub moves a pairing forward only: issued, claimed, confirmed, then
+// one of completed, cancelled or expired. Replies can land out of order (a
+// poll sent before Cancel or Confirm may answer after it), so the page never
+// moves a pairing back and an ended pairing stays ended.
+const STEP: Record<Pairing['state'], number> = {
+  issued: 0,
+  claimed: 1,
+  confirmed: 2,
+  completed: 3,
+  cancelled: 3,
+  expired: 3,
+};
+
+function moveForward(current: Active | null, next: Pairing): Active | null {
+  if (current === null || current.issued.id !== next.id) return current;
+  const known = current.pairing?.state ?? 'issued';
+  if (!OPEN_STATES.includes(known) || STEP[next.state] < STEP[known]) return current;
+  const ended = !OPEN_STATES.includes(next.state);
+  return { ...current, pairing: next, code: ended ? null : current.code };
+}
+
 interface PairDeviceProps {
   client: ConnectionsClient;
   projectId: string;
@@ -131,12 +152,7 @@ function PairDevice({ client, projectId, pollMs, onSessionLost, onChanged }: Pai
           return;
         }
         const next = outcome.value;
-        const ended = !OPEN_STATES.includes(next.state);
-        setActive((current) =>
-          current === null || current.issued.id !== next.id
-            ? current
-            : { ...current, pairing: next, code: ended ? null : current.code },
-        );
+        setActive((current) => moveForward(current, next));
         if (next.state === 'completed') onChanged();
       });
     }, pollMs);
@@ -171,17 +187,14 @@ function PairDevice({ client, projectId, pollMs, onSessionLost, onChanged }: Pai
       setActive((current) =>
         current === null || current.pairing === null
           ? current
-          : { ...current, pairing: { ...current.pairing, state: 'confirmed' } },
+          : moveForward(current, { ...current.pairing, state: 'confirmed' }),
       );
       onChanged();
     } else {
       failed(outcome);
       const refreshed = await client.pairing(active.issued.id);
       if (refreshed.ok) {
-        const ended = !OPEN_STATES.includes(refreshed.value.state);
-        setActive((current) =>
-          current === null ? current : { ...current, pairing: refreshed.value, code: ended ? null : current.code },
-        );
+        setActive((current) => moveForward(current, refreshed.value));
       }
     }
   };
@@ -192,7 +205,7 @@ function PairDevice({ client, projectId, pollMs, onSessionLost, onChanged }: Pai
     const outcome = await client.cancel(active.issued.id);
     setBusy(false);
     if (outcome.ok) {
-      setActive((current) => (current === null ? current : { ...current, pairing: outcome.value, code: null }));
+      setActive((current) => moveForward(current, outcome.value));
       onChanged();
     } else {
       failed(outcome);

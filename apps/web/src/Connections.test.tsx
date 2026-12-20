@@ -177,6 +177,110 @@ describe('Connections', () => {
     expect(screen.queryByTestId('pairing-code')).toBeNull();
   });
 
+  // V06: a poll sent before an action can answer after it. The reply is
+  // held and delivered right after the action's own update, before React
+  // renders again and stops the poll; later polls never answer, so nothing
+  // heals a page that went back.
+  function lateReply(after: () => Pairing) {
+    let deliver: ((reply: Outcome<Pairing>) => void) | null = null;
+    let delivered = false;
+    let polls = 0;
+    const pairingCall = (first: Pairing | null) => () => {
+      polls += 1;
+      if (polls === 1 && first !== null) return Promise.resolve(ok(first));
+      if (deliver === null) {
+        return new Promise<Outcome<Pairing>>((resolve) => {
+          deliver = resolve;
+        });
+      }
+      return new Promise<Outcome<Pairing>>(() => undefined);
+    };
+    const thenDeliver = <T,>(reply: T): T => {
+      queueMicrotask(() => {
+        queueMicrotask(() => {
+          queueMicrotask(() => {
+            deliver?.(ok(after()));
+            delivered = true;
+          });
+        });
+      });
+      return reply;
+    };
+    return { pairingCall, thenDeliver, held: () => deliver !== null, delivered: () => delivered };
+  }
+
+  it('keeps a cancelled pairing ended when an earlier poll reply lands after Cancel', async () => {
+    const late = lateReply(() => pairing('issued'));
+    const client = fake({
+      issue: () => Promise.resolve(ok(ISSUED)),
+      pairing: late.pairingCall(null),
+      cancel: () => Promise.resolve(ok(pairing('cancelled'))).then(late.thenDeliver),
+    });
+    render(<Connections client={client} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} />);
+    typeLabel('Laptop B');
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo mã ghép' }));
+    await waitFor(() => {
+      expect(late.held()).toBe(true);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy ghép' }));
+    await waitFor(() => {
+      expect(late.delivered()).toBe(true);
+    });
+    await new Promise((resolve) => setTimeout(resolve, POLL * 5));
+    expect(screen.getByTestId('pairing').getAttribute('data-state')).toBe('cancelled');
+    expect(screen.queryByTestId('pairing-ended')).not.toBeNull();
+    expect(screen.queryByTestId('pairing-code')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Hủy ghép' })).toBeNull();
+  });
+
+  it('keeps the end it saw first when a late reply names another end', async () => {
+    const late = lateReply(() => pairing('expired'));
+    const client = fake({
+      issue: () => Promise.resolve(ok(ISSUED)),
+      pairing: late.pairingCall(null),
+      cancel: () => Promise.resolve(ok(pairing('cancelled'))).then(late.thenDeliver),
+    });
+    render(<Connections client={client} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} />);
+    typeLabel('Laptop B');
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo mã ghép' }));
+    await waitFor(() => {
+      expect(late.held()).toBe(true);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy ghép' }));
+    await waitFor(() => {
+      expect(late.delivered()).toBe(true);
+    });
+    await new Promise((resolve) => setTimeout(resolve, POLL * 5));
+    expect(screen.getByTestId('pairing').getAttribute('data-state')).toBe('cancelled');
+  });
+
+  it('never brings the confirm button back when an earlier poll reply lands after Confirm', async () => {
+    const late = lateReply(() => pairing('claimed'));
+    const confirm = vi.fn(() =>
+      Promise.resolve(ok(binding({ id: 'b1', status: 'pending' }))).then(late.thenDeliver),
+    );
+    const client = fake({
+      issue: () => Promise.resolve(ok(ISSUED)),
+      pairing: late.pairingCall(pairing('claimed')),
+      confirm,
+    });
+    render(<Connections client={client} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} />);
+    typeLabel('Laptop B');
+    fireEvent.click(await screen.findByRole('button', { name: 'Tạo mã ghép' }));
+    const confirmButton = await screen.findByRole('button', { name: 'Xác nhận thiết bị' });
+    await waitFor(() => {
+      expect(late.held()).toBe(true);
+    });
+    fireEvent.click(confirmButton);
+    await waitFor(() => {
+      expect(late.delivered()).toBe(true);
+    });
+    await new Promise((resolve) => setTimeout(resolve, POLL * 5));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('pairing').getAttribute('data-state')).toBe('confirmed');
+    expect(screen.queryByRole('button', { name: 'Xác nhận thiết bị' })).toBeNull();
+  });
+
   it('offers Claude cloud only when the project opened it, and never ChatGPT', async () => {
     const options = () =>
       Array.from(screen.getByTestId('pair-channel').querySelectorAll('option')).map((o) => o.getAttribute('value'));
