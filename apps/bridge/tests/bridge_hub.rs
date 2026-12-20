@@ -4,6 +4,9 @@
 //! token is renewed by rotation, concurrent renewals do not trip reuse
 //! detection, tokens survive a Hub restart, revoking one device leaves the
 //! others working, and a binding past its lifetime asks to pair again.
+//! L06-T03: `connect` previews and approves folders, `disconnect` releases
+//! them and revokes the binding at the Hub with its own credential once the
+//! last folder is gone.
 //! Lab accounts and fixture text only; the Hub clock is fixed.
 #![cfg(windows)]
 
@@ -18,9 +21,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use common::Browser;
-use rag_bridge::hub::{EXIT_OK, EXIT_PAIR_AGAIN, EXIT_USAGE};
+use rag_bridge::hub::{EXIT_NETWORK, EXIT_OK, EXIT_PAIR_AGAIN, EXIT_USAGE};
 use rag_bridge::secrets::DPAPI_HEADER;
-use rag_bridge::store::Home;
+use rag_bridge::store::{Home, canonical_dir};
 use rag_hub::runtime::NetProfile;
 use rag_hub::{Hub, HubConfig, RunningHub};
 use serde_json::{Value, json};
@@ -105,6 +108,12 @@ impl Lab {
             rt,
             hub: Some(hub),
             addr,
+        }
+    }
+
+    fn stop(&mut self) {
+        if let Some(hub) = self.hub.take() {
+            self.rt.block_on(hub.shutdown()).expect("shutdown");
         }
     }
 
@@ -328,7 +337,18 @@ struct Paired {
 /// The person asks for a code on the Web page, types it into `rag-bridge
 /// pair` on the device (stdin), sees the device claim it and confirms.
 fn pair(lab: &Lab, person: &Browser<'_>, home: &Path, project: &str, label: &str) -> Paired {
-    let body = json!({ "project_id": project, "channel": "internal", "device_label": label });
+    pair_on(lab, person, home, project, label, "internal")
+}
+
+fn pair_on(
+    lab: &Lab,
+    person: &Browser<'_>,
+    home: &Path,
+    project: &str,
+    label: &str,
+    channel: &str,
+) -> Paired {
+    let body = json!({ "project_id": project, "channel": channel, "device_label": label });
     let issued = person.request("POST", "/api/v1/pairings", Some(&body.to_string()));
     assert_eq!(issued.status, 201, "{}", issued.body);
     let pairing = issued.json()["pairing"].clone();
@@ -381,7 +401,7 @@ fn pair(lab: &Lab, person: &Browser<'_>, home: &Path, project: &str, label: &str
     let reply = run.json();
     assert_eq!(reply["status"], "paired");
     assert_eq!(reply["project_id"], project);
-    assert_eq!(reply["channel"], "internal");
+    assert_eq!(reply["channel"], channel);
     assert_eq!(reply["hub"], hub.as_str());
     Paired {
         binding: reply["binding_id"].as_str().expect("binding").to_owned(),
@@ -640,4 +660,189 @@ fn the_bridge_pairs_reads_renews_and_survives_restart_and_revocation() {
     assert_eq!(late_renew.code, EXIT_PAIR_AGAIN, "{}", late_renew.stderr);
     let reader_c = t.lab.signed_in("readerc");
     assert_eq!(binding_status(&reader_c, &third.binding), "expired");
+}
+
+/// `connect` and `disconnect` on the real binary, with no Claude Code CLI
+/// to find (PATH and the profile point at an empty folder): the CLI part
+/// runs against a fake `claude` in `scripts/smoke-mcp.ps1`.
+#[test]
+fn connect_and_disconnect_release_folders_and_revoke_at_the_hub() {
+    let mut t = team();
+    t.lab.clock(T0);
+    let tmp = tempfile::tempdir().expect("tmp");
+    let nowhere = tmp.path().join("nowhere");
+    let (repo_a, repo_b) = (tmp.path().join("repo-a"), tmp.path().join("repo-b"));
+    let exe = tmp.path().join("bin").join("rag-mcp.exe");
+    for dir in [&nowhere, &repo_a, &repo_b, &tmp.path().join("bin")] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    std::fs::write(&exe, b"stand-in").expect("exe");
+    // Claude Code needs the cloud channel: P1's admin opens it.
+    let admin1 = t.lab.signed_in("admin1");
+    let opened = admin1.request(
+        "PUT",
+        &format!("/api/v1/projects/{}/channels", t.p1),
+        Some(&json!({ "channels": ["claude_cloud"] }).to_string()),
+    );
+    assert_eq!(opened.status, 200, "{}", opened.body);
+    let (b0, b1, b2) = (
+        tmp.path().join("b0"),
+        tmp.path().join("b1"),
+        tmp.path().join("b2"),
+    );
+    let inside = pair(&t.lab, &t.reader_b, &b0, &t.p1, "InsideB");
+    let first = pair_on(&t.lab, &t.reader_b, &b1, &t.p1, "LaptopB", "claude_cloud");
+    let second = pair_on(&t.lab, &t.reader_b, &b2, &t.p1, "DesktopB", "claude_cloud");
+    let nowhere = nowhere.to_str().expect("utf8").to_owned();
+    let run = |home: &Path, args: &[&str]| {
+        let child = spawn_with(home, args, &[("PATH", &nowhere), ("USERPROFILE", &nowhere)]);
+        Run::from(child.wait_with_output().expect("wait"))
+    };
+    let (a, b, exe) = (
+        repo_a.to_str().expect("utf8"),
+        repo_b.to_str().expect("utf8"),
+        exe.to_str().expect("utf8"),
+    );
+    let roots = |home: &Path| -> Vec<String> {
+        Home::at(home.to_path_buf())
+            .load()
+            .expect("load")
+            .into_iter()
+            .flat_map(|record| record.roots)
+            .collect()
+    };
+    let folder = |binding: &str, dir: &str, verb: &str, apply: bool| {
+        let mut args = vec![verb, "--binding", binding, "--dir", dir, "--mcp-exe", exe];
+        if apply {
+            args.push("--apply");
+        }
+        args.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let call = |home: &Path, args: Vec<String>| {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        run(home, &args)
+    };
+
+    // The preview shows scope, exe, binding and the exact command; it
+    // changes nothing and holds no token.
+    let shown = call(&b1, folder(&first.binding, a, "connect", false)).ok("preview");
+    let preview = shown.json();
+    assert_eq!(
+        (&preview["status"], &preview["scope"], &preview["claude"]),
+        (&json!("preview"), &json!("local"), &Value::Null)
+    );
+    assert_eq!(preview["binding_id"], first.binding.as_str());
+    assert_eq!(
+        preview["dir"],
+        canonical_dir(&repo_a).expect("canonical").as_str()
+    );
+    let command: Vec<String> = serde_json::from_value(preview["command"].clone()).expect("array");
+    assert_eq!(
+        command[1..],
+        [
+            "mcp",
+            "add",
+            "--scope",
+            "local",
+            "--transport",
+            "stdio",
+            "rag-studio",
+            "--",
+            exe,
+            "--binding",
+            &first.binding
+        ]
+    );
+    assert!(!shown.stdout.contains("rgd_"), "{}", shown.stdout);
+    assert_eq!(preview["warnings"], json!([]));
+
+    // A binding for an AI inside the LAN is not connected to Claude Code.
+    let warned = call(&b0, folder(&inside.binding, a, "connect", false)).ok("internal preview");
+    assert_eq!(warned.json()["warnings"].as_array().map(Vec::len), Some(1));
+    let refused = call(&b0, folder(&inside.binding, a, "connect", true));
+    assert_eq!(refused.code, 1, "{}", refused.stderr);
+    assert!(
+        refused.stderr.contains("claude_cloud"),
+        "{}",
+        refused.stderr
+    );
+    assert!(roots(&b0).is_empty());
+    assert!(roots(&b1).is_empty());
+
+    // --apply without the CLI approves the folder and shows the command.
+    let applied = call(&b1, folder(&first.binding, a, "connect", true)).ok("apply a");
+    assert_eq!(applied.json()["status"], "folder_approved");
+    let line = applied.json()["command_line"]
+        .as_str()
+        .expect("line")
+        .to_owned();
+    assert!(
+        line.contains("mcp add --scope local --transport stdio rag-studio --"),
+        "{line}"
+    );
+    call(&b1, folder(&first.binding, b, "connect", true)).ok("apply b");
+    let again = call(&b1, folder(&first.binding, a, "connect", true)).ok("apply a again");
+    assert_eq!(again.json()["root_added"], false);
+    let both = vec![
+        canonical_dir(&repo_a).expect("a"),
+        canonical_dir(&repo_b).expect("b"),
+    ];
+    assert_eq!(roots(&b1), both);
+    assert!(
+        files(&repo_a).is_empty() && files(&repo_b).is_empty(),
+        "written into a repo"
+    );
+    let unknown = call(&b1, folder(&second.binding, a, "connect", true));
+    assert_eq!(unknown.code, EXIT_PAIR_AGAIN, "{}", unknown.stderr);
+
+    // One folder of two: released, the binding stays active.
+    let one = call(&b1, folder(&first.binding, a, "disconnect", false)).ok("disconnect a");
+    assert_eq!(one.json()["entry"]["result"], "manual");
+    assert_eq!(
+        (&one.json()["binding"], &one.json()["folders_left"]),
+        (&json!("kept"), &json!(1))
+    );
+    assert_eq!(binding_status(&t.reader_b, &first.binding), "active");
+    bridge(&b1, &["status"], "").ok("still reads");
+
+    // The last folder while the Hub is away: released, binding kept to retry.
+    t.lab.stop();
+    let away = call(&b1, folder(&first.binding, b, "disconnect", false));
+    assert_eq!(away.code, EXIT_NETWORK, "{}", away.stderr);
+    assert!(
+        away.stderr.contains("run disconnect again"),
+        "{}",
+        away.stderr
+    );
+    assert!(roots(&b1).is_empty());
+    assert_eq!(Home::at(b1.clone()).load().expect("load").len(), 1);
+    t.lab.restart();
+    t.lab.clock(T0);
+    let reader_b = t.lab.signed_in("readerb");
+
+    // Again with the Hub back: revoked with its own credential, forgotten.
+    let done = call(&b1, folder(&first.binding, b, "disconnect", false)).ok("disconnect b");
+    assert_eq!(
+        (&done.json()["hub"], &done.json()["binding"]),
+        (&json!("revoked"), &json!("forgotten"))
+    );
+    assert_eq!(binding_status(&reader_b, &first.binding), "revoked");
+    assert!(files_containing(&b1, first.binding.as_bytes()).is_empty());
+    let gone = bridge(&b1, &["status", "--binding", &first.binding], "");
+    assert_eq!(gone.code, EXIT_PAIR_AGAIN, "{}", gone.stderr);
+    // The other device of the same person is untouched.
+    bridge(&b2, &["status"], "").ok("other device");
+    assert_eq!(binding_status(&reader_b, &second.binding), "active");
+
+    // Already revoked on the Web page: disconnect still finishes.
+    call(&b2, folder(&second.binding, a, "connect", true)).ok("connect b2");
+    let revoked = reader_b.request(
+        "POST",
+        &format!("/api/v1/bindings/{}/revoke", second.binding),
+        None,
+    );
+    assert!(revoked.status < 300, "{}", revoked.body);
+    let after = call(&b2, folder(&second.binding, a, "disconnect", false)).ok("disconnect b2");
+    assert_eq!(after.json()["hub"], "already_unusable (credential_revoked)");
+    assert_eq!(after.json()["binding"], "forgotten");
 }

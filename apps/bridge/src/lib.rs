@@ -5,6 +5,7 @@
 //! password or Web cookie.
 
 pub mod cli;
+pub mod connect;
 pub mod http;
 pub mod hub;
 pub mod secrets;

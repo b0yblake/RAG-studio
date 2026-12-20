@@ -4,11 +4,13 @@
 
 use std::ffi::OsString;
 use std::io::{BufRead, Read, Write};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
 use serde_json::{Value, json};
 
+use crate::connect::{self, ClaudeCli, ClaudeExe, Disconnect, Target};
 use crate::hub::{
     self, EXIT_OK, EXIT_PAIR_AGAIN, EXIT_USAGE, Failure, PairProgress, PairRequest, Session, encode,
 };
@@ -44,6 +46,51 @@ enum Command {
     Renew(Pick),
     /// Forget a binding on this device (revoke it on the Hub's Web page).
     Forget(ForgetArgs),
+    /// Show how a folder would be connected to Claude Code (local scope);
+    /// with --apply, approve the folder and add the MCP server.
+    Connect(ConnectArgs),
+    /// Remove the MCP server this tool added for a folder, release the
+    /// folder and, when no folder is left, revoke the binding at the Hub.
+    Disconnect(DisconnectArgs),
+}
+
+#[derive(Args, Debug)]
+struct Folder {
+    /// The binding to connect.
+    #[arg(long)]
+    binding: String,
+    /// The repository folder Claude Code is opened in (default: the
+    /// working folder).
+    #[arg(long)]
+    dir: Option<PathBuf>,
+    /// The MCP server name in Claude Code.
+    #[arg(long, default_value = connect::DEFAULT_NAME)]
+    name: String,
+    /// The Claude Code CLI (default: `claude` on PATH, else the copy in the
+    /// VS Code extension).
+    #[arg(long)]
+    claude: Option<PathBuf>,
+    /// `rag-mcp.exe` (default: next to this program).
+    #[arg(long = "mcp-exe")]
+    mcp_exe: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+struct ConnectArgs {
+    #[command(flatten)]
+    folder: Folder,
+    /// Make the change (without it, only the preview is shown).
+    #[arg(long)]
+    apply: bool,
+}
+
+#[derive(Args, Debug)]
+struct DisconnectArgs {
+    #[command(flatten)]
+    folder: Folder,
+    /// Keep the binding even when no approved folder is left.
+    #[arg(long = "keep-binding")]
+    keep_binding: bool,
 }
 
 #[derive(Args, Debug)]
@@ -266,7 +313,83 @@ fn execute(command: Command, home: &Home, io: &mut Io<'_>) -> Result<Value, Fail
                 "note": "the binding still exists on the Hub until it is revoked on the AI connections page",
             }))
         }
+        Command::Connect(args) => connect_folder(args, home),
+        Command::Disconnect(args) => disconnect_folder(args, home),
     }
+}
+
+/// The checked parts of `--binding`, `--dir`, `--name`, `--mcp-exe`.
+struct Resolved {
+    dir: String,
+    exe: String,
+    claude: Option<PathBuf>,
+}
+
+fn resolve(folder: &Folder) -> Result<Resolved, Failure> {
+    if !valid_binding_id(&folder.binding) {
+        return Err(Failure::usage("--binding must be a binding id"));
+    }
+    if !connect::valid_name(&folder.name) {
+        return Err(Failure::usage(
+            "--name may use letters, digits, '-' and '_' only (at most 64)",
+        ));
+    }
+    let claude = connect::find_claude(
+        folder.claude.as_deref(),
+        std::env::var_os("PATH"),
+        std::env::var_os("USERPROFILE").map(PathBuf::from),
+    )
+    .map_err(Failure::usage)?;
+    Ok(Resolved {
+        dir: connect::folder(folder.dir.as_deref())?,
+        exe: connect::mcp_exe(folder.mcp_exe.as_deref())?,
+        claude,
+    })
+}
+
+fn connect_folder(args: ConnectArgs, home: &Home) -> Result<Value, Failure> {
+    let found = resolve(&args.folder)?;
+    let binding = home
+        .load()
+        .map_err(Failure::local)?
+        .into_iter()
+        .find(|b| b.binding_id == args.folder.binding)
+        .ok_or_else(|| {
+            Failure::pair_again(None, "no such binding on this device: run rag-bridge pair")
+        })?;
+    let target = Target {
+        binding: &binding,
+        dir: &found.dir,
+        name: &args.folder.name,
+        exe: &found.exe,
+    };
+    match (args.apply, found.claude) {
+        (false, claude) => Ok(connect::preview(&target, claude.as_deref())),
+        (true, None) => connect::approve_only(home, &target),
+        (true, Some(path)) => connect::apply(home, &target, &ClaudeExe::new(path)),
+    }
+}
+
+fn disconnect_folder(args: DisconnectArgs, home: &Home) -> Result<Value, Failure> {
+    let found = resolve(&args.folder)?;
+    let claude = found.claude.map(ClaudeExe::new);
+    let request = Disconnect {
+        binding_id: &args.folder.binding,
+        dir: &found.dir,
+        name: &args.folder.name,
+        exe: &found.exe,
+        keep_binding: args.keep_binding,
+    };
+    let mut revoke = |record: &BindingRecord| {
+        let mut session = Session::open(home, record.clone())?;
+        connect::revoked_from(session.revoke())
+    };
+    connect::disconnect(
+        home,
+        &request,
+        claude.as_ref().map(|cli| cli as &dyn ClaudeCli),
+        &mut revoke,
+    )
 }
 
 fn pair(args: PairArgs, home: &Home, io: &mut Io<'_>) -> Result<Value, Failure> {
