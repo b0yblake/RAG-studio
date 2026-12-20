@@ -20,11 +20,11 @@
 </div>
 
 > [!IMPORTANT]
-> **Đang phát triển, chưa có bản cài đặt.** Trạng thái ngày 2026-12-18.
+> **Đang phát triển, chưa có bản cài đặt và chưa đạt MVP.** Trạng thái ngày 2026-12-20.
 >
-> - ✅ **Đã có:** thiết kế, tiêu chí nghiệm thu, phép thử SQLite FTS5 chạy được trên dữ liệu giả lập và cổng môi trường Windows ([L00](PLAN.md#l00)).
-> - 🚧 **Đang làm:** Hub Rust và giao diện Web dùng chung ([L01](PLAN.md#l01)).
-> - ⏳ **Trong kế hoạch:** phân quyền, tài liệu có phiên bản, kết nối AI, ứng dụng Windows và kiểm thử LAN. Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
+> - ✅ **Đã đạt cổng ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** môi trường Windows, Hub Rust và giao diện Web dùng chung, HTTPS với người dùng và phân quyền, tài liệu có phiên bản (nháp, công bố, rút lại) và tìm kiếm BM25. Tiêu chí [K02](PLAN.md#k02) và [K03](PLAN.md#k03) đạt ở mức tìm theo từ khóa.
+> - 🧪 **Đã code, chờ thử trên máy thật ([L04](PLAN.md#l04)–[L06](PLAN.md#l06)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách và Claude Code thật trên máy B.
+> - ⏳ **Tiếp theo:** embedding và tìm kiếm hybrid ([L07](PLAN.md#l07)), rồi tái sử dụng chỉ mục và giới hạn dữ liệu gửi cho AI ([L08](PLAN.md#l08)) để đạt MVP LAN. Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -91,7 +91,7 @@ sequenceDiagram
 2. **Tìm bằng hai cách.** BM25 ưu tiên từ khóa và mã hiếm như `PAY-409`. Vector giúp tìm khi người dùng diễn đạt khác tài liệu. [Reciprocal Rank Fusion](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/) gộp hai danh sách theo thứ hạng. Chỉ bật mô hình xếp hạng lại nếu vượt [phép so sánh ở L13](PLAN.md#l13).
 3. **Trả nguồn có thể kiểm chứng.** Hub giữ quy tắc và ngoại lệ bắt buộc đi cùng nhau, kiểm lại quyền trước khi gửi. Nếu cả nhóm vượt ngân sách, công cụ báo thiếu căn cứ. Khi một ngoại lệ bị cấm, Hub ẩn cả nhóm và không tiết lộ tài liệu bị cấm.
 
-| Công cụ MCP dự kiến | Khi AI cần gọi |
+| Công cụ MCP (có từ L06) | Khi AI cần gọi |
 |---|---|
 | `search_knowledge` | Tìm bằng chứng. Mặc định tối đa 3 trích đoạn, mỗi đoạn tối đa 520 ký tự. |
 | `get_chunk` | Đọc tiếp một phần của đoạn đã tìm, có kiểm tra lại quyền và phiên bản. |
@@ -210,13 +210,13 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 
 ## 🗺️ Lộ trình
 
-17 phase chính (L00–L16) chia thành 5 mốc. Bốn nhánh mở rộng E01–E04 chỉ làm khi được chọn. Trạng thái ngày 2026-12-18 · [tiến độ thực tế](docs/implementation/STATUS.md).
+17 phase chính (L00–L16) chia thành 5 mốc. Bốn nhánh mở rộng E01–E04 chỉ làm khi được chọn. Trạng thái ngày 2026-12-20 · [tiến độ thực tế](docs/implementation/STATUS.md). 🧪 nghĩa là đã code và qua kiểm thử tự động trên một máy, cổng còn chờ bằng chứng trên máy thật.
 
 | Mốc | Kết quả phải thấy trên máy khác | Phase | Trạng thái |
 |---|---|---|---|
-| **M1** | Hai máy xem, sửa và xuất bản qua trình duyệt với phân quyền. | L00–L04 | 🚧 L00 ✅ · L01 đang làm |
-| **M2** | Claude Code trên máy B dùng MCP stdio để lấy bản vừa công bố. | L05–L06 | ⏳ Kế hoạch |
-| **M3 · MVP LAN** | Hub tái dùng chỉ mục. B mở phiên Claude Code mới, lấy đúng nguồn trong ngân sách. Đo riêng khi ngắt WAN. | L07–L08 | ⏳ Kế hoạch |
+| **M1** | Hai máy xem, sửa và xuất bản qua trình duyệt với phân quyền. | L00–L04 | 🧪 L00–L03 ✅ · L04 chờ thử hai máy |
+| **M2** | Claude Code trên máy B dùng MCP stdio để lấy bản vừa công bố. | L05–L06 | 🧪 Chờ thử Claude Code trên máy B |
+| **M3 · MVP LAN** | Hub tái dùng chỉ mục. B mở phiên Claude Code mới, lấy đúng nguồn trong ngân sách. Đo riêng khi ngắt WAN. | L07–L08 | ⏳ Làm tiếp theo |
 | **M4** | MCP HTTP, kiểm thử ChatGPT theo quyền, Tauri client, đồng bộ có duyệt và đo nhiều người. | L09–L13 | ⏳ Kế hoạch |
 | **M5 · Phát hành nội bộ** | Bộ cài, restore và pilot thực tế đạt cổng nghiệm thu. | L14–L16 | ⏳ Kế hoạch |
 
@@ -226,12 +226,12 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 | Phase | Đầu việc | Trạng thái |
 |---|---|---|
 | [L00](PLAN.md#l00) | Khởi tạo dự án và chuẩn bị môi trường Windows | ✅ Đạt |
-| [L01](PLAN.md#l01) | Dựng Hub Rust và Web dùng chung | 🚧 Đang làm |
-| [L02](PLAN.md#l02) | HTTPS, người dùng và phân quyền | ⏳ |
-| [L03](PLAN.md#l03) | Tài liệu có phiên bản và tìm kiếm BM25 | ⏳ |
-| [L04](PLAN.md#l04) | Hai máy cùng đọc và sửa qua Web | ⏳ |
-| [L05](PLAN.md#l05) | Cấp quyền đọc cho thiết bị AI | ⏳ |
-| [L06](PLAN.md#l06) | Kết nối AI trên máy B qua MCP stdio | ⏳ |
+| [L01](PLAN.md#l01) | Dựng Hub Rust và Web dùng chung | ✅ Đạt |
+| [L02](PLAN.md#l02) | HTTPS, người dùng và phân quyền | ✅ Đạt |
+| [L03](PLAN.md#l03) | Tài liệu có phiên bản và tìm kiếm BM25 | ✅ Đạt |
+| [L04](PLAN.md#l04) | Hai máy cùng đọc và sửa qua Web | 🧪 Chờ thử trên máy thật |
+| [L05](PLAN.md#l05) | Cấp quyền đọc cho thiết bị AI | 🧪 Chờ thử trên máy thật |
+| [L06](PLAN.md#l06) | Kết nối AI trên máy B qua MCP stdio | 🧪 Chờ thử trên máy thật |
 | [L07](PLAN.md#l07) | Embedding và tìm kiếm hybrid tập trung | ⏳ |
 | [L08](PLAN.md#l08) | Tái sử dụng chỉ mục và giới hạn ngữ cảnh AI | ⏳ |
 | [L09](PLAN.md#l09) | MCP qua HTTPS và kết nối ChatGPT Web | ⏳ |

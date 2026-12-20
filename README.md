@@ -20,11 +20,11 @@
 </div>
 
 > [!IMPORTANT]
-> **Early development. Nothing to install yet.** Status as of 2026-12-18.
+> **Early development. Nothing to install yet, and not at MVP.** Status as of 2026-12-20.
 >
-> - ✅ **Done:** design, acceptance criteria, a runnable SQLite FTS5 experiment on simulated data, and the Windows dev-environment gate ([L00](PLAN.md#l00)).
-> - 🚧 **In progress:** the Rust Hub and shared web UI ([L01](PLAN.md#l01)).
-> - ⏳ **Planned:** permissions, versioned documents, AI connections, the Windows app and LAN acceptance tests. See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
+> - ✅ **Gates passed ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** the Windows environment, the Rust Hub and shared web UI, HTTPS with users and permissions, versioned documents (draft, publish, withdraw) and BM25 search. Criteria [K02](PLAN.md#k02) and [K03](PLAN.md#k03) pass at the keyword-search level.
+> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L06](PLAN.md#l06)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, and `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
+> - ⏳ **Next:** embeddings and hybrid search ([L07](PLAN.md#l07)), then index reuse and limits on the data sent to the AI ([L08](PLAN.md#l08)) to reach the LAN MVP. See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -91,7 +91,7 @@ sequenceDiagram
 2. **Search two ways.** BM25 favors keywords and rare codes such as `PAY-409`. Vectors help when the user phrases things differently from the document. [Reciprocal Rank Fusion](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/) merges the two lists by rank. A reranker is enabled only if it beats the [L13 comparison](PLAN.md#l13).
 3. **Return verifiable sources.** Required rules and their exceptions travel together, and permissions are re-checked before sending. If the group exceeds the budget, the tool reports missing evidence. If an exception is forbidden for this user, the Hub hides the whole group without revealing the forbidden document.
 
-| Planned MCP tool | When the AI calls it |
+| MCP tool (built in L06) | When the AI calls it |
 |---|---|
 | `search_knowledge` | To find evidence. By default at most 3 excerpts of up to 520 characters each. |
 | `get_chunk` | To read more of a chunk it already found. Permission and version are re-checked. |
@@ -210,13 +210,13 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 
 ## 🗺️ Roadmap
 
-17 core phases (L00–L16) grouped into 5 milestones. Optional extensions E01–E04 are built only if chosen. Status as of 2026-12-18 · [live progress](docs/implementation/STATUS.md).
+17 core phases (L00–L16) grouped into 5 milestones. Optional extensions E01–E04 are built only if chosen. Status as of 2026-12-20 · [live progress](docs/implementation/STATUS.md). 🧪 means built and passing automated tests on one machine; the gate still waits for evidence on real machines.
 
 | Milestone | What you will see working on another machine | Phases | Status |
 |---|---|---|---|
-| **M1** | Two machines view, edit and publish through the browser, with permissions. | L00–L04 | 🚧 L00 ✅ · L01 in progress |
-| **M2** | Claude Code on machine B fetches the just-published version over MCP stdio. | L05–L06 | ⏳ Planned |
-| **M3 · LAN MVP** | The Hub reuses its index. A new Claude Code session gets the right sources within budget. Measured separately with the WAN disconnected. | L07–L08 | ⏳ Planned |
+| **M1** | Two machines view, edit and publish through the browser, with permissions. | L00–L04 | 🧪 L00–L03 ✅ · L04 awaits two machines |
+| **M2** | Claude Code on machine B fetches the just-published version over MCP stdio. | L05–L06 | 🧪 Awaits Claude Code on machine B |
+| **M3 · LAN MVP** | The Hub reuses its index. A new Claude Code session gets the right sources within budget. Measured separately with the WAN disconnected. | L07–L08 | ⏳ Next |
 | **M4** | MCP over HTTPS, ChatGPT tested under org permissions, Tauri client, reviewed sync and multi-user load. | L09–L13 | ⏳ Planned |
 | **M5 · Internal release** | Installer, restore and a real pilot pass the acceptance gates. | L14–L16 | ⏳ Planned |
 
@@ -226,12 +226,12 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 | Phase | Scope | Status |
 |---|---|---|
 | [L00](PLAN.md#l00) | Project setup and Windows environment | ✅ Passed |
-| [L01](PLAN.md#l01) | Rust Hub and shared web UI | 🚧 In progress |
-| [L02](PLAN.md#l02) | HTTPS, users and permissions | ⏳ |
-| [L03](PLAN.md#l03) | Versioned documents and BM25 search | ⏳ |
-| [L04](PLAN.md#l04) | Two machines read and edit through the web UI | ⏳ |
-| [L05](PLAN.md#l05) | Read access for AI devices | ⏳ |
-| [L06](PLAN.md#l06) | AI on machine B over MCP stdio | ⏳ |
+| [L01](PLAN.md#l01) | Rust Hub and shared web UI | ✅ Passed |
+| [L02](PLAN.md#l02) | HTTPS, users and permissions | ✅ Passed |
+| [L03](PLAN.md#l03) | Versioned documents and BM25 search | ✅ Passed |
+| [L04](PLAN.md#l04) | Two machines read and edit through the web UI | 🧪 Awaits real machines |
+| [L05](PLAN.md#l05) | Read access for AI devices | 🧪 Awaits real machines |
+| [L06](PLAN.md#l06) | AI on machine B over MCP stdio | 🧪 Awaits real machines |
 | [L07](PLAN.md#l07) | Embeddings and central hybrid search | ⏳ |
 | [L08](PLAN.md#l08) | Index reuse and AI context limits | ⏳ |
 | [L09](PLAN.md#l09) | MCP over HTTPS and ChatGPT Web | ⏳ |

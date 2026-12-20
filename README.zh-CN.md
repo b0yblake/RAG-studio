@@ -20,11 +20,11 @@
 </div>
 
 > [!IMPORTANT]
-> **早期开发阶段，暂无可安装版本。** 状态截至 2026-12-18。
+> **早期开发阶段，暂无可安装版本，尚未达到 MVP。** 状态截至 2026-12-20。
 >
-> - ✅ **已完成：** 设计、验收标准、可在模拟数据上运行的 SQLite FTS5 实验，以及 Windows 开发环境关口（[L00](PLAN.md#l00)）。
-> - 🚧 **进行中：** Rust Hub 与共享 Web 界面（[L01](PLAN.md#l01)）。
-> - ⏳ **计划中：** 权限、带版本的文档、AI 连接、Windows 应用和局域网验收测试。参见[路线图](#roadmap)和[实时进度](docs/implementation/STATUS.md)。
+> - ✅ **已通过关口（[L00](PLAN.md#l00)–[L03](PLAN.md#l03)）：** Windows 环境、Rust Hub 与共享 Web 界面、带用户与权限的 HTTPS、带版本的文档（草稿、发布、撤回）以及 BM25 检索。标准 [K02](PLAN.md#k02) 和 [K03](PLAN.md#k03) 在关键词检索层面通过。
+> - 🧪 **已实现，待真实机器验证（[L04](PLAN.md#l04)–[L06](PLAN.md#l06)）：** 两台机器通过 Web 读取和编辑、AI 设备配对与只读 REST API，以及 `rag-mcp`：通过 MCP stdio 为 Claude Code 提供 3 个只读工具。自动化测试已在单台机器的回环地址（loopback）上通过。这些关口需等到有 Hub 机器、客户端机器以及机器 B 上真实的 Claude Code 后再验收。
+> - ⏳ **下一步：** 嵌入向量与混合检索（[L07](PLAN.md#l07)），随后是索引复用与发送给 AI 的数据限制（[L08](PLAN.md#l08)），以达到局域网 MVP。参见[路线图](#roadmap)和[实时进度](docs/implementation/STATUS.md)。
 
 <a id="overview"></a>
 
@@ -91,7 +91,7 @@ sequenceDiagram
 2. **两种方式检索。** BM25 擅长关键词和 `PAY-409` 这类罕见代码；当用户的措辞与文档不同时，向量检索能发挥作用。[倒数排名融合（RRF）](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/)按排名合并两个列表。只有通过 [L13 对比测试](PLAN.md#l13) 后才会启用重排序模型。
 3. **返回可核验的来源。** Hub 让必需的规则与例外条款一起返回，并在发送前再次检查权限。若整组内容超出预算，工具会报告依据不足。若某条例外条款对当前用户不可见，Hub 会隐藏整组结果，且不泄露被禁止的文档。
 
-| 计划中的 MCP 工具 | AI 何时调用 |
+| MCP 工具（L06 已实现） | AI 何时调用 |
 |---|---|
 | `search_knowledge` | 查找证据。默认最多 3 条摘录，每条不超过 520 个字符。 |
 | `get_chunk` | 继续读取已找到文本块的更多内容，并再次检查权限和版本。 |
@@ -210,13 +210,13 @@ $r.payload
 
 ## 🗺️ 路线图
 
-17 个核心阶段（L00–L16）分为 5 个里程碑。可选扩展 E01–E04 仅在选定后开发。状态截至 2026-12-18 · [实时进度](docs/implementation/STATUS.md)。
+17 个核心阶段（L00–L16）分为 5 个里程碑。可选扩展 E01–E04 仅在选定后开发。状态截至 2026-12-20 · [实时进度](docs/implementation/STATUS.md)。🧪 表示已实现并在单台机器上通过自动化测试，关口仍待真实机器上的证据。
 
 | 里程碑 | 在另一台机器上能看到的效果 | 阶段 | 状态 |
 |---|---|---|---|
-| **M1** | 两台机器通过浏览器查看、编辑和发布，并有权限控制。 | L00–L04 | 🚧 L00 ✅ · L01 进行中 |
-| **M2** | 机器 B 上的 Claude Code 通过 MCP stdio 获取刚发布的版本。 | L05–L06 | ⏳ 计划中 |
-| **M3 · 局域网 MVP** | Hub 复用索引。新的 Claude Code 会话在预算内取得正确来源。断开外网（WAN）时单独测量。 | L07–L08 | ⏳ 计划中 |
+| **M1** | 两台机器通过浏览器查看、编辑和发布，并有权限控制。 | L00–L04 | 🧪 L00–L03 ✅ · L04 待两台机器验证 |
+| **M2** | 机器 B 上的 Claude Code 通过 MCP stdio 获取刚发布的版本。 | L05–L06 | 🧪 待在机器 B 上用 Claude Code 验证 |
+| **M3 · 局域网 MVP** | Hub 复用索引。新的 Claude Code 会话在预算内取得正确来源。断开外网（WAN）时单独测量。 | L07–L08 | ⏳ 下一步 |
 | **M4** | 基于 HTTPS 的 MCP、在组织权限下测试 ChatGPT、Tauri 客户端、经审核的同步以及多用户负载。 | L09–L13 | ⏳ 计划中 |
 | **M5 · 内部发布** | 安装包、恢复流程和真实试点通过验收关口。 | L14–L16 | ⏳ 计划中 |
 
@@ -226,12 +226,12 @@ $r.payload
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | [L00](PLAN.md#l00) | 项目初始化与 Windows 环境准备 | ✅ 已通过 |
-| [L01](PLAN.md#l01) | Rust Hub 与共享 Web 界面 | 🚧 进行中 |
-| [L02](PLAN.md#l02) | HTTPS、用户与权限 | ⏳ |
-| [L03](PLAN.md#l03) | 带版本的文档与 BM25 检索 | ⏳ |
-| [L04](PLAN.md#l04) | 两台机器通过 Web 读取和编辑 | ⏳ |
-| [L05](PLAN.md#l05) | 为 AI 设备授予读取权限 | ⏳ |
-| [L06](PLAN.md#l06) | 机器 B 上的 AI 通过 MCP stdio 接入 | ⏳ |
+| [L01](PLAN.md#l01) | Rust Hub 与共享 Web 界面 | ✅ 已通过 |
+| [L02](PLAN.md#l02) | HTTPS、用户与权限 | ✅ 已通过 |
+| [L03](PLAN.md#l03) | 带版本的文档与 BM25 检索 | ✅ 已通过 |
+| [L04](PLAN.md#l04) | 两台机器通过 Web 读取和编辑 | 🧪 待真实机器验证 |
+| [L05](PLAN.md#l05) | 为 AI 设备授予读取权限 | 🧪 待真实机器验证 |
+| [L06](PLAN.md#l06) | 机器 B 上的 AI 通过 MCP stdio 接入 | 🧪 待真实机器验证 |
 | [L07](PLAN.md#l07) | 嵌入向量与集中式混合检索 | ⏳ |
 | [L08](PLAN.md#l08) | 索引复用与 AI 上下文限制 | ⏳ |
 | [L09](PLAN.md#l09) | 基于 HTTPS 的 MCP 与 ChatGPT Web 接入 | ⏳ |
