@@ -46,6 +46,15 @@ Hub không lưu token dạng rõ, không ghi token vào log hay audit. Client ph
 
 Phản hồi không chứa đường dẫn file trên Hub, credential, danh sách project hay dữ liệu của project khác.
 
+### Thiết bị tự thu hồi (L06)
+
+`POST /api/v1/device/revoke` với `Authorization: Bearer <access token>`, không cần body. Hub thu hồi **đúng binding của token đó** cùng mọi token của nó, ghi audit `binding.revoke` với tác nhân là thiết bị, rồi trả `200 {binding:{id, status:"revoked"}}`. Binding khác của cùng người, cùng project không bị ảnh hưởng. `rag-bridge disconnect` dùng endpoint này khi gỡ thư mục cuối cùng (mục 7).
+
+- Không có Bearer: `401 device_credential_required`. Phiên Web thu hồi thiết bị ở trang **Kết nối AI**, không qua endpoint này.
+- Gửi kèm cookie: `400 ambiguous_credentials`. Refresh token, token sai dạng: `401 invalid_credential`.
+- Gọi lại sau khi đã thu hồi: `401 credential_revoked`. Client coi đây là đã xong.
+- Tính vào giới hạn đọc 120/phút/binding.
+
 ## 4. Những gì credential thiết bị không làm được
 
 Mọi endpoint khác đều trả `401 session_required` khi nhận credential thiết bị. Hub ghi audit cho các lần bị chặn này. Gồm:
@@ -53,7 +62,7 @@ Mọi endpoint khác đều trả `401 session_required` khi nhận credential t
 - file đầy đủ và nguồn theo revision, kể cả `source_url` trong kết quả tìm kiếm (link nguồn chỉ mở được qua phiên Web hợp lệ);
 - danh sách tài liệu, nháp, tạo hoặc sửa tài liệu, publish, withdraw, trạng thái job;
 - người dùng, project, thành viên, kênh của project hoặc tài liệu;
-- ghép, xác nhận, liệt kê hoặc thu hồi thiết bị; `me`, đăng xuất.
+- ghép, xác nhận, liệt kê thiết bị hoặc thu hồi thiết bị khác (chỉ tự thu hồi được chính binding của mình); `me`, đăng xuất.
 
 Gửi cùng lúc `Authorization: Bearer` và cookie phiên ở bất kỳ endpoint nào sẽ bị trả `400 ambiguous_credentials`. Endpoint index-runs chưa có (L07); khi có, nó thuộc nhóm bị chặn này.
 
@@ -66,6 +75,7 @@ Gửi cùng lúc `Authorization: Bearer` và cookie phiên ở bất kỳ endpoi
 | `401 credential_expired` | Binding quá 30 ngày | Ghép lại |
 | `401 invalid_credential` | Token sai dạng hoặc không tồn tại | Ghép lại |
 | `401 session_required` | Endpoint chỉ dành cho phiên Web | Không gửi lại |
+| `401 device_credential_required` | Gọi `device/revoke` mà không có Bearer | Gửi access token của thiết bị |
 | `400 ambiguous_credentials` | Gửi cả token lẫn cookie | Chỉ gửi một loại |
 | `404 not_found` | Không có, hoặc không được đọc | Không gửi lại |
 | `409 stale_snapshot` | Snapshot đã đổi | Tìm lại |
@@ -90,6 +100,8 @@ Giới hạn tốc độ: claim 20/phút/IP, redeem 60/phút/IP, gia hạn 30/ph
 | `rag-bridge pair --hub https://… --project … --device-name "…" [--ca-file lab-ca.pem] [--resolve IP]` | Đọc mã ghép từ **stdin**, nhận mã, chờ xác nhận, lưu credential. Truyền mã qua tham số (`--code`) bị từ chối |
 | `rag-bridge status` · `search [--query …] [--k N]` · `chunk --snapshot … --chunk … [--cursor …]` | Đọc. Nếu không có `--query`, câu truy vấn được đọc từ stdin |
 | `rag-bridge renew` · `list` · `forget --binding …` | Gia hạn ngay · liệt kê binding (không có bí mật) · xóa binding trên máy (việc thu hồi trên Hub làm ở trang Web) |
+| `rag-bridge connect --binding … [--dir …] [--apply]` | Xem trước rồi kết nối một thư mục với Claude Code (scope local): duyệt thư mục cho binding, chạy `claude mcp add` bằng mảng đối số. Xem [hướng dẫn Claude Code](../user/claude.md) |
+| `rag-bridge disconnect --binding … [--dir …] [--keep-binding]` | Gỡ entry do `connect` tạo, bỏ duyệt thư mục; khi không còn thư mục nào thì tự thu hồi tại Hub và xóa binding trên máy |
 
 Kết quả in ra stdout dạng JSON. Lỗi in ra stderr. Mã thoát: `0` thành công, `1` Hub từ chối, `2` sai tham số, `3` lỗi mạng hoặc TLS, `4` cần ghép lại.
 
@@ -97,7 +109,7 @@ Nơi lưu: `%LOCALAPPDATA%\RAGStudio\bridge`, hoặc thư mục trong biến `RA
 
 ## 8. Chưa có trong L05
 
-- MCP cho Claude Code dùng bridge này: L06.
+- MCP cho Claude Code dùng bridge này: có từ L06 (`rag-mcp.exe`, [hướng dẫn](../user/claude.md), [ADR 0008](../adr/0008-claude-code-mcp-stdio.md)).
 - ChatGPT không ghép thiết bị; kênh ChatGPT dùng OAuth và cần xác minh riêng: L09.
 - Chia sẻ tài liệu với kênh cloud hiện chỉ làm được qua REST (`PUT …/documents/{id}/channels`, cần admin project), chưa có trên Web.
 - Chưa có phép thử trên hai máy thật hay với AI thật. Các test L05 chạy trên loopback với dữ liệu giả lập.
