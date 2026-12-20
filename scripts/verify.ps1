@@ -9,6 +9,7 @@ pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L02
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L03
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L04
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L05
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L06
 
 A gate also runs the required tests of every earlier implemented gate
 (regression).
@@ -37,7 +38,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
 # Gates whose suites exist. Extend phase by phase; never add a gate here
 # before its checks are written.
-$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05')
+$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06')
 
 function Exit-Usage([string]$Message) {
     [Console]::Error.WriteLine("verify: $Message")
@@ -306,9 +307,26 @@ Invoke-Step 'contract-static' {
     }
     $checks.Add('web dependencies pinned exactly')
 
-    # Only the Hub owns the database: no other crate links SQLite.
+    # Only the Hub owns the database: no other crate links SQLite into what it
+    # ships. Dev-dependencies are test harnesses that run a Hub in-process in
+    # a temporary data root (L05 bridge, L06 rag-mcp seeding K03 relations);
+    # rag-mcp's shipped graph is checked by its own test (cargo tree).
     $owners = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'apps'), (Join-Path $RepoRoot 'crates') -Recurse -Filter Cargo.toml |
-            Where-Object { $_.FullName -notmatch '[\\/](node_modules|target)[\\/]' -and (Select-String -LiteralPath $_.FullName -Pattern '^\s*(rusqlite|rag-store)\s*=' -Quiet) } |
+            Where-Object { $_.FullName -notmatch '[\\/](node_modules|target)[\\/]' } |
+            Where-Object {
+                $section = ''
+                $shipsStore = $false
+                foreach ($line in Get-Content -LiteralPath $_.FullName) {
+                    if ($line -match '^\s*\[(.+)\]\s*$') {
+                        $section = $Matches[1]
+                        if ($section -notmatch 'dev-dependencies' -and $section -match '(^|\.)dependencies\.(rusqlite|rag-store)$') { $shipsStore = $true; break }
+                        continue
+                    }
+                    if ($section -match 'dev-dependencies') { continue }
+                    if ($line -match '^\s*(rusqlite|rag-store)\s*=') { $shipsStore = $true; break }
+                }
+                $shipsStore
+            } |
             ForEach-Object { Get-RelativePath $_.FullName })
     # rag-auth (L02) and rag-documents, rag-index, rag-search (L03) work on
     # the store's transactions inside the Hub process; no other binary uses
@@ -316,7 +334,7 @@ Invoke-Step 'contract-static' {
     $allowed = @('apps/hub/Cargo.toml', 'crates/auth/Cargo.toml', 'crates/store/Cargo.toml',
         'crates/documents/Cargo.toml', 'crates/index/Cargo.toml', 'crates/search/Cargo.toml')
     foreach ($owner in $owners) { if ($allowed -notcontains $owner) { $problems.Add("database dependency outside the Hub: $owner") } }
-    $checks.Add('only rag-hub and the libraries it runs in-process (auth, documents, index, search, store) link the database')
+    $checks.Add('only rag-hub and the libraries it runs in-process (auth, documents, index, search, store) link the database outside dev-dependencies')
 
     # The Web client keeps no local data and calls no chat/ask endpoint.
     $sources = Get-ChildItem -LiteralPath (Join-Path $WebDir 'src') -Recurse -File -Include *.ts, *.tsx
@@ -483,6 +501,67 @@ Invoke-Step 'contract-static' {
         $checks.Add('ADR 0007, read-only API, device UAT procedure and smoke-device.ps1 present and harmless; rag-bridge ships no database, Hub library, model runtime or TLS bypass')
     }
 
+    if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L06')) {
+        # L06: decisions and the user guide recorded; the MCP smoke present,
+        # harmless and never running the real Claude Code CLI (D13); rag-mcp
+        # and the tool crate ship no database, Hub library, model runtime or
+        # TLS bypass (PLAN 4.4); Connect registers in local scope only.
+        foreach ($doc in 'docs/adr/0008-claude-code-mcp-stdio.md', 'docs/user/claude.md') {
+            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $doc))) { $problems.Add("$doc missing") }
+        }
+        $smoke = Join-Path $RepoRoot 'scripts/smoke-mcp.ps1'
+        if (-not (Test-Path -LiteralPath $smoke)) { $problems.Add('scripts/smoke-mcp.ps1 missing') }
+        else {
+            $tokens = $null; $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($smoke, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { $problems.Add("scripts/smoke-mcp.ps1 has $($parseErrors.Count) parse error(s)") }
+            if ((Get-Content -LiteralPath $smoke -Raw) -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b|New-Service|sc(\.exe)?\s+create|SkipCertificateCheck') {
+                $problems.Add('smoke-mcp.ps1 touches the firewall, a certificate store or a service, or turns certificate checks off')
+            }
+            # Every bridge call that may run the CLI (connect --apply, disconnect)
+            # names the fake claude.cmd or runs with an empty PATH and profile.
+            $lineNumber = 0
+            foreach ($line in Get-Content -LiteralPath $smoke) {
+                $lineNumber++
+                if ($line -notmatch "\bBridge\b.*'(connect|disconnect)'") { continue }
+                if ($line -notmatch "'--apply'|'disconnect'") { continue }
+                if ($line -notmatch "'--claude',\s*\`$FakeCmd" -and $line -notmatch 'PATH\s*=\s*\$Empty;\s*USERPROFILE\s*=\s*\$Empty') {
+                    $problems.Add("smoke-mcp.ps1:$lineNumber may run a real Claude Code CLI (no fake claude.cmd, no empty PATH and profile)")
+                }
+            }
+        }
+        foreach ($crate in 'apps/mcp', 'crates/mcp-tools') {
+            $manifest = Join-Path $RepoRoot "$crate/Cargo.toml"
+            if (-not (Test-Path -LiteralPath $manifest)) { $problems.Add("$crate/Cargo.toml missing"); continue }
+            $section = ''
+            $lineNumber = 0
+            foreach ($line in Get-Content -LiteralPath $manifest) {
+                $lineNumber++
+                if ($line -match '^\s*\[(.+)\]\s*$') { $section = $Matches[1]; continue }
+                if ($section -notmatch '(^|\.)(build-)?dependencies$' -or $section -match 'dev-dependencies') { continue }
+                if ($line -match '^\s*(rusqlite|rag-store|rag-hub|rag-auth|rag-documents|rag-index|rag-search|reqwest|ureq|hyper|ort|candle-[a-z-]+|tch|llama[a-z0-9_-]*|fastembed|tokenizers|onnxruntime)\s*=') {
+                    $problems.Add("$crate ships $($Matches[1]) ($crate/Cargo.toml:$lineNumber)")
+                }
+            }
+            $crateSources = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot "$crate/src") -Recurse -File -Filter *.rs -ErrorAction SilentlyContinue)
+            if ($crateSources.Count -eq 0) { $problems.Add("$crate/src has no Rust source") }
+            foreach ($hit in ($crateSources | Select-String -Pattern '(?i)dangerous\(\)|NoCertificateVerification|danger_accept_invalid')) {
+                $problems.Add("TLS bypass in $crate source: $(Get-RelativePath $hit.Path):$($hit.LineNumber)")
+            }
+        }
+        $connect = Join-Path $RepoRoot 'apps/bridge/src/connect.rs'
+        if (-not (Test-Path -LiteralPath $connect)) { $problems.Add('apps/bridge/src/connect.rs missing') }
+        else {
+            # Code only (comments may explain why project scope is refused).
+            $code = (Get-Content -LiteralPath $connect | Where-Object { $_ -notmatch '^\s*//' }) -join "`n"
+            if ($code -notmatch '"--scope",\s*"local"') { $problems.Add('connect.rs never registers in local scope') }
+            if ($code -match '"--scope",\s*"(?!local")' -or $code -match '--scope\s+(project|user)\b' -or $code -match '"-s",\s*"(project|user)"') {
+                $problems.Add('connect.rs registers a scope other than local')
+            }
+        }
+        $checks.Add('ADR 0008, Claude Code user guide and smoke-mcp.ps1 present and harmless (fake claude.cmd or empty PATH for every CLI run); rag-mcp and mcp-tools ship no database, Hub library, model runtime or TLS bypass; Connect uses local scope only')
+    }
+
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
 }
 
@@ -602,7 +681,7 @@ Invoke-Step 'verifier-self-test' {
     $problems = [System.Collections.Generic.List[string]]::new()
 
     # 1. Unknown or not-yet-implemented gates are errors, never PASS.
-    foreach ($bad in 'L99', 'L06', 'L07', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L00') {
+    foreach ($bad in 'L99', 'L07', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L00') {
         $global:LASTEXITCODE = -999
         $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
         if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }

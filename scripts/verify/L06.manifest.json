@@ -1,0 +1,48 @@
+{
+  "gate": "L06",
+  "note": "Required tests added by L06 (rag-mcp.exe over rmcp stdio with three read-only tools, folders approved per binding, typed errors, deadline and cancellation, Connect/Disconnect with the Claude Code CLI, a device revoking its own binding). verify.ps1 also requires every test of the earlier gates' manifests (L01-L05). Renaming or removing one requires updating this manifest in the same change. The end-to-end run with the real binaries and a fake claude.cmd is scripts/smoke-mcp.ps1 -Transport stdio -Profile lab; Claude Code itself, an IDE on another machine and LAN05/06/10/11 (L06-T04) are not part of this manifest.",
+  "rust": {
+    "min_tests": 251,
+    "required": [
+      "rag_mcp_tools::tests::unknown_fields_and_wrong_types_are_refused",
+      "rag_mcp_tools::tests::search_checks_bounds_before_the_hub_is_asked",
+      "rag_mcp_tools::tests::chunk_paths_take_only_hub_tokens_and_encode_them",
+      "rag_mcp_tools::tests::a_small_search_reply_passes_unchanged",
+      "rag_mcp_tools::tests::an_oversized_search_reply_drops_whole_groups_from_the_end",
+      "rag_mcp_tools::tests::a_first_group_that_cannot_fit_gives_insufficient_evidence_not_half_a_group",
+      "rag_mcp_tools::tests::replies_for_another_project_or_chunk_are_discarded",
+      "rag_mcp_tools::tests::a_window_is_refused_whole_rather_than_cut",
+      "rag_mcp_tools::tests::every_error_is_typed_says_what_to_do_and_is_not_a_no_match",
+      "rag_mcp_tools::tests::the_schemas_refuse_extra_fields_and_name_the_bounds",
+      "rag_mcp::tests::only_a_binding_id_is_accepted",
+      "rag_mcp::tests::the_three_tools_are_listed_read_only_with_closed_schemas",
+      "mcp_hub::three_read_only_tools_answer_for_the_bound_project_only",
+      "mcp_hub::the_folder_and_binding_decide_before_any_handshake",
+      "mcp_hub::a_disconnected_folder_or_forgotten_binding_stops_the_next_call",
+      "mcp_hub::a_hub_certificate_this_machine_does_not_trust_is_a_typed_error",
+      "mcp_hub::a_silent_hub_hits_the_deadline_and_a_cancelled_call_frees_the_session",
+      "mcp_hub::stdout_carries_only_json_rpc",
+      "mcp_hub::k03_rule_cases_hold_through_stdio",
+      "mcp_hub::the_bridge_crate_graph_has_no_database_or_model",
+      "rag_bridge::store::tests::an_update_changes_only_what_it_touches_and_keeps_other_writers_roots",
+      "rag_bridge::store::tests::roots_cover_whole_components_only",
+      "rag_bridge::connect::tests::the_preview_changes_nothing_and_shows_scope_exe_and_binding",
+      "rag_bridge::connect::tests::connecting_twice_adds_once_and_touches_no_other_entry",
+      "rag_bridge::connect::tests::a_name_taken_by_another_server_is_never_overwritten",
+      "rag_bridge::connect::tests::only_a_cloud_channel_binding_is_connected_to_claude_code",
+      "rag_bridge::connect::tests::one_route_per_project_and_folder",
+      "rag_bridge::connect::tests::a_failed_add_takes_the_folder_back",
+      "rag_bridge::connect::tests::disconnect_removes_only_our_entry_and_revokes_with_the_last_folder",
+      "rag_bridge::connect::tests::disconnect_leaves_an_entry_it_did_not_make_and_keeps_the_binding_if_the_hub_is_away",
+      "rag_bridge::connect::tests::revocation_outcomes_are_read_from_the_bridge_failure",
+      "rag_bridge::connect::tests::the_cli_is_found_on_path_else_in_the_newest_extension",
+      "rag_bridge::connect::tests::entries_are_recognised_by_exe_and_binding_only",
+      "bridge_hub::connect_and_disconnect_release_folders_and_revoke_at_the_hub",
+      "devices_http::a_device_revokes_its_own_binding_and_nothing_else"
+    ]
+  },
+  "web": {
+    "min_tests": 74,
+    "required": []
+  }
+}
