@@ -42,7 +42,7 @@
     ]
   },
   "web": {
-    "min_tests": 74,
+    "min_tests": 77,
     "required": []
   }
 }

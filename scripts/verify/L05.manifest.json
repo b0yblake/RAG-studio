@@ -33,12 +33,15 @@
     ]
   },
   "web": {
-    "min_tests": 74,
+    "min_tests": 77,
     "required": [
       "Connections pairs a device: code once, Hub address, confirmation of the claiming device, then the device list",
       "Connections drops the code when it expires and offers a new one",
       "Connections explains a refused confirmation and shows the pairing closed",
       "Connections cancels an open pairing",
+      "Connections keeps a cancelled pairing ended when an earlier poll reply lands after Cancel",
+      "Connections keeps the end it saw first when a late reply names another end",
+      "Connections never brings the confirm button back when an earlier poll reply lands after Confirm",
       "Connections offers Claude cloud only when the project opened it, and never ChatGPT",
       "Connections shows why a code was refused and hands a lost session back",
       "Connections revokes one device and reloads the list",
