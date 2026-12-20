@@ -5,7 +5,9 @@
 //! DPAPI blob per binding under `secrets\`. Files are replaced atomically
 //! (write, flush, rename). A lock file serialises token renewal between
 //! processes, so two bridges never present the same refresh token (which
-//! the Hub would treat as theft and revoke the binding).
+//! the Hub would treat as theft and revoke the binding); another one
+//! serialises every change to `bindings.json`, so a renewal never drops the
+//! folders `connect` approved meanwhile.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -19,6 +21,7 @@ use crate::secrets;
 
 const BINDINGS_FILE: &str = "bindings.json";
 const SECRETS_DIR: &str = "secrets";
+const BINDINGS_LOCK: &str = "bindings.lock";
 const LOCK_WAIT: Duration = Duration::from_secs(20);
 /// A lock older than this was left by a process that died.
 const LOCK_STALE: Duration = Duration::from_secs(60);
@@ -42,6 +45,11 @@ pub struct BindingRecord {
     pub resolve: Option<String>,
     pub access_expires_at: String,
     pub refresh_expires_at: String,
+    /// Folders (canonical paths) the person approved for this binding with
+    /// `rag-bridge connect`: `rag-mcp` serves a host only from inside one
+    /// (L06-T01). Local to this machine; never sent to the Hub.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roots: Vec<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -171,12 +179,47 @@ impl Home {
         write_atomic(&self.dir.join(BINDINGS_FILE), &json)
     }
 
+    /// Reads, changes and writes `bindings.json` under its own lock, so two
+    /// processes (a renewal, `pair`, `connect`) never lose each other's
+    /// change.
+    fn modify<T>(
+        &self,
+        change: impl FnOnce(&mut Vec<BindingRecord>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        fs::create_dir_all(&self.dir)
+            .map_err(|error| format!("cannot create {}: {error}", self.dir.display()))?;
+        let _lock = acquire(
+            self.dir.join(BINDINGS_LOCK),
+            "another rag-bridge is writing the bindings; try again",
+        )?;
+        let mut all = self.load()?;
+        let out = change(&mut all)?;
+        self.save(&all)?;
+        Ok(out)
+    }
+
     /// Adds or replaces one record.
     pub fn upsert(&self, record: &BindingRecord) -> Result<(), String> {
-        let mut all = self.load()?;
-        all.retain(|b| b.binding_id != record.binding_id);
-        all.push(record.clone());
-        self.save(&all)
+        self.modify(|all| {
+            all.retain(|b| b.binding_id != record.binding_id);
+            all.push(record.clone());
+            Ok(())
+        })
+    }
+
+    /// Changes one stored record in place; `Ok(None)` when it is not stored
+    /// (any more). Fields the change leaves alone keep what is on disk.
+    pub fn update<T>(
+        &self,
+        binding_id: &str,
+        change: impl FnOnce(&mut BindingRecord) -> T,
+    ) -> Result<Option<T>, String> {
+        self.modify(|all| {
+            Ok(all
+                .iter_mut()
+                .find(|b| b.binding_id == binding_id)
+                .map(change))
+        })
     }
 
     pub fn write_secrets(&self, binding_id: &str, secrets: &Secrets) -> Result<(), String> {
@@ -215,13 +258,11 @@ impl Home {
     /// Forgets a binding on this machine (the Hub revokes from the Web).
     pub fn remove(&self, binding_id: &str) -> Result<bool, String> {
         let path = self.secret_path(binding_id)?;
-        let mut all = self.load()?;
-        let before = all.len();
-        all.retain(|b| b.binding_id != binding_id);
-        let known = all.len() != before;
-        if known {
-            self.save(&all)?;
-        }
+        let known = self.modify(|all| {
+            let before = all.len();
+            all.retain(|b| b.binding_id != binding_id);
+            Ok(all.len() != before)
+        })?;
         match fs::remove_file(&path) {
             Ok(()) => Ok(true),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(known),
@@ -236,32 +277,79 @@ impl Home {
         }
         fs::create_dir_all(self.secrets_dir())
             .map_err(|error| format!("cannot create the secrets folder: {error}"))?;
-        let path = self.secrets_dir().join(format!("{binding_id}.lock"));
-        let started = Instant::now();
-        loop {
-            match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(_) => return Ok(Lock { path }),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let stale = fs::metadata(&path)
-                        .and_then(|m| m.modified())
-                        .ok()
-                        .and_then(|at| at.elapsed().ok())
-                        .is_some_and(|age| age > LOCK_STALE);
-                    if stale {
-                        let _ = fs::remove_file(&path);
-                        continue;
-                    }
-                    if started.elapsed() > LOCK_WAIT {
-                        return Err(
-                            "another rag-bridge is renewing this credential; try again".into()
-                        );
-                    }
-                    std::thread::sleep(Duration::from_millis(50));
+        acquire(
+            self.secrets_dir().join(format!("{binding_id}.lock")),
+            "another rag-bridge is renewing this credential; try again",
+        )
+    }
+}
+
+/// Takes a lock file, waiting at most [`LOCK_WAIT`]; one left by a process
+/// that died is taken over after [`LOCK_STALE`].
+fn acquire(path: PathBuf, busy: &str) -> Result<Lock, String> {
+    let started = Instant::now();
+    loop {
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => return Ok(Lock { path }),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let stale = fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|at| at.elapsed().ok())
+                    .is_some_and(|age| age > LOCK_STALE);
+                if stale {
+                    let _ = fs::remove_file(&path);
+                    continue;
                 }
-                Err(error) => return Err(format!("cannot take the renewal lock: {error}")),
+                if started.elapsed() > LOCK_WAIT {
+                    return Err(busy.to_owned());
+                }
+                std::thread::sleep(Duration::from_millis(50));
             }
+            Err(error) => return Err(format!("cannot take the lock: {error}")),
         }
     }
+}
+
+// --------------------------------------------------------------- roots ----
+
+/// The canonical form of a folder, as stored in [`BindingRecord::roots`]:
+/// links and `..` resolved, without the `\\?\` prefix. The folder must
+/// exist.
+pub fn canonical_dir(dir: &Path) -> Result<String, String> {
+    let full = fs::canonicalize(dir)
+        .map_err(|error| format!("cannot open the folder {}: {error}", dir.display()))?;
+    if !full.is_dir() {
+        return Err(format!("{} is not a folder", dir.display()));
+    }
+    let text = full.to_string_lossy().into_owned();
+    Ok(if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(local) = text.strip_prefix(r"\\?\") {
+        local.to_owned()
+    } else {
+        text
+    })
+}
+
+/// Whether `dir` is `root` or inside it, both canonical (whole path
+/// components; case-insensitive on Windows).
+pub fn root_covers(root: &str, dir: &str) -> bool {
+    let parts = |path: &str| -> Vec<String> {
+        Path::new(path)
+            .components()
+            .map(|c| {
+                let text = c.as_os_str().to_string_lossy().into_owned();
+                if cfg!(windows) {
+                    text.to_lowercase()
+                } else {
+                    text
+                }
+            })
+            .collect()
+    };
+    let (root, dir) = (parts(root), parts(dir));
+    !root.is_empty() && dir.len() >= root.len() && dir[..root.len()] == root[..]
 }
 
 #[cfg(test)]
@@ -282,7 +370,67 @@ mod tests {
             resolve: None,
             access_expires_at: "2026-12-19T11:00:00Z".into(),
             refresh_expires_at: "2027-01-18T10:00:00Z".into(),
+            roots: Vec::new(),
         }
+    }
+
+    #[test]
+    fn an_update_changes_only_what_it_touches_and_keeps_other_writers_roots() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let home = Home::at(dir.path().to_path_buf());
+        home.upsert(&record()).expect("save");
+        // A session read the record before `connect` approved a folder...
+        let stale = home.load().expect("load").remove(0);
+        home.update(ID, |r| r.roots.push(r"D:\repo".into()))
+            .expect("approve");
+        // ...and renews afterwards: the folder must survive.
+        assert_eq!(
+            home.update(ID, |r| r.access_expires_at = "later".into())
+                .expect("renew"),
+            Some(())
+        );
+        let now = home.load().expect("load").remove(0);
+        assert_eq!(now.roots, vec![r"D:\repo".to_owned()]);
+        assert_eq!(now.access_expires_at, "later");
+        assert_ne!(now, stale);
+        assert_eq!(home.update("missing", |_| ()).expect("none"), None);
+        // An old bindings.json without `roots` still reads, and an empty
+        // list is not written.
+        let json =
+            String::from_utf8(fs::read(dir.path().join(BINDINGS_FILE)).expect("f")).expect("utf8");
+        assert!(json.contains("roots"));
+        home.update(ID, |r| r.roots.clear()).expect("clear");
+        let json =
+            String::from_utf8(fs::read(dir.path().join(BINDINGS_FILE)).expect("f")).expect("utf8");
+        assert!(!json.contains("roots"));
+        assert!(!dir.path().join(BINDINGS_LOCK).exists());
+    }
+
+    #[test]
+    fn roots_cover_whole_components_only() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let repo = dir.path().join("Repo");
+        fs::create_dir_all(repo.join("sub")).expect("mkdir");
+        fs::create_dir_all(dir.path().join("Repo2")).expect("mkdir");
+        let root = canonical_dir(&repo).expect("root");
+        assert!(!root.starts_with(r"\\?\"));
+        let inside = canonical_dir(&repo.join("sub").join("..").join("sub")).expect("sub");
+        assert!(root_covers(&root, &root));
+        assert!(root_covers(&root, &inside));
+        let sibling = canonical_dir(&dir.path().join("Repo2")).expect("sibling");
+        assert!(
+            !root_covers(&root, &sibling),
+            "prefix of a name is not a parent"
+        );
+        assert!(!root_covers(&inside, &root));
+        assert!(!root_covers("", &root));
+        if cfg!(windows) {
+            assert!(root_covers(&root.to_uppercase(), &inside));
+        }
+        assert!(canonical_dir(&dir.path().join("missing")).is_err());
+        let file = dir.path().join("f.txt");
+        fs::write(&file, b"x").expect("file");
+        assert!(canonical_dir(&file).is_err());
     }
 
     #[test]

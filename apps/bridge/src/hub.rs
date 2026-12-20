@@ -38,11 +38,14 @@ pub const PAIR_WAIT: Duration = Duration::from_secs(600);
 
 const CLAIM_PATH: &str = "/api/v1/pairings/claim";
 const TOKEN_PATH: &str = "/api/v1/device/token";
+const REVOKE_PATH: &str = "/api/v1/device/revoke";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Failure {
     pub exit: i32,
-    /// The Hub's error code, when it gave one.
+    /// The Hub's error code, when it gave one; for a failure without a
+    /// reply ([`EXIT_NETWORK`]), the bridge's own: `hub_unreachable`,
+    /// `connection_lost`, `tls_failed` or `bad_reply`.
     pub code: Option<String>,
     pub message: String,
 }
@@ -72,10 +75,18 @@ impl Failure {
         }
     }
 
+    /// No usable reply. The code is the bridge's own, so a caller can tell
+    /// an unreachable Hub from an untrusted certificate.
     fn network(error: &HttpError) -> Self {
+        let code = match error {
+            HttpError::Connect(_) => "hub_unreachable",
+            HttpError::Io(_) => "connection_lost",
+            HttpError::Tls(_) => "tls_failed",
+            HttpError::BadReply(_) => "bad_reply",
+        };
         Self {
             exit: EXIT_NETWORK,
-            code: None,
+            code: Some(code.to_owned()),
             message: error.to_string(),
         }
     }
@@ -361,6 +372,7 @@ pub fn pair(
         resolve: request.resolve.map(str::to_owned),
         access_expires_at: issued.access_expires_at,
         refresh_expires_at: issued.refresh_expires_at,
+        roots: Vec::new(),
     };
     home.write_secrets(&record.binding_id, &issued.secrets)
         .map_err(Failure::local)?;
@@ -512,6 +524,13 @@ impl<'a> Session<'a> {
         self.rotate(&current)
     }
 
+    /// Revokes this binding at the Hub with its own credential
+    /// (`disconnect`). Sending it again is harmless: the Hub then refuses
+    /// the credential as `credential_revoked`.
+    pub fn revoke(&mut self) -> Result<Value, Failure> {
+        self.read("POST", REVOKE_PATH, Some(b"{}"))
+    }
+
     /// Renews the credential now (the `renew` command).
     pub fn renew(&mut self) -> Result<(), Failure> {
         test_pause(RENEW_AT);
@@ -547,7 +566,18 @@ impl<'a> Session<'a> {
             .map_err(Failure::local)?;
         self.record.access_expires_at = issued.access_expires_at;
         self.record.refresh_expires_at = issued.refresh_expires_at;
-        self.home.upsert(&self.record).map_err(Failure::local)?;
+        // Only the expiry changes: approved roots written by `connect` since
+        // this session read the record are kept.
+        let (access, refresh) = (
+            self.record.access_expires_at.clone(),
+            self.record.refresh_expires_at.clone(),
+        );
+        self.home
+            .update(&self.record.binding_id, |stored| {
+                stored.access_expires_at = access;
+                stored.refresh_expires_at = refresh;
+            })
+            .map_err(Failure::local)?;
         Ok(issued.secrets.access_token)
     }
 }
@@ -626,6 +656,18 @@ mod tests {
             failure(409, "stale_snapshot").code.as_deref(),
             Some("stale_snapshot")
         );
+        for (error, code) in [
+            (HttpError::Connect("refused".into()), "hub_unreachable"),
+            (HttpError::Io("reset".into()), "connection_lost"),
+            (HttpError::Tls("unknown issuer".into()), "tls_failed"),
+            (HttpError::BadReply("x".into()), "bad_reply"),
+        ] {
+            let failure = Failure::network(&error);
+            assert_eq!(
+                (failure.exit, failure.code.as_deref()),
+                (EXIT_NETWORK, Some(code))
+            );
+        }
     }
 
     #[test]
