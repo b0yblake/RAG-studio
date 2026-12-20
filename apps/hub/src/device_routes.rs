@@ -875,6 +875,70 @@ pub(crate) async fn refresh_token(
     respond(&ctx, result)
 }
 
+#[derive(Serialize)]
+struct RevokedReply {
+    binding: RevokedBody,
+}
+
+#[derive(Serialize)]
+struct RevokedBody {
+    id: String,
+    status: &'static str,
+}
+
+/// `POST /device/revoke`: the device ends its own binding with its access
+/// token (`rag-bridge disconnect`, L06-T03). Only a device credential is
+/// accepted; a person revokes from the Web (`POST /bindings/{id}/revoke`).
+/// An expired access token answers `token_expired`, so the device renews
+/// and asks again; a revoked one answers `credential_revoked`.
+pub(crate) async fn revoke_self(
+    State(state): State<AppState>,
+    ctx: Ctx,
+    headers: HeaderMap,
+) -> Response {
+    let token = bearer(&headers).unwrap_or_default();
+    if token.is_empty() {
+        return ctx.error(
+            StatusCode::UNAUTHORIZED,
+            error_code::DEVICE_CREDENTIAL_REQUIRED,
+            "send this device's access token; a person revokes a device from the Web",
+        );
+    }
+    if let Some(refused) = refuse_cookie(&state, &ctx, &headers) {
+        return refused;
+    }
+    let result = async {
+        let session = match authenticate(&state, token).await? {
+            Ok(session) => session,
+            Err(code) => {
+                if code != "token_expired" {
+                    record_denial(&state, &ctx, None, "device.revoke", None, code).await;
+                }
+                return Err(Fail::Auth(AuthError::CredentialRejected(code)));
+            }
+        };
+        if let Err(retry_after_secs) = state.device_limiter().check(session.binding_id.clone()) {
+            return Ok(rate_limited(&ctx, retry_after_secs));
+        }
+        let binding_id = session.binding_id.clone();
+        let (request_id, fixed) = (ctx.request_id.clone(), state.test_clock());
+        write(&state, move |tx| {
+            let now = clock(tx, fixed)?;
+            devices::revoke_own(tx, &session, &now, Some(&request_id))
+        })
+        .await?;
+        Ok(Json(RevokedReply {
+            binding: RevokedBody {
+                id: binding_id,
+                status: "revoked",
+            },
+        })
+        .into_response())
+    }
+    .await;
+    respond(&ctx, result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

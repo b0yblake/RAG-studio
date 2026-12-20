@@ -1056,6 +1056,105 @@ fn revoking_one_device_leaves_the_others_working() {
 }
 
 #[test]
+fn a_device_revokes_its_own_binding_and_nothing_else() {
+    let t = team();
+    let addr = t.lab.addr;
+    let first = pair(addr, &t.editor_a, &t.p1, "internal", "Laptop B");
+    let second = pair(addr, &t.editor_a, &t.p1, "internal", "Desktop B");
+    let other = pair(addr, &t.reader_b, &t.p1, "internal", "Laptop C");
+    let revoke_self =
+        |token: Option<&str>| call(addr, "POST", "/api/v1/device/revoke", token, None);
+
+    // Only a device's own access token: not nothing, not a person's
+    // session, not both, not a refresh token or garbage.
+    assert_refused(
+        &revoke_self(None),
+        401,
+        "device_credential_required",
+        "no token",
+    );
+    let by_session = t.editor_a.request("POST", "/api/v1/device/revoke", None);
+    assert_refused(&by_session, 401, "device_credential_required", "session");
+    let both = t.editor_a.request_with(
+        "POST",
+        "/api/v1/device/revoke",
+        &[("Authorization", &format!("Bearer {}", first.access))],
+        None,
+    );
+    assert_refused(&both, 400, "ambiguous_credentials", "cookie and token");
+    assert_refused(
+        &revoke_self(Some(&first.refresh)),
+        401,
+        "invalid_credential",
+        "refresh token",
+    );
+    assert_refused(
+        &revoke_self(Some("rgd_a_nope")),
+        401,
+        "invalid_credential",
+        "garbage",
+    );
+    assert_eq!(
+        device_status(addr, &t.p1, &first).status,
+        200,
+        "still active"
+    );
+
+    // The first device revokes itself: its next request is refused, the
+    // person's other device and someone else's keep working.
+    let revoked = revoke_self(Some(&first.access));
+    assert_eq!(revoked.status, 200, "{}", revoked.body);
+    assert_eq!(
+        revoked.json()["binding"],
+        json!({"id": first.binding, "status": "revoked"})
+    );
+    assert_refused(
+        &device_status(addr, &t.p1, &first),
+        401,
+        "credential_revoked",
+        "after",
+    );
+    assert_refused(
+        &refresh(addr, &first.refresh),
+        401,
+        "credential_revoked",
+        "refresh",
+    );
+    assert_refused(
+        &revoke_self(Some(&first.access)),
+        401,
+        "credential_revoked",
+        "twice",
+    );
+    assert_eq!(device_status(addr, &t.p1, &second).status, 200);
+    assert_eq!(device_status(addr, &t.p1, &other).status, 200);
+
+    let listed = t.editor_a.request("GET", "/api/v1/bindings", None).json();
+    let status_of = |id: &str| {
+        listed["bindings"]
+            .as_array()
+            .expect("bindings")
+            .iter()
+            .find(|b| b["id"] == id)
+            .map(|b| b["status"].as_str().expect("status").to_owned())
+    };
+    assert_eq!(status_of(&first.binding).as_deref(), Some("revoked"));
+    assert_eq!(status_of(&second.binding).as_deref(), Some("active"));
+    assert_eq!(
+        t.lab.count(
+            "SELECT COUNT(*) FROM audit WHERE action = 'binding.revoke' AND result = 'ok' \
+             AND actor_kind = 'device'"
+        ),
+        1
+    );
+    assert_eq!(
+        t.lab
+            .count("SELECT COUNT(*) FROM bindings WHERE revoke_reason = 'revoked_by_device'"),
+        1
+    );
+}
+
+#[test]
 fn refresh_rotates_access_expires_and_a_reused_refresh_token_revokes() {
     let t = team();
     let addr = t.lab.addr;

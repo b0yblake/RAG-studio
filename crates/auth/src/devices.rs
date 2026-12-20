@@ -1278,6 +1278,31 @@ pub fn revoke_binding(
     }
 }
 
+/// Revokes the binding of an authenticated device at its own request
+/// (`rag-bridge disconnect` on that machine). Audited as the device. Other
+/// bindings of the same person are not touched.
+pub fn revoke_own(
+    tx: &Transaction<'_>,
+    session: &DeviceSession,
+    now: &str,
+    request_id: Option<&str>,
+) -> rusqlite::Result<()> {
+    revoke_tokens_and_binding(tx, &session.binding_id, "revoked_by_device", now)?;
+    audit::record_device(
+        tx,
+        &audit::Event {
+            request_id,
+            action: "binding.revoke",
+            project_id: Some(&session.project_id),
+            object_id: Some(&session.binding_id),
+            ..audit::Event::default()
+        },
+        &session.principal.user_id,
+        &session.binding_id,
+        Outcome::Ok,
+    )
+}
+
 // ------------------------------------------------------ channel policy ----
 
 /// Opens or closes cloud channels for a project (project admins). Each

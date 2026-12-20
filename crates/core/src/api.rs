@@ -55,6 +55,9 @@ pub const PAIRING_CLAIM_PATH: &str = "/api/v1/pairings/claim";
 pub const PAIRING_REDEEM_PATH: &str = "/api/v1/pairings/{pairing_id}/redeem";
 /// The device exchanges its refresh token (no session).
 pub const DEVICE_TOKEN_PATH: &str = "/api/v1/device/token";
+/// The device revokes its own binding with its access token, when the
+/// person disconnects it on that machine (L06-T03; no session).
+pub const DEVICE_REVOKE_PATH: &str = "/api/v1/device/revoke";
 pub const BINDINGS_PATH: &str = "/api/v1/bindings";
 pub const BINDING_REVOKE_PATH: &str = "/api/v1/bindings/{binding_id}/revoke";
 /// Cloud channels opened for a project (project admins change them).
@@ -104,6 +107,7 @@ pub const REGISTERED_ROUTES: &[&str] = &[
     PAIRING_CLAIM_PATH,
     PAIRING_REDEEM_PATH,
     DEVICE_TOKEN_PATH,
+    DEVICE_REVOKE_PATH,
     BINDINGS_PATH,
     BINDING_REVOKE_PATH,
     PROJECT_CHANNELS_PATH,
@@ -153,6 +157,8 @@ pub mod error_code {
     /// A request carried both a session cookie and a device credential
     /// (400).
     pub const AMBIGUOUS_CREDENTIALS: &str = "ambiguous_credentials";
+    /// The endpoint is for a device's own credential (401).
+    pub const DEVICE_CREDENTIAL_REQUIRED: &str = "device_credential_required";
 }
 
 pub mod readiness_reason {

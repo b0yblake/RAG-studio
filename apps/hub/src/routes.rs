@@ -74,6 +74,7 @@ fn device_routes() -> Router<AppState> {
         .route(api::PAIRING_CLAIM_PATH, post(dev::claim))
         .route(api::PAIRING_REDEEM_PATH, post(dev::redeem))
         .route(api::DEVICE_TOKEN_PATH, post(dev::refresh_token))
+        .route(api::DEVICE_REVOKE_PATH, post(dev::revoke_self))
 }
 
 /// Document routes accept larger bodies than the 64 KiB default.
