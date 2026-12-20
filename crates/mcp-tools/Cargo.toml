@@ -1,0 +1,16 @@
+[package]
+name = "rag-mcp-tools"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "The three read-only MCP tools of RAG Studio: arguments, limits, REST paths and typed results. No network, no database."
+
+[lints]
+workspace = true
+
+[dependencies]
+schemars = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
