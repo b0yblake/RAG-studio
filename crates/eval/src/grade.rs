@@ -92,7 +92,7 @@ impl Reasons {
 }
 
 /// A quoted piece of a document: a search hit or a `get_chunk` window.
-struct Evidence {
+pub(crate) struct Evidence {
     doc_id: String,
     revision: String,
     lines: [usize; 2],
@@ -108,7 +108,7 @@ fn line(value: &Value, field: &str) -> Option<usize> {
     usize::try_from(value.get("locator")?.get(field)?.as_u64()?).ok()
 }
 
-fn evidence(value: &Value, text_field: &str) -> Option<Evidence> {
+pub(crate) fn evidence(value: &Value, text_field: &str) -> Option<Evidence> {
     Some(Evidence {
         doc_id: value.get("doc_id")?.as_str()?.to_owned(),
         revision: value.get("revision")?.as_str()?.to_owned(),
@@ -129,7 +129,12 @@ fn has_code(text: &str, code: &str) -> bool {
     })
 }
 
-fn satisfies(mapping: &Mapping, group: &Group, item: &Evidence, check_lines: bool) -> bool {
+pub(crate) fn satisfies(
+    mapping: &Mapping,
+    group: &Group,
+    item: &Evidence,
+    check_lines: bool,
+) -> bool {
     let placed = group.accept.iter().any(|accept| {
         mapping.get(&accept.src).is_some_and(|placed| {
             placed.doc_id == item.doc_id
@@ -159,7 +164,7 @@ fn in_effect(manifest: &Manifest, case: &Case, src: &str, as_of: &str) -> bool {
     let inside = source.state == "published"
         && source.effective_from.as_str() <= as_of
         && source.effective_to.as_deref().is_none_or(|to| as_of < to);
-    let replaced = case.store.iter().any(|other| {
+    let replaced = manifest.store_of(case).into_iter().any(|other| {
         manifest.sources.get(other).is_some_and(|o| {
             o.state == "published"
                 && o.effective_from.as_str() <= as_of
@@ -208,7 +213,7 @@ fn mentions(all: &[String], manifest: &Manifest, mapping: &Mapping, src: &str) -
     })
 }
 
-fn hits(value: Option<&Value>) -> &[Value] {
+pub(crate) fn hits(value: Option<&Value>) -> &[Value] {
     value
         .and_then(|v| v.get("hits"))
         .and_then(Value::as_array)

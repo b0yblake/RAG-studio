@@ -22,6 +22,11 @@ pub struct Manifest {
     #[serde(default)]
     pub notes: Vec<String>,
     pub cloud_approval: String,
+    /// Every case runs over one store holding all `sources`, as one project
+    /// would (the 60-case set, eval-spec §8); `cases[].store` is then empty.
+    /// Absent or false: each case has its own store (the 12 seed cases).
+    #[serde(default)]
+    pub shared_store: bool,
     pub defaults: Defaults,
     pub sources: BTreeMap<String, Source>,
     pub cases: Vec<Case>,
@@ -186,6 +191,9 @@ impl Manifest {
         }
         let mut probes = BTreeSet::new();
         for case in &self.cases {
+            if self.shared_store && !case.store.is_empty() {
+                return Err(format!("{}: a shared store has no case store", case.id));
+            }
             for src in &case.store {
                 known(src, &case.id)?;
             }
@@ -213,7 +221,7 @@ impl Manifest {
                     }
                     for accept in &group.accept {
                         known(&accept.src, at)?;
-                        if !case.store.contains(&accept.src) {
+                        if !self.shared_store && !case.store.contains(&accept.src) {
                             return Err(format!("{at}: {} not in the case store", accept.src));
                         }
                         if accept.lines[0] == 0 || accept.lines[0] > accept.lines[1] {
@@ -230,6 +238,15 @@ impl Manifest {
             }
         }
         Ok(())
+    }
+
+    /// The sources loaded for `case`: all of them in a shared store.
+    pub fn store_of<'a>(&'a self, case: &'a Case) -> Vec<&'a str> {
+        if self.shared_store {
+            self.sources.keys().map(String::as_str).collect()
+        } else {
+            case.store.iter().map(String::as_str).collect()
+        }
     }
 
     /// Every probe with its case, in manifest order.

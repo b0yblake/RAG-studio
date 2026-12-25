@@ -12,6 +12,11 @@
   and forbidden leak strings really occur in the forbidden source.
   Prints the SHA-256 of the manifest bytes so a run can record the frozen test-set hash.
 
+  A manifest with "shared_store": true is the project's own 60-case set (eval-spec section 8):
+  every case runs over all sources, quotas are 9 cases per group (code, paraphrase, vi_en,
+  multi_condition, no_evidence) for the dev split, families must not reuse the 12 seed cases'
+  families, and the summary table is docs/quality/dev-cases.md.
+
   It does not run retrieval and does not grade results; the grader is built in L03.
   Exit code: 0 = consistent, 1 = at least one problem, 2 = file missing or not valid JSON.
   ASCII-only so that Windows PowerShell 5.1 and PowerShell 7 parse it identically.
@@ -30,7 +35,7 @@ Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 if (-not $Manifest) { $Manifest = Join-Path $root 'docs\quality\seed-manifest.json' }
-if (-not $Spec) { $Spec = Join-Path $root 'docs\quality\eval-spec.md' }
+$seedPath = Join-Path $root 'docs\quality\seed-manifest.json'
 
 $script:problems = New-Object System.Collections.Generic.List[string]
 $script:checks = 0
@@ -79,6 +84,10 @@ $sources = Get-Prop $m 'sources'
 $srcNames = @()
 if ($sources) { $srcNames = @($sources.PSObject.Properties | ForEach-Object { $_.Name }) }
 $cases = @(Get-Prop $m 'cases' @())
+$shared = ((Get-Prop $m 'shared_store' $false) -eq $true)
+if (-not $Spec) {
+    if ($shared) { $Spec = Join-Path $root 'docs\quality\dev-cases.md' } else { $Spec = Join-Path $root 'docs\quality\eval-spec.md' }
+}
 
 $channels = @('internal', 'claude_cloud', 'chatgpt')
 $statuses = @('ok', 'no_match', 'conflict', 'insufficient_evidence')
@@ -121,12 +130,18 @@ function Test-Eligible([string]$name, [string[]]$store, [datetime]$asOf, [string
 
 # ---- cases
 $ids = @($cases | ForEach-Object { $_.id })
-Assert ($cases.Count -eq 12) "12 cases (found $($cases.Count))"
 Assert (@($ids | Sort-Object -Unique).Count -eq $ids.Count) 'case ids unique'
-$expectIds = @(1..12 | ForEach-Object { 'R{0:D2}' -f $_ })
-Assert ((@(Compare-Object $expectIds $ids)).Count -eq 0) 'case ids are R01..R12'
-
-$quota = @{ multi_source = 4; code_near_duplicate = 2; vi_diacritics = 1; vi_no_diacritics = 1; no_evidence = 2; cross_file_supersede = 1; wrong_channel = 1 }
+if ($shared) {
+    $split = [string](Get-Prop $m 'split' '')
+    Assert ($split -eq 'dev') "shared store manifest is the dev split (found '$split'); the holdout stays outside the repository"
+    Assert ($cases.Count -eq 45) "45 dev cases (found $($cases.Count))"
+    $quota = @{ code = 9; paraphrase = 9; vi_en = 9; multi_condition = 9; no_evidence = 9 }
+} else {
+    Assert ($cases.Count -eq 12) "12 cases (found $($cases.Count))"
+    $expectIds = @(1..12 | ForEach-Object { 'R{0:D2}' -f $_ })
+    Assert ((@(Compare-Object $expectIds $ids)).Count -eq 0) 'case ids are R01..R12'
+    $quota = @{ multi_source = 4; code_near_duplicate = 2; vi_diacritics = 1; vi_no_diacritics = 1; no_evidence = 2; cross_file_supersede = 1; wrong_channel = 1 }
+}
 foreach ($cat in $quota.Keys) {
     $n = @($cases | Where-Object { $_.category -eq $cat }).Count
     Assert ($n -eq $quota[$cat]) "category $cat = $n (expect $($quota[$cat]))"
@@ -137,8 +152,14 @@ $probeCount = 0
 foreach ($c in $cases) {
     $cid = $c.id
     Assert ([string](Get-Prop $c 'request' '') -ne '') "$cid request"
-    Assert ([string](Get-Prop $c 'family' '') -match '^FAM-[A-Z]+$') "$cid family"
+    $famPattern = '^FAM-[A-Z]+$'
+    if ($shared) { $famPattern = '^FAM-[A-Z]+(-[A-Z]+)*$' }
+    Assert ([string](Get-Prop $c 'family' '') -match $famPattern) "$cid family"
     $store = @(Get-Prop $c 'store' @())
+    if ($shared) {
+        Assert ($store.Count -eq 0) "$cid has no own store in a shared store manifest"
+        $store = $srcNames
+    }
     Assert ($store.Count -gt 0) "$cid store not empty"
     foreach ($s in $store) { Assert ($srcNames -contains $s) "$cid store source $s defined" }
     Assert (@(Get-Prop $c 'answer_rules' @()).Count -gt 0) "$cid answer_rules"
@@ -162,7 +183,11 @@ foreach ($c in $cases) {
         $groups = @(Get-Prop $p 'groups' @())
         $rank = Get-Prop $p 'rank'
         $forbidden = @(Get-Prop $p 'forbidden' @() | ForEach-Object { $_.src })
-        if ($c.category -eq 'multi_source') {
+        if ($c.category -eq 'multi_condition') {
+            Assert ($groups.Count -ge 2 -and $groups.Count -le 3 -and $budget -eq 'multi') "$probeId multi-condition has 2-3 groups (fits k=3) and multi budget"
+            $gsrc = @($groups | ForEach-Object { @(Get-Prop $_ 'accept' @()) | ForEach-Object { $_.src } } | Sort-Object -Unique)
+            Assert ($gsrc.Count -eq $groups.Count) "$probeId each group has its own source (no two groups in one excerpt)"
+        } elseif ($c.category -eq 'multi_source') {
             Assert ($groups.Count -ge 2 -and $budget -eq 'multi') "$probeId multi-source has >=2 groups and multi budget"
             if ($groups.Count -ge 2 -and @(Get-Prop $groups[0] 'accept' @()).Count -gt 0 -and @(Get-Prop $groups[1] 'accept' @()).Count -gt 0) {
                 $a = $groups[0].accept[0].src; $b = $groups[1].accept[0].src
@@ -228,6 +253,15 @@ foreach ($c in $cases) {
 
 # ---- families and spec cross-reference
 $fams = @($cases | ForEach-Object { $_.family } | Sort-Object -Unique)
+if ($shared) {
+    if (Test-Path -LiteralPath $seedPath -PathType Leaf) {
+        $seed = [System.IO.File]::ReadAllText($seedPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        $seedFams = @($seed.cases | ForEach-Object { $_.family } | Sort-Object -Unique)
+        foreach ($fam in $fams) { Assert ($seedFams -notcontains $fam) "family $fam is not a seed family" }
+    } else {
+        Assert $false "seed manifest present ($seedPath)"
+    }
+}
 if (Test-Path -LiteralPath $Spec -PathType Leaf) {
     $specText = [System.IO.File]::ReadAllText((Resolve-Path -LiteralPath $Spec).Path, [System.Text.Encoding]::UTF8)
     foreach ($id in $ids) { Assert ($specText -match ('\| ' + $id + ' \|')) "eval-spec.md has a table row for $id" }
