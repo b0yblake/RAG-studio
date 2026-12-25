@@ -77,7 +77,10 @@ fn fresh_store_creates_schema_in_wal_with_foreign_keys() {
         "snapshots",
         "tokens",
         "users",
-        "vectors",
+        "embedding_models",
+        "rerankers",
+        "embeddings",
+        "chunk_embeddings",
     ] {
         assert!(
             tables.iter().any(|t| t == expected),

@@ -32,6 +32,16 @@ pub static MIGRATIONS: &[Migration] = &[
         name: "devices",
         sql: include_str!("../migrations/0004_devices.sql"),
     },
+    Migration {
+        version: 5,
+        name: "embeddings",
+        sql: include_str!("../migrations/0005_embeddings.sql"),
+    },
+    Migration {
+        version: 6,
+        name: "rerankers",
+        sql: include_str!("../migrations/0006_rerankers.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {
