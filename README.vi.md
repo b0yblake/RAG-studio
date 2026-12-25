@@ -20,11 +20,11 @@
 </div>
 
 > [!IMPORTANT]
-> **Đang phát triển, chưa có bản cài đặt và chưa đạt MVP.** Trạng thái ngày 2026-12-20.
+> **Đang phát triển, chưa có bản cài đặt và chưa đạt MVP.** Trạng thái ngày 2026-12-25.
 >
 > - ✅ **Đã đạt cổng ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** môi trường Windows, Hub Rust và giao diện Web dùng chung, HTTPS với người dùng và phân quyền, tài liệu có phiên bản (nháp, công bố, rút lại) và tìm kiếm BM25. Tiêu chí [K02](PLAN.md#k02) và [K03](PLAN.md#k03) đạt ở mức tìm theo từ khóa.
-> - 🧪 **Đã code, chờ thử trên máy thật ([L04](PLAN.md#l04)–[L06](PLAN.md#l06)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách và Claude Code thật trên máy B.
-> - ⏳ **Tiếp theo:** embedding và tìm kiếm hybrid ([L07](PLAN.md#l07)), rồi tái sử dụng chỉ mục và giới hạn dữ liệu gửi cho AI ([L08](PLAN.md#l08)) để đạt MVP LAN. Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
+> - 🧪 **Đã code, chờ thử trên máy thật ([L04](PLAN.md#l04)–[L07](PLAN.md#l07)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code, embedding và tìm kiếm hybrid có xếp hạng lại chạy trên Hub. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách và Claude Code thật trên máy B.
+> - ⏳ **Tiếp theo:** tái sử dụng chỉ mục và giới hạn dữ liệu gửi cho AI ([L08](PLAN.md#l08)) để đạt MVP LAN. Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -63,23 +63,19 @@ Ba máy, ba vai trò:
 
 Trong kiến trúc [Retrieval-Augmented Generation](https://arxiv.org/abs/2005.11401), khâu truy xuất cung cấp căn cứ cho khâu sinh câu trả lời. **RAG Studio đảm nhiệm việc quản lý và truy xuất. Người dùng hỏi và nhận câu trả lời ngay trong ứng dụng AI.**
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor A as Người biên tập (A)
-    participant H as Hub (H)
-    participant AI as Claude Code / ChatGPT
-    actor B as Đồng nghiệp (B)
-    A->>H: Công bố v2 của quy định thanh toán
-    H->>H: Chỉ lập chỉ mục lại các đoạn thay đổi
-    B->>AI: Idempotency-Key được giữ bao lâu?
-    AI->>H: search_knowledge (chỉ đọc)
-    H->>H: Kiểm người dùng, kênh, project và phiên bản
-    H-->>AI: Tối đa 3 trích đoạn + phiên bản + dòng
-    AI-->>B: Trả lời kèm trích dẫn
-```
+### Toàn cảnh hệ thống
+
+Ba máy, một Hub. Nét liền là phần đã có code, nét đứt là kế hoạch: ChatGPT ở [L09](PLAN.md#l09).
+
+![Máy A và máy B gọi một Hub trong LAN qua HTTPS. Hub kiểm quyền ở một cổng chung, giữ tài liệu và chỉ mục trong SQLite. Embedding và reranker chạy trong Hub. ChatGPT Web là kế hoạch.](docs/assets/diagrams/system.vi.png)
+
+### Từ công bố đến câu trả lời
+
+![Người biên tập công bố bản mới. Đồng nghiệp hỏi Claude Code, công cụ chỉ đọc lấy tối đa 3 trích đoạn từ Hub, AI trả lời kèm trích dẫn.](docs/assets/diagrams/ask.vi.png)
 
 ### Khi một người sửa tài liệu
+
+![Nháp thành job queued, indexing, validating rồi published. Từ validating, job có thể kết thúc ở conflict, cancelled hoặc failed; conflict mở lại nháp.](docs/assets/diagrams/publish.vi.png)
 
 1. **Công bố bản chuẩn.** Nháp vẫn chỉ dành cho người có quyền biên tập. Nếu tệp mới thay quy định 24 giờ bằng 48 giờ, quan hệ `supersedes` xác định quy định nào có hiệu lực tại thời điểm tra cứu.
 2. **Giữ ngữ cảnh, bảo toàn nguyên văn.** Hub chia theo đề mục hoặc ký hiệu trong mã nguồn. Nội dung dùng để tìm có thêm đường dẫn mục. Phần trích dẫn giữ nguyên câu gốc và vị trí. Cách làm này vận dụng ý tưởng [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) bằng cấu trúc tài liệu sẵn có.
@@ -87,8 +83,10 @@ sequenceDiagram
 
 ### Khi một người khác hỏi AI
 
+![Hub xác định phạm vi được đọc và quy định hiệu lực trước, rồi mới tìm bằng BM25 và vector, gộp và xếp hạng lại, gom ngoại lệ và kiểm lại quyền trước khi trả.](docs/assets/diagrams/retrieval.vi.png)
+
 1. **Xác định phạm vi trước.** Hub lọc theo người, project, tài liệu, kênh AI và bản có hiệu lực *trước khi* xếp hạng. Một bản mới bị giới hạn quyền không khiến bản cũ tự có hiệu lực trở lại.
-2. **Tìm bằng hai cách.** BM25 ưu tiên từ khóa và mã hiếm như `PAY-409`. Vector giúp tìm khi người dùng diễn đạt khác tài liệu. [Reciprocal Rank Fusion](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/) gộp hai danh sách theo thứ hạng. Chỉ bật mô hình xếp hạng lại nếu vượt [phép so sánh ở L13](PLAN.md#l13).
+2. **Tìm bằng hai cách.** BM25 ưu tiên từ khóa và mã hiếm như `PAY-409`. Vector giúp tìm khi người dùng diễn đạt khác tài liệu. [Reciprocal Rank Fusion](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/) gộp hai danh sách theo thứ hạng, rồi reranker chấm lại 10 đoạn đầu ([kết quả đo](#hybrid)). Khi chưa có model, Hub chỉ tìm bằng từ khóa. Khi reranker không kịp trả lời, Hub giữ thứ tự RRF và kèm cảnh báo.
 3. **Trả nguồn có thể kiểm chứng.** Hub giữ quy tắc và ngoại lệ bắt buộc đi cùng nhau, kiểm lại quyền trước khi gửi. Nếu cả nhóm vượt ngân sách, công cụ báo thiếu căn cứ. Khi một ngoại lệ bị cấm, Hub ẩn cả nhóm và không tiết lộ tài liệu bị cấm.
 
 | Công cụ MCP (có từ L06) | Khi AI cần gọi |
@@ -98,27 +96,23 @@ sequenceDiagram
 | `index_status` | Kiểm tra độ mới của chỉ mục hoặc chẩn đoán tình trạng kết nối. |
 
 <details>
-<summary><b>Sơ đồ kiến trúc đầy đủ</b></summary>
+<summary><b>Sơ đồ chi tiết: ghép thiết bị, crate Rust, mô hình dữ liệu</b></summary>
 
-```mermaid
-flowchart TB
-    A["📝 Máy A · Web hoặc Tauri"] -->|Duyệt và công bố| D
-    B["💬 Máy B · Claude Code hoặc ChatGPT"] -->|Gọi công cụ chỉ đọc| P
-    subgraph HUB["🖥️ Hub Rust · Windows Service trong LAN"]
-        D["Tài liệu theo project và phiên bản"] --> I["Chia đoạn và cập nhật chỉ mục"]
-        P["Kiểm tra người dùng, kênh và hiệu lực"]
-        I --> T["SQLite FTS5 · BM25"]
-        I --> V["Vector · ONNX"]
-        P --> T
-        P --> V
-        T --> R["Gộp thứ hạng bằng RRF"]
-        V --> R
-        R --> E["Bổ sung ngoại lệ, kiểm lại quyền và giới hạn dữ liệu"]
-    end
-    E -->|Trích đoạn, phiên bản và vị trí nguồn| B2["💬 Máy B · AI trả lời kèm trích dẫn"]
-```
+**Ghép thiết bị và thu hồi.** Mã ghép không đủ để lấy quyền: máy B còn phải giữ bí mật riêng và người dùng phải xác nhận trên Web.
+
+![Người dùng xin mã, máy B nhận mã, người dùng xác nhận, máy B đổi lấy token chỉ đọc. Sau khi thu hồi, lượt gọi kế tiếp bị từ chối.](docs/assets/diagrams/pairing.vi.png)
+
+**Các crate Rust.** Máy khách không chứa code Hub, cơ sở dữ liệu hay model.
+
+![Hub gồm rag-hub, models, documents, search, auth, index, store và core. Client gồm rag-mcp, rag-bridge và rag-mcp-tools, chỉ nối với Hub qua HTTPS.](docs/assets/diagrams/crates.vi.png)
+
+**Mô hình dữ liệu.** Mỗi lượt tìm chỉ đọc snapshot đang hiệu lực.
+
+![Project có tài liệu và snapshot. Mỗi mục snapshot nối một tài liệu với một phiên bản và một bộ đoạn; bộ đoạn chứa các đoạn và chỉ mục FTS5.](docs/assets/diagrams/data.vi.png)
 
 Chi tiết: [kiến trúc](PLAN.md#arch) · [hợp đồng máy khách](PLAN.md#api) · [điều kiện từng kênh AI](PLAN.md#clients)
+
+Sơ đồ vẽ theo [diagram-design](https://github.com/cathrynlavery/diagram-design). Sửa nội dung trong [docs/diagrams/build.py](docs/diagrams/build.py) rồi chạy `python docs/diagrams/build.py --png`.
 
 </details>
 
@@ -163,6 +157,22 @@ Bộ lọc chọn 15 trong 23 đoạn giả lập theo dự án, vai trò, kênh
 
 > [!NOTE]
 > Các số trên tính theo mảng kết quả JSON UTF-8 trong bộ nhớ, trước khi đóng gói MCP. Nếu chỉ gửi cả kho mẫu **một lần**, kích thước là 2.884 byte. Mức giảm 91,03% chỉ áp dụng cho đối chứng lặp lại cả kho 12 lần. Chưa đo token, hóa đơn API, bộ nhớ đệm của AI hay độ trễ qua mạng.
+
+<a id="hybrid"></a>
+
+### Tìm kiếm hybrid trên Hub: 45 câu phát triển
+
+Phép đo thứ hai, độc lập với phép thử FTS5 ở trên. 36 câu có đáp án và 9 câu phải từ chối, trên kho giả lập, chạy bằng model thật và đúng đường tìm của Hub Rust.
+
+| Chế độ | Hit@5 | MRR@5 | Complete@3, câu nhiều điều kiện | Từ chối đúng |
+|---|---:|---:|---:|---:|
+| Từ khóa (BM25) | 24/36 | 0,639 | 7/9 | 7/9 |
+| Vector | 24/36 | 0,667 | 8/9 | 8/9 |
+| Hybrid, chỉ RRF | 26/36 | 0,708 | 8/9 | 7/9 |
+| **Hybrid có reranker** | **34/36** | **0,944** | **9/9** | **9/9** |
+| Mục tiêu [K05](PLAN.md#k05) | ≥ 33/36 | ≥ 0,75 | ≥ 8/9 | 9/9 |
+
+MRR@5 cho biết nguồn đúng đầu tiên thường đứng cao tới đâu. Ngưỡng được chọn khi đã xem 45 câu này, và mới đo trên một máy. Con số độc lập phải chờ 15 câu giữ riêng ở L16. [Báo cáo đầy đủ](docs/quality/reports/l07-t04-k05.md)
 
 <a id="run"></a>
 
@@ -210,13 +220,13 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 
 ## 🗺️ Lộ trình
 
-17 phase chính (L00–L16) chia thành 5 mốc. Bốn nhánh mở rộng E01–E04 chỉ làm khi được chọn. Trạng thái ngày 2026-12-20 · [tiến độ thực tế](docs/implementation/STATUS.md). 🧪 nghĩa là đã code và qua kiểm thử tự động trên một máy, cổng còn chờ bằng chứng trên máy thật.
+17 phase chính (L00–L16) chia thành 5 mốc. Bốn nhánh mở rộng E01–E04 chỉ làm khi được chọn. Trạng thái ngày 2026-12-25 · [tiến độ thực tế](docs/implementation/STATUS.md). 🧪 nghĩa là đã code và qua kiểm thử tự động trên một máy, cổng còn chờ bằng chứng trên máy thật.
 
 | Mốc | Kết quả phải thấy trên máy khác | Phase | Trạng thái |
 |---|---|---|---|
 | **M1** | Hai máy xem, sửa và xuất bản qua trình duyệt với phân quyền. | L00–L04 | 🧪 L00–L03 ✅ · L04 chờ thử hai máy |
 | **M2** | Claude Code trên máy B dùng MCP stdio để lấy bản vừa công bố. | L05–L06 | 🧪 Chờ thử Claude Code trên máy B |
-| **M3 · MVP LAN** | Hub tái dùng chỉ mục. B mở phiên Claude Code mới, lấy đúng nguồn trong ngân sách. Đo riêng khi ngắt WAN. | L07–L08 | ⏳ Làm tiếp theo |
+| **M3 · MVP LAN** | Hub tái dùng chỉ mục. B mở phiên Claude Code mới, lấy đúng nguồn trong ngân sách. Đo riêng khi ngắt WAN. | L07–L08 | 🧪 L07 chờ thử trên máy thật · L08 làm tiếp theo |
 | **M4** | MCP HTTP, kiểm thử ChatGPT theo quyền, Tauri client, đồng bộ có duyệt và đo nhiều người. | L09–L13 | ⏳ Kế hoạch |
 | **M5 · Phát hành nội bộ** | Bộ cài, restore và pilot thực tế đạt cổng nghiệm thu. | L14–L16 | ⏳ Kế hoạch |
 
@@ -232,7 +242,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 | [L04](PLAN.md#l04) | Hai máy cùng đọc và sửa qua Web | 🧪 Chờ thử trên máy thật |
 | [L05](PLAN.md#l05) | Cấp quyền đọc cho thiết bị AI | 🧪 Chờ thử trên máy thật |
 | [L06](PLAN.md#l06) | Kết nối AI trên máy B qua MCP stdio | 🧪 Chờ thử trên máy thật |
-| [L07](PLAN.md#l07) | Embedding và tìm kiếm hybrid tập trung | ⏳ |
+| [L07](PLAN.md#l07) | Embedding và tìm kiếm hybrid tập trung | 🧪 Chờ thử trên máy thật |
 | [L08](PLAN.md#l08) | Tái sử dụng chỉ mục và giới hạn ngữ cảnh AI | ⏳ |
 | [L09](PLAN.md#l09) | MCP qua HTTPS và kết nối ChatGPT Web | ⏳ |
 | [L10](PLAN.md#l10) | Ứng dụng Windows cho máy khách | ⏳ |
@@ -253,7 +263,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 
 ## 🎯 Mục tiêu cho bản thử nghiệm nội bộ
 
-Các mốc dưới đây **chưa được kiểm chứng trên ứng dụng Rust**. Bộ 60 câu gồm 45 câu phát triển và 15 câu giữ riêng tới L16. Bộ này độc lập với phép thử FTS5 ở trên.
+Phần 45 câu phát triển của hai hàng đầu [đã đạt trên Hub Rust](#hybrid), đo trên một máy. Các mốc còn lại **chưa được kiểm chứng**. Bộ 60 câu gồm 45 câu phát triển và 15 câu giữ riêng tới L16. Bộ này độc lập với phép thử FTS5 ở trên.
 
 | Phạm vi | Điều kiện cần chứng minh |
 |---|---|
@@ -321,6 +331,8 @@ Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04
 | [CLAUDE.md](CLAUDE.md) | Quy tắc làm việc cho Claude Code | Tiếng Việt |
 | [ADR 0001](docs/adr/0001-lan.md) | Quyết định: một Hub trong LAN, máy khách không giữ kho, AI chỉ đọc | Tiếng Việt |
 | [eval-spec.md](docs/quality/eval-spec.md) | Đặc tả đánh giá truy xuất và các ca mẫu (K01) | Tiếng Việt |
+| [Báo cáo K05](docs/quality/reports/l07-t04-k05.md) | Kết quả đo tìm kiếm hybrid trên 45 câu phát triển và cách chạy lại | Tiếng Việt |
+| [docs/diagrams](docs/diagrams/) | Nguồn của 7 sơ đồ kiến trúc, dạng HTML mở được trong trình duyệt | Việt · Anh · Trung |
 | [benchmarks/fts5](benchmarks/fts5/) | Phép thử FTS5 chạy được, dữ liệu và kết quả | Python · JSON |
 
 ---

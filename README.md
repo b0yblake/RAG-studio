@@ -20,11 +20,11 @@
 </div>
 
 > [!IMPORTANT]
-> **Early development. Nothing to install yet, and not at MVP.** Status as of 2026-12-20.
+> **Early development. Nothing to install yet, and not at MVP.** Status as of 2026-12-25.
 >
 > - ✅ **Gates passed ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** the Windows environment, the Rust Hub and shared web UI, HTTPS with users and permissions, versioned documents (draft, publish, withdraw) and BM25 search. Criteria [K02](PLAN.md#k02) and [K03](PLAN.md#k03) pass at the keyword-search level.
-> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L06](PLAN.md#l06)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, and `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
-> - ⏳ **Next:** embeddings and hybrid search ([L07](PLAN.md#l07)), then index reuse and limits on the data sent to the AI ([L08](PLAN.md#l08)) to reach the LAN MVP. See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
+> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L07](PLAN.md#l07)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio, and embeddings with reranked hybrid search on the Hub. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
+> - ⏳ **Next:** index reuse and limits on the data sent to the AI ([L08](PLAN.md#l08)) to reach the LAN MVP. See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -63,23 +63,19 @@ Three machines, three roles:
 
 In a [Retrieval-Augmented Generation](https://arxiv.org/abs/2005.11401) system, retrieval supplies the evidence and generation writes the answer. **RAG Studio handles management and retrieval. You ask, and get your answer, inside your AI app.**
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor A as Editor (A)
-    participant H as Hub (H)
-    participant AI as Claude Code / ChatGPT
-    actor B as Teammate (B)
-    A->>H: Publish v2 of the payment rule
-    H->>H: Re-index only the changed chunks
-    B->>AI: How long is an Idempotency-Key kept?
-    AI->>H: search_knowledge (read-only)
-    H->>H: Check user, channel, project and version
-    H-->>AI: Up to 3 excerpts + version + line
-    AI-->>B: Answer with citations
-```
+### The whole system
+
+Three machines, one Hub. Solid lines are built. Dashed lines are planned: ChatGPT in [L09](PLAN.md#l09).
+
+![Machines A and B call one Hub in the LAN over HTTPS. The Hub checks access at a single entry point and keeps documents and index in SQLite. Embeddings and the reranker run inside the Hub. ChatGPT Web is planned.](docs/assets/diagrams/system.en.png)
+
+### From publishing to an answer
+
+![An editor publishes a new version. A teammate asks Claude Code, a read-only tool fetches up to 3 excerpts from the Hub, and the AI answers with a citation.](docs/assets/diagrams/ask.en.png)
 
 ### When someone edits a document
+
+![A draft becomes a job that goes through queued, indexing, validating and published. From validating it may end in conflict, cancelled or failed; a conflict reopens the draft.](docs/assets/diagrams/publish.en.png)
 
 1. **Publish an approved version.** Drafts stay visible to editors only. If a new file replaces a 24-hour rule with 48 hours, a `supersedes` relation decides which rule is in force at lookup time.
 2. **Keep the context, preserve the wording.** The Hub splits documents by heading, or by symbol in source code, and adds the section path to the text used for search. The quoted excerpt keeps the original sentence and its position. This applies the idea behind [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) using the document's own structure.
@@ -87,8 +83,10 @@ sequenceDiagram
 
 ### When someone else asks the AI
 
+![The Hub decides what the caller may read and which rules are in force first, then searches with BM25 and vectors, merges and reranks, adds exceptions and checks access again before replying.](docs/assets/diagrams/retrieval.en.png)
+
 1. **Scope first.** The Hub filters by person, project, document, AI channel and effective version *before* ranking. A new restricted version does not bring the old one back into force.
-2. **Search two ways.** BM25 favors keywords and rare codes such as `PAY-409`. Vectors help when the user phrases things differently from the document. [Reciprocal Rank Fusion](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/) merges the two lists by rank. A reranker is enabled only if it beats the [L13 comparison](PLAN.md#l13).
+2. **Search two ways.** BM25 favors keywords and rare codes such as `PAY-409`. Vectors help when the user phrases things differently from the document. [Reciprocal Rank Fusion](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/) merges the two lists by rank, then a reranker rescores the top 10 ([measured results](#hybrid)). Without a model, the Hub searches by keywords only. When the reranker cannot answer in time, the Hub keeps the RRF order and adds a warning.
 3. **Return verifiable sources.** Required rules and their exceptions travel together, and permissions are re-checked before sending. If the group exceeds the budget, the tool reports missing evidence. If an exception is forbidden for this user, the Hub hides the whole group without revealing the forbidden document.
 
 | MCP tool (built in L06) | When the AI calls it |
@@ -98,27 +96,23 @@ sequenceDiagram
 | `index_status` | To check index freshness or diagnose the connection. |
 
 <details>
-<summary><b>Full architecture diagram</b></summary>
+<summary><b>Detailed diagrams: device pairing, Rust crates, data model</b></summary>
 
-```mermaid
-flowchart TB
-    A["📝 Machine A · Web or Tauri"] -->|Review and publish| D
-    B["💬 Machine B · Claude Code or ChatGPT"] -->|Read-only tool call| P
-    subgraph HUB["🖥️ Rust Hub · Windows Service in the LAN"]
-        D["Documents by project and version"] --> I["Chunking and index updates"]
-        P["Check user, channel and validity"]
-        I --> T["SQLite FTS5 · BM25"]
-        I --> V["Vectors · ONNX"]
-        P --> T
-        P --> V
-        T --> R["Rank fusion with RRF"]
-        V --> R
-        R --> E["Add exceptions, re-check permissions, cap data size"]
-    end
-    E -->|Excerpts, version and source location| B2["💬 Machine B · the AI answers with citations"]
-```
+**Pairing and revoking a device.** The pairing code alone grants nothing: machine B must also hold its own secret, and the person must confirm on the Web.
+
+![A person asks for a code, machine B claims it, the person confirms, and machine B redeems a read-only token. After a revoke the next call is refused.](docs/assets/diagrams/pairing.en.png)
+
+**Rust crates.** The client contains no Hub code, no database and no model.
+
+![The Hub is made of rag-hub, models, documents, search, auth, index, store and core. The client is rag-mcp, rag-bridge and rag-mcp-tools, joined to the Hub only by HTTPS.](docs/assets/diagrams/crates.en.png)
+
+**Data model.** Each search reads only the active snapshot.
+
+![A project has documents and snapshots. Each snapshot entry joins a document to one revision and one chunk set; a chunk set holds chunks and their FTS5 index.](docs/assets/diagrams/data.en.png)
 
 Details: [architecture](PLAN.md#arch) · [client contract](PLAN.md#api) · [conditions per AI client](PLAN.md#clients)
+
+Drawn with [diagram-design](https://github.com/cathrynlavery/diagram-design). Edit [docs/diagrams/build.py](docs/diagrams/build.py), then run `python docs/diagrams/build.py --png`.
 
 </details>
 
@@ -163,6 +157,22 @@ A filter keeps 15 of 23 simulated chunks based on project, role, channel, status
 
 > [!NOTE]
 > Sizes are UTF-8 JSON result arrays in memory, before MCP framing. Sending the whole sample base **once** is 2,884 bytes. The 91.03% reduction applies only to the baseline that resends the whole base 12 times. Tokens, API bills, AI-side caching and network latency were not measured.
+
+<a id="hybrid"></a>
+
+### Hybrid search on the Hub: 45 development questions
+
+A second measurement, separate from the FTS5 experiment above: 36 answerable questions and 9 that must be refused, on a synthetic base, with real models and the search path of the Rust Hub.
+
+| Mode | Hit@5 | MRR@5 | Complete@3, multi-condition | Correct refusals |
+|---|---:|---:|---:|---:|
+| Keywords (BM25) | 24/36 | 0.639 | 7/9 | 7/9 |
+| Vectors | 24/36 | 0.667 | 8/9 | 8/9 |
+| Hybrid, RRF only | 26/36 | 0.708 | 8/9 | 7/9 |
+| **Hybrid with reranker** | **34/36** | **0.944** | **9/9** | **9/9** |
+| [K05](PLAN.md#k05) target | ≥ 33/36 | ≥ 0.75 | ≥ 8/9 | 9/9 |
+
+MRR@5 shows how high the first correct source usually ranks. The thresholds were chosen after seeing these 45 questions, on one machine. An independent figure has to wait for the 15 held-out questions at L16. [Full report (Vietnamese)](docs/quality/reports/l07-t04-k05.md)
 
 <a id="run"></a>
 
@@ -210,13 +220,13 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 
 ## 🗺️ Roadmap
 
-17 core phases (L00–L16) grouped into 5 milestones. Optional extensions E01–E04 are built only if chosen. Status as of 2026-12-20 · [live progress](docs/implementation/STATUS.md). 🧪 means built and passing automated tests on one machine; the gate still waits for evidence on real machines.
+17 core phases (L00–L16) grouped into 5 milestones. Optional extensions E01–E04 are built only if chosen. Status as of 2026-12-25 · [live progress](docs/implementation/STATUS.md). 🧪 means built and passing automated tests on one machine; the gate still waits for evidence on real machines.
 
 | Milestone | What you will see working on another machine | Phases | Status |
 |---|---|---|---|
 | **M1** | Two machines view, edit and publish through the browser, with permissions. | L00–L04 | 🧪 L00–L03 ✅ · L04 awaits two machines |
 | **M2** | Claude Code on machine B fetches the just-published version over MCP stdio. | L05–L06 | 🧪 Awaits Claude Code on machine B |
-| **M3 · LAN MVP** | The Hub reuses its index. A new Claude Code session gets the right sources within budget. Measured separately with the WAN disconnected. | L07–L08 | ⏳ Next |
+| **M3 · LAN MVP** | The Hub reuses its index. A new Claude Code session gets the right sources within budget. Measured separately with the WAN disconnected. | L07–L08 | 🧪 L07 awaits real machines · L08 next |
 | **M4** | MCP over HTTPS, ChatGPT tested under org permissions, Tauri client, reviewed sync and multi-user load. | L09–L13 | ⏳ Planned |
 | **M5 · Internal release** | Installer, restore and a real pilot pass the acceptance gates. | L14–L16 | ⏳ Planned |
 
@@ -232,7 +242,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 | [L04](PLAN.md#l04) | Two machines read and edit through the web UI | 🧪 Awaits real machines |
 | [L05](PLAN.md#l05) | Read access for AI devices | 🧪 Awaits real machines |
 | [L06](PLAN.md#l06) | AI on machine B over MCP stdio | 🧪 Awaits real machines |
-| [L07](PLAN.md#l07) | Embeddings and central hybrid search | ⏳ |
+| [L07](PLAN.md#l07) | Embeddings and central hybrid search | 🧪 Awaits real machines |
 | [L08](PLAN.md#l08) | Index reuse and AI context limits | ⏳ |
 | [L09](PLAN.md#l09) | MCP over HTTPS and ChatGPT Web | ⏳ |
 | [L10](PLAN.md#l10) | Windows client app | ⏳ |
@@ -253,7 +263,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 
 ## 🎯 Targets for the internal pilot
 
-These targets **have not been verified on the Rust application yet**. The 60-question set has 45 development questions and 15 held out until L16. It is separate from the FTS5 experiment above.
+The development part of the first two rows [passes on the Rust Hub](#hybrid), measured on one machine. The other targets **have not been verified yet**. The 60-question set has 45 development questions and 15 held out until L16. It is separate from the FTS5 experiment above.
 
 | Area | What must be proven |
 |---|---|
@@ -324,6 +334,8 @@ The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A
 | [CLAUDE.md](CLAUDE.md) | Working rules for Claude Code | Vietnamese |
 | [ADR 0001](docs/adr/0001-lan.md) | Decision record: one Hub in the LAN, clients keep no store, AI is read-only | Vietnamese |
 | [eval-spec.md](docs/quality/eval-spec.md) | Retrieval evaluation spec and seed cases (K01) | Vietnamese |
+| [K05 report](docs/quality/reports/l07-t04-k05.md) | Hybrid search results on the 45 development questions and how to rerun them | Vietnamese |
+| [docs/diagrams](docs/diagrams/) | Source of the 7 architecture diagrams, as HTML you can open in a browser | Vietnamese · English · Chinese |
 | [benchmarks/fts5](benchmarks/fts5/) | The runnable FTS5 experiment, its data and results | Python · JSON |
 
 ---

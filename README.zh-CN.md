@@ -20,11 +20,11 @@
 </div>
 
 > [!IMPORTANT]
-> **早期开发阶段，暂无可安装版本，尚未达到 MVP。** 状态截至 2026-12-20。
+> **早期开发阶段，暂无可安装版本，尚未达到 MVP。** 状态截至 2026-12-25。
 >
 > - ✅ **已通过关口（[L00](PLAN.md#l00)–[L03](PLAN.md#l03)）：** Windows 环境、Rust Hub 与共享 Web 界面、带用户与权限的 HTTPS、带版本的文档（草稿、发布、撤回）以及 BM25 检索。标准 [K02](PLAN.md#k02) 和 [K03](PLAN.md#k03) 在关键词检索层面通过。
-> - 🧪 **已实现，待真实机器验证（[L04](PLAN.md#l04)–[L06](PLAN.md#l06)）：** 两台机器通过 Web 读取和编辑、AI 设备配对与只读 REST API，以及 `rag-mcp`：通过 MCP stdio 为 Claude Code 提供 3 个只读工具。自动化测试已在单台机器的回环地址（loopback）上通过。这些关口需等到有 Hub 机器、客户端机器以及机器 B 上真实的 Claude Code 后再验收。
-> - ⏳ **下一步：** 嵌入向量与混合检索（[L07](PLAN.md#l07)），随后是索引复用与发送给 AI 的数据限制（[L08](PLAN.md#l08)），以达到局域网 MVP。参见[路线图](#roadmap)和[实时进度](docs/implementation/STATUS.md)。
+> - 🧪 **已实现，待真实机器验证（[L04](PLAN.md#l04)–[L07](PLAN.md#l07)）：** 两台机器通过 Web 读取和编辑、AI 设备配对与只读 REST API，以及 `rag-mcp`：通过 MCP stdio 为 Claude Code 提供 3 个只读工具；还有在 Hub 上运行的嵌入与带重排序的混合检索。自动化测试已在单台机器的回环地址（loopback）上通过。这些关口需等到有 Hub 机器、客户端机器以及机器 B 上真实的 Claude Code 后再验收。
+> - ⏳ **下一步：** 索引复用与发送给 AI 的数据限制（[L08](PLAN.md#l08)），以达到局域网 MVP。参见[路线图](#roadmap)和[实时进度](docs/implementation/STATUS.md)。
 
 <a id="overview"></a>
 
@@ -63,23 +63,19 @@ RAG Studio 将团队的文档和检索索引集中在**局域网内的一台 Win
 
 在[检索增强生成（Retrieval-Augmented Generation）](https://arxiv.org/abs/2005.11401)架构中，检索环节为生成环节提供依据。**RAG Studio 负责管理与检索。你在 AI 应用中提问，也在那里得到回答。**
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor A as 编辑者 (A)
-    participant H as Hub (H)
-    participant AI as Claude Code / ChatGPT
-    actor B as 同事 (B)
-    A->>H: 发布支付规则 v2
-    H->>H: 仅重新索引发生变更的文本块
-    B->>AI: Idempotency-Key 会保留多久？
-    AI->>H: search_knowledge（只读）
-    H->>H: 检查用户、渠道、项目和版本
-    H-->>AI: 最多 3 条摘录 + 版本 + 行号
-    AI-->>B: 附带引用的回答
-```
+### 系统全貌
+
+三台机器，一个 Hub。实线为已实现部分，虚线为计划：ChatGPT 在 [L09](PLAN.md#l09)。
+
+![机器 A 和 B 通过 HTTPS 调用局域网内的同一个 Hub。Hub 在统一入口检查权限，并在 SQLite 中保存文档与索引。嵌入与重排序在 Hub 内运行。ChatGPT Web 仍在计划中。](docs/assets/diagrams/system.zh-CN.png)
+
+### 从发布到回答
+
+![编辑者发布新版本。同事向 Claude Code 提问，只读工具从 Hub 获取最多 3 条摘录，AI 附引用作答。](docs/assets/diagrams/ask.zh-CN.png)
 
 ### 有人编辑文档时
+
+![草稿成为任务，依次经过 queued、indexing、validating、published。validating 之后也可能以 conflict、cancelled 或 failed 结束；conflict 会重新打开草稿。](docs/assets/diagrams/publish.zh-CN.png)
 
 1. **发布审核后的版本。** 草稿只对有编辑权限的人可见。如果新文件把 24 小时的规定改为 48 小时，`supersedes` 关系会决定查询时哪条规定生效。
 2. **保留上下文，保持原文。** Hub 按标题（源代码则按符号）切分文档，并在用于检索的文本中加入章节路径；引用的摘录保留原句和位置。这是借助文档自身结构来实践 [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) 的思路。
@@ -87,8 +83,10 @@ sequenceDiagram
 
 ### 有人向 AI 提问时
 
+![Hub 先确定可读范围与生效规则，再用 BM25 与向量检索、融合并重排序、补充例外，并在返回前再次检查权限。](docs/assets/diagrams/retrieval.zh-CN.png)
+
 1. **先确定范围。** Hub 在排序*之前*按人员、项目、文档、AI 渠道和生效版本进行过滤。新版本受到权限限制时，旧版本不会因此自动恢复生效。
-2. **两种方式检索。** BM25 擅长关键词和 `PAY-409` 这类罕见代码；当用户的措辞与文档不同时，向量检索能发挥作用。[倒数排名融合（RRF）](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/)按排名合并两个列表。只有通过 [L13 对比测试](PLAN.md#l13) 后才会启用重排序模型。
+2. **两种方式检索。** BM25 擅长关键词和 `PAY-409` 这类罕见代码；当用户的措辞与文档不同时，向量检索能发挥作用。[倒数排名融合（RRF）](https://research.google/pubs/reciprocal-rank-fusion-outperforms-condorcet-and-individual-rank-learning-methods/)按排名合并两个列表，再由重排序模型为前 10 条重新评分（[测量结果](#hybrid)）。没有模型时，Hub 只用关键词检索。重排序来不及完成时，Hub 保留 RRF 顺序并附上警告。
 3. **返回可核验的来源。** Hub 让必需的规则与例外条款一起返回，并在发送前再次检查权限。若整组内容超出预算，工具会报告依据不足。若某条例外条款对当前用户不可见，Hub 会隐藏整组结果，且不泄露被禁止的文档。
 
 | MCP 工具（L06 已实现） | AI 何时调用 |
@@ -98,27 +96,23 @@ sequenceDiagram
 | `index_status` | 检查索引是否最新，或诊断连接状况。 |
 
 <details>
-<summary><b>完整架构图</b></summary>
+<summary><b>详细图：设备配对、Rust crate、数据模型</b></summary>
 
-```mermaid
-flowchart TB
-    A["📝 机器 A · Web 或 Tauri"] -->|审核并发布| D
-    B["💬 机器 B · Claude Code 或 ChatGPT"] -->|只读工具调用| P
-    subgraph HUB["🖥️ Rust Hub · 局域网内的 Windows 服务"]
-        D["按项目和版本管理的文档"] --> I["切分文本块并更新索引"]
-        P["检查用户、渠道和有效性"]
-        I --> T["SQLite FTS5 · BM25"]
-        I --> V["向量 · ONNX"]
-        P --> T
-        P --> V
-        T --> R["用 RRF 融合排名"]
-        V --> R
-        R --> E["补充例外条款、复查权限、限制数据量"]
-    end
-    E -->|摘录、版本和来源位置| B2["💬 机器 B · AI 附引用作答"]
-```
+**设备配对与撤销。** 仅凭配对码无法获得权限：机器 B 还须持有自己的密钥，并由用户在 Web 上确认。
+
+![用户申请配对码，机器 B 领取，用户确认，机器 B 换取只读令牌。撤销后，下一次调用即被拒绝。](docs/assets/diagrams/pairing.zh-CN.png)
+
+**Rust crate 结构。** 客户端不包含 Hub 代码、数据库或模型。
+
+![Hub 由 rag-hub、models、documents、search、auth、index、store 和 core 组成。客户端为 rag-mcp、rag-bridge 和 rag-mcp-tools，仅通过 HTTPS 连接 Hub。](docs/assets/diagrams/crates.zh-CN.png)
+
+**数据模型。** 每次检索只读取当前生效的快照。
+
+![项目包含文档与快照。每个快照条目将文档关联到一个版本和一个文本块集；文本块集包含文本块及其 FTS5 索引。](docs/assets/diagrams/data.zh-CN.png)
 
 详情（越南语）：[架构](PLAN.md#arch) · [客户端契约](PLAN.md#api) · [各 AI 客户端的条件](PLAN.md#clients)
+
+图表依照 [diagram-design](https://github.com/cathrynlavery/diagram-design) 绘制。修改 [docs/diagrams/build.py](docs/diagrams/build.py) 后运行 `python docs/diagrams/build.py --png`。
 
 </details>
 
@@ -163,6 +157,22 @@ flowchart TB
 
 > [!NOTE]
 > 以上数字按内存中的 UTF-8 JSON 结果数组计算，未包含 MCP 封装。如果只把整个示例知识库发送**一次**，大小为 2,884 字节。91.03% 的降幅只适用于把整个知识库重复发送 12 次的对照基线。尚未测量 token、API 账单、AI 端缓存或网络延迟。
+
+<a id="hybrid"></a>
+
+### Hub 上的混合检索：45 道开发题
+
+第二项测量，与上面的 FTS5 实验相互独立：36 道有答案的问题和 9 道必须拒答的问题，使用模拟知识库、真实模型以及 Rust Hub 的实际检索路径。
+
+| 模式 | Hit@5 | MRR@5 | Complete@3（多条件问题） | 正确拒答 |
+|---|---:|---:|---:|---:|
+| 关键词（BM25） | 24/36 | 0.639 | 7/9 | 7/9 |
+| 向量 | 24/36 | 0.667 | 8/9 | 8/9 |
+| 混合，仅 RRF | 26/36 | 0.708 | 8/9 | 7/9 |
+| **混合 + 重排序** | **34/36** | **0.944** | **9/9** | **9/9** |
+| [K05](PLAN.md#k05) 目标 | ≥ 33/36 | ≥ 0.75 | ≥ 8/9 | 9/9 |
+
+MRR@5 反映第一个正确来源通常排在多靠前的位置。阈值是在看过这 45 道题之后选定的，且只在一台机器上测量。独立的结果要等到 L16 使用 15 道保留题时才能得出。[完整报告（越南语）](docs/quality/reports/l07-t04-k05.md)
 
 <a id="run"></a>
 
@@ -210,13 +220,13 @@ $r.payload
 
 ## 🗺️ 路线图
 
-17 个核心阶段（L00–L16）分为 5 个里程碑。可选扩展 E01–E04 仅在选定后开发。状态截至 2026-12-20 · [实时进度](docs/implementation/STATUS.md)。🧪 表示已实现并在单台机器上通过自动化测试，关口仍待真实机器上的证据。
+17 个核心阶段（L00–L16）分为 5 个里程碑。可选扩展 E01–E04 仅在选定后开发。状态截至 2026-12-25 · [实时进度](docs/implementation/STATUS.md)。🧪 表示已实现并在单台机器上通过自动化测试，关口仍待真实机器上的证据。
 
 | 里程碑 | 在另一台机器上能看到的效果 | 阶段 | 状态 |
 |---|---|---|---|
 | **M1** | 两台机器通过浏览器查看、编辑和发布，并有权限控制。 | L00–L04 | 🧪 L00–L03 ✅ · L04 待两台机器验证 |
 | **M2** | 机器 B 上的 Claude Code 通过 MCP stdio 获取刚发布的版本。 | L05–L06 | 🧪 待在机器 B 上用 Claude Code 验证 |
-| **M3 · 局域网 MVP** | Hub 复用索引。新的 Claude Code 会话在预算内取得正确来源。断开外网（WAN）时单独测量。 | L07–L08 | ⏳ 下一步 |
+| **M3 · 局域网 MVP** | Hub 复用索引。新的 Claude Code 会话在预算内取得正确来源。断开外网（WAN）时单独测量。 | L07–L08 | 🧪 L07 待真实机器验证 · L08 下一步 |
 | **M4** | 基于 HTTPS 的 MCP、在组织权限下测试 ChatGPT、Tauri 客户端、经审核的同步以及多用户负载。 | L09–L13 | ⏳ 计划中 |
 | **M5 · 内部发布** | 安装包、恢复流程和真实试点通过验收关口。 | L14–L16 | ⏳ 计划中 |
 
@@ -232,7 +242,7 @@ $r.payload
 | [L04](PLAN.md#l04) | 两台机器通过 Web 读取和编辑 | 🧪 待真实机器验证 |
 | [L05](PLAN.md#l05) | 为 AI 设备授予读取权限 | 🧪 待真实机器验证 |
 | [L06](PLAN.md#l06) | 机器 B 上的 AI 通过 MCP stdio 接入 | 🧪 待真实机器验证 |
-| [L07](PLAN.md#l07) | 嵌入向量与集中式混合检索 | ⏳ |
+| [L07](PLAN.md#l07) | 嵌入向量与集中式混合检索 | 🧪 待真实机器验证 |
 | [L08](PLAN.md#l08) | 索引复用与 AI 上下文限制 | ⏳ |
 | [L09](PLAN.md#l09) | 基于 HTTPS 的 MCP 与 ChatGPT Web 接入 | ⏳ |
 | [L10](PLAN.md#l10) | Windows 客户端应用 | ⏳ |
@@ -253,7 +263,7 @@ $r.payload
 
 ## 🎯 内部试点目标
 
-以下目标**尚未在 Rust 应用上验证**。60 题测试集包含 45 道开发题和 15 道保留题（留到 L16 才使用），与上面的 FTS5 实验相互独立。
+前两行中 45 道开发题的部分[已在 Rust Hub 上达标](#hybrid)，仅在一台机器上测量。其余目标**尚未验证**。60 题测试集包含 45 道开发题和 15 道保留题（留到 L16 才使用），与上面的 FTS5 实验相互独立。
 
 | 范围 | 需要证明的条件 |
 |---|---|
@@ -324,6 +334,8 @@ RAG Studio 是一个独立项目，参考了斯坦福大学公开的课程资料
 | [CLAUDE.md](CLAUDE.md) | Claude Code 的工作规则 | 越南语 |
 | [ADR 0001](docs/adr/0001-lan.md) | 架构决策：局域网内一个 Hub，客户端不保存知识库，AI 只读 | 越南语 |
 | [eval-spec.md](docs/quality/eval-spec.md) | 检索评估规范与种子用例（K01） | 越南语 |
+| [K05 报告](docs/quality/reports/l07-t04-k05.md) | 45 道开发题上的混合检索结果与复现方法 | 越南语 |
+| [docs/diagrams](docs/diagrams/) | 7 张架构图的源文件，可在浏览器中打开的 HTML | 越南语 · 英语 · 中文 |
 | [benchmarks/fts5](benchmarks/fts5/) | 可运行的 FTS5 实验及其数据和结果 | Python · JSON |
 
 ---
