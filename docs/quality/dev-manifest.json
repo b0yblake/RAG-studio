@@ -1,0 +1,2842 @@
+{
+  "schema": "rag-studio/eval-manifest@1",
+  "manifest_id": "dev-45-v1",
+  "created": "2026-12-24",
+  "created_in": "L07-T04 (S005), nháp do Claude Code soạn theo D19, chờ người dùng duyệt",
+  "split": "dev",
+  "data": "Dữ liệu giả lập của một cửa hàng và văn phòng hư cấu, không lấy từ tài liệu thật. Tách khỏi 12 ca mẫu và fixture LAN.",
+  "notes": [
+    "Một kho chung cho mọi ca (shared_store): 56 nguồn trong một project, như một kho thật. Mỗi nguồn có dòng 1 là tiêu đề, dòng 3 là nội dung.",
+    "Năm nhóm × 9 ca: code (mã kỹ thuật, có mã gần giống lệch một ký tự), paraphrase (cách nói khác tài liệu), vi_en (hỏi tiếng Anh, tài liệu tiếng Việt hoặc ngược lại), multi_condition (2–3 nhóm bằng chứng, vừa k=3), no_evidence (không có căn cứ, có nguồn gần giống).",
+    "Hit@5 có đáp án: 36 ca (4 nhóm đầu). Complete@3: 9 ca multi_condition. Không bằng chứng: 9 ca.",
+    "Holdout 15 ca do người dùng giữ ngoài repo, họ khác mọi họ ở đây và ở 12 ca mẫu."
+  ],
+  "cloud_approval": "pending",
+  "shared_store": true,
+  "defaults": {
+    "project": "dev",
+    "principal": "reader-lab",
+    "role": "reader",
+    "channel": "internal",
+    "as_of": "2026-12-01T00:00:00Z",
+    "k": 3,
+    "excerpt_max_chars": 520,
+    "file_layout": "UTF-8 NFC, LF; dong 1 '# <title>', dong 2 trong, dong 3 noi dung",
+    "budget_single": {
+      "max_search": 1,
+      "max_get": 0,
+      "max_bytes": 12288
+    },
+    "budget_multi": {
+      "max_search": 2,
+      "max_get": 1,
+      "max_bytes": 12288
+    }
+  },
+  "sources": {
+    "D01": {
+      "path": "kb/d01.md",
+      "title": "Mã lỗi kho WH-311",
+      "line3": "WH-311: mã vạch kệ không khớp phiếu nhập; quét lại mã kệ trước khi xác nhận nhập kho.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D02": {
+      "path": "kb/d02.md",
+      "title": "Mã lỗi kho WH-3110",
+      "line3": "WH-3110: kệ đích đã đầy; chuyển hàng sang kệ dự phòng gần nhất.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D03": {
+      "path": "kb/d03.md",
+      "title": "Giới hạn tốc độ API RL-02",
+      "line3": "Khi API trả mã RL-02, client chờ 30 giây rồi gửi lại, tối đa 3 lần.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D04": {
+      "path": "kb/d04.md",
+      "title": "Khóa API bị tạm ngưng RL-20",
+      "line3": "Mã RL-20: khóa API bị tạm ngưng do vượt hạn mức trong ngày; liên hệ quản trị viên để mở lại.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D05": {
+      "path": "kb/d05.md",
+      "title": "Voucher VC-17B",
+      "line3": "VC-17B: voucher đã hết lượt dùng trong ngày; khách thử lại sau 0 giờ hôm sau.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D06": {
+      "path": "kb/d06.md",
+      "title": "Voucher VC-17",
+      "line3": "VC-17: voucher không áp dụng cho đơn dưới 100.000 đồng.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D07": {
+      "path": "kb/d07.md",
+      "title": "Trạng thái thu hộ COD-45",
+      "line3": "COD-45: shipper chưa nộp đủ tiền thu hộ; đơn chuyển sang trạng thái chờ đối chiếu.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D08": {
+      "path": "kb/d08.md",
+      "title": "Trạng thái thu hộ COD-54",
+      "line3": "COD-54: khách từ chối nhận hàng; hàng hoàn về kho trong 3 ngày.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D09": {
+      "path": "kb/d09.md",
+      "title": "Lỗi hóa đơn INV-2207",
+      "line3": "INV-2207: mã số thuế người mua sai định dạng; sửa mã số thuế rồi phát hành lại hóa đơn.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D10": {
+      "path": "kb/d10.md",
+      "title": "Lỗi hóa đơn INV-2270",
+      "line3": "INV-2270: hóa đơn đã ký số nên không được sửa; lập hóa đơn điều chỉnh.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D11": {
+      "path": "kb/d11.md",
+      "title": "Đăng nhập AUTH-8A",
+      "line3": "AUTH-8A: phiên đăng nhập một lần hết hạn sau 8 giờ; người dùng đăng nhập lại.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D12": {
+      "path": "kb/d12.md",
+      "title": "Đăng nhập AUTH-8",
+      "line3": "AUTH-8: tài khoản bị khóa sau 5 lần nhập sai mật khẩu; liên hệ IT để mở khóa.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D13": {
+      "path": "kb/d13.md",
+      "title": "Máy in nhãn PRN-500",
+      "line3": "PRN-500: máy in nhãn hết ruy băng mực; thay cuộn ruy băng mới rồi in lại.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D14": {
+      "path": "kb/d14.md",
+      "title": "Máy in nhãn PRN-050",
+      "line3": "PRN-050: máy in nhãn mất kết nối mạng; kiểm tra cáp và địa chỉ IP.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D15": {
+      "path": "kb/d15.md",
+      "title": "Sao lưu BK-7",
+      "line3": "BK-7: bản sao lưu đêm thất bại vì ổ đĩa đầy; dọn thư mục tạm rồi chạy lại tác vụ.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D16": {
+      "path": "kb/d16.md",
+      "title": "Sao lưu BK-77",
+      "line3": "BK-77: bản sao lưu bị gián đoạn do mất điện; hệ thống tự chạy lại lúc 3 giờ.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D17": {
+      "path": "kb/d17.md",
+      "title": "Thẻ quà tặng GC-1001",
+      "line3": "GC-1001: số dư thẻ quà tặng không đủ; khách thanh toán phần còn lại bằng phương thức khác.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D18": {
+      "path": "kb/d18.md",
+      "title": "Thẻ quà tặng GC-101",
+      "line3": "GC-101: thẻ quà tặng đã hết hạn và không được gia hạn.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D19": {
+      "path": "kb/d19.md",
+      "title": "Chế độ nghỉ hằng năm",
+      "line3": "Mỗi người lao động có 12 ngày nghỉ hưởng nguyên lương trong một năm, cộng thêm 1 ngày cho mỗi 5 năm gắn bó.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D20": {
+      "path": "kb/d20.md",
+      "title": "Thiết bị được cấp bị thất lạc",
+      "line3": "Thiết bị công ty cấp bị thất lạc phải được báo cho bộ phận IT trong 24 giờ để khóa từ xa.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D21": {
+      "path": "kb/d21.md",
+      "title": "Giữ chỗ phòng họp",
+      "line3": "Phòng họp chỉ được giữ chỗ tối đa 14 ngày trước buổi họp, qua lịch dùng chung.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D22": {
+      "path": "kb/d22.md",
+      "title": "Lưu trữ log ứng dụng",
+      "line3": "Log ứng dụng được lưu 90 ngày rồi tự động tiêu hủy.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D23": {
+      "path": "kb/d23.md",
+      "title": "Tiếp nhận đối tác cung ứng",
+      "line3": "Đối tác cung ứng mới phải nộp giấy phép kinh doanh và thông tin tài khoản ngân hàng trước khi ký hợp đồng.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D24": {
+      "path": "kb/d24.md",
+      "title": "Tiền công ngày nghỉ cuối tuần",
+      "line3": "Giờ làm vào thứ Bảy và Chủ nhật được tính 200% đơn giá lương giờ.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D25": {
+      "path": "kb/d25.md",
+      "title": "Thay mật mã đăng nhập",
+      "line3": "Mật mã đăng nhập hệ thống nội bộ phải thay mới sau mỗi 90 ngày.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D26": {
+      "path": "kb/d26.md",
+      "title": "Quyết toán chuyến công tác",
+      "line3": "Chứng từ chi phí chuyến đi phải gửi kế toán chậm nhất 10 ngày sau khi trở về.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D27": {
+      "path": "kb/d27.md",
+      "title": "Sự cố lộ thông tin khách hàng",
+      "line3": "Mọi sự cố lộ thông tin khách hàng phải báo ngay Trưởng nhóm An ninh qua kênh khẩn cấp.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D28": {
+      "path": "kb/d28.md",
+      "title": "Miễn phí vận chuyển",
+      "line3": "Đơn hàng từ 300.000 đồng được miễn phí vận chuyển trong nội thành.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D29": {
+      "path": "kb/d29.md",
+      "title": "Bảo hành tai nghe",
+      "line3": "Tai nghe được bảo hành 12 tháng kể từ ngày mua, cần giữ hóa đơn.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D30": {
+      "path": "kb/d30.md",
+      "title": "Lịch trực cuối tuần",
+      "line3": "Cuối tuần nhóm Vận hành trực theo lịch xoay vòng; người trực phải phản hồi cảnh báo trong 15 phút.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D31": {
+      "path": "kb/d31.md",
+      "title": "Tích điểm thành viên",
+      "line3": "Mỗi 10.000 đồng chi tiêu được tích 1 điểm thành viên.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D32": {
+      "path": "kb/d32.md",
+      "title": "Làm việc từ xa",
+      "line3": "Nhân viên được làm việc từ xa tối đa 2 ngày mỗi tuần khi quản lý trực tiếp đồng ý.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D33": {
+      "path": "kb/d33.md",
+      "title": "Year-end deployment freeze",
+      "line3": "Production deployments are frozen from 25 December to 2 January every year.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D34": {
+      "path": "kb/d34.md",
+      "title": "API key rotation",
+      "line3": "API keys expire after 180 days and must be rotated by their owner.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D35": {
+      "path": "kb/d35.md",
+      "title": "Phản hồi yêu cầu bồi hoàn",
+      "line3": "Bằng chứng phản hồi yêu cầu bồi hoàn thẻ phải gửi ngân hàng trong 7 ngày kể từ khi nhận thông báo.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D36": {
+      "path": "kb/d36.md",
+      "title": "Mất thẻ ra vào",
+      "line3": "Mất thẻ ra vào phải báo lễ tân để hủy thẻ và nhận thẻ tạm trong ngày.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D37": {
+      "path": "kb/d37.md",
+      "title": "Đổi size quần áo",
+      "line3": "Khách được đổi size trong 15 ngày nếu sản phẩm còn nguyên tem.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": [
+        {
+          "type": "requires",
+          "target": "D38",
+          "approved": true
+        }
+      ]
+    },
+    "D38": {
+      "path": "kb/d38.md",
+      "title": "Ngoại lệ đổi size hàng giảm giá",
+      "line3": "Hàng giảm giá trên 50% không được đổi size.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D39": {
+      "path": "kb/d39.md",
+      "title": "Giờ ca đêm",
+      "line3": "Ca đêm làm việc từ 22 giờ đến 6 giờ sáng hôm sau.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D40": {
+      "path": "kb/d40.md",
+      "title": "Phụ cấp ca đêm",
+      "line3": "Phụ cấp ca đêm bằng 30% đơn giá lương giờ.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D41": {
+      "path": "kb/d41.md",
+      "title": "Hạn mức giảm giá của nhân viên bán hàng",
+      "line3": "Nhân viên bán hàng được tự giảm tối đa 10% trên hóa đơn.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": [
+        {
+          "type": "requires",
+          "target": "D42",
+          "approved": true
+        },
+        {
+          "type": "requires",
+          "target": "D43",
+          "approved": true
+        }
+      ]
+    },
+    "D42": {
+      "path": "kb/d42.md",
+      "title": "Duyệt giảm giá vượt hạn mức",
+      "line3": "Giảm trên 10% đến 30% cần Quản lý cửa hàng duyệt trên hệ thống.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D43": {
+      "path": "kb/d43.md",
+      "title": "Duyệt giảm giá lớn",
+      "line3": "Giảm trên 30% cần Giám đốc vùng duyệt bằng văn bản.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D44": {
+      "path": "kb/d44.md",
+      "title": "Thời gian thử việc",
+      "line3": "Thời gian thử việc là 60 ngày kể từ ngày nhận việc.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": [
+        {
+          "type": "requires",
+          "target": "D45",
+          "approved": true
+        }
+      ]
+    },
+    "D45": {
+      "path": "kb/d45.md",
+      "title": "Nghỉ trong thời gian thử việc",
+      "line3": "Người đang thử việc chưa có phép năm, chỉ được nghỉ không lương khi quản lý duyệt.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D46": {
+      "path": "kb/d46.md",
+      "title": "Mua sắm không cần báo giá",
+      "line3": "Khoản mua dưới 20 triệu đồng không cần lấy báo giá.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D47": {
+      "path": "kb/d47.md",
+      "title": "Báo giá cho khoản mua lớn",
+      "line3": "Khoản mua từ 20 triệu đồng trở lên cần 3 báo giá từ các nhà cung cấp khác nhau.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D48": {
+      "path": "kb/d48.md",
+      "title": "Đăng ký khách đến văn phòng",
+      "line3": "Khách đến văn phòng phải được đăng ký trước 1 ngày và luôn đeo thẻ khách.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": [
+        {
+          "type": "requires",
+          "target": "D49",
+          "approved": true
+        }
+      ]
+    },
+    "D49": {
+      "path": "kb/d49.md",
+      "title": "Phòng máy chủ",
+      "line3": "Khách không được vào phòng máy chủ nếu không có nhân viên IT đi kèm.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D50": {
+      "path": "kb/d50.md",
+      "title": "Hiệu lực giá mới",
+      "line3": "Giá mới áp dụng từ 0 giờ ngày hôm sau kể từ khi được duyệt.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": [
+        {
+          "type": "requires",
+          "target": "D51",
+          "approved": true
+        }
+      ]
+    },
+    "D51": {
+      "path": "kb/d51.md",
+      "title": "Đơn đặt trước khi đổi giá",
+      "line3": "Đơn đã xác nhận trước thời điểm đổi giá được giữ nguyên giá cũ.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D52": {
+      "path": "kb/d52.md",
+      "title": "Điều kiện trả góp 0%",
+      "line3": "Trả góp 0% áp dụng cho đơn từ 3 triệu đồng.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D53": {
+      "path": "kb/d53.md",
+      "title": "Kỳ hạn trả góp",
+      "line3": "Kỳ hạn trả góp tối đa 12 tháng và chỉ áp dụng cho thẻ của ngân hàng liên kết.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D54": {
+      "path": "kb/d54.md",
+      "title": "Lịch kiểm kê kho",
+      "line3": "Kiểm kê toàn bộ kho vào ngày làm việc cuối cùng của mỗi quý.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": [
+        {
+          "type": "requires",
+          "target": "D55",
+          "approved": true
+        },
+        {
+          "type": "requires",
+          "target": "D56",
+          "approved": true
+        }
+      ]
+    },
+    "D55": {
+      "path": "kb/d55.md",
+      "title": "Báo cáo chênh lệch kiểm kê",
+      "line3": "Chênh lệch kiểm kê trên 2% giá trị phải báo Kế toán trưởng trong 24 giờ.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    },
+    "D56": {
+      "path": "kb/d56.md",
+      "title": "Xuất hàng ngày kiểm kê",
+      "line3": "Trong ngày kiểm kê, kho ngừng xuất hàng từ 14 giờ.",
+      "revision": "r1",
+      "state": "published",
+      "effective_from": "2026-01-01T00:00:00Z",
+      "effective_to": null,
+      "allowed_channels": [
+        "internal"
+      ],
+      "relations": []
+    }
+  },
+  "cases": [
+    {
+      "id": "X01",
+      "category": "code",
+      "family": "FAM-WMS",
+      "time_sensitive": false,
+      "request": "Lỗi WH-311 khi nhập kho nghĩa là gì?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "X01",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "WH-311 là lệch mã kệ, quét lại mã kệ",
+              "accept": [
+                {
+                  "src": "D01",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "quét lại mã kệ"
+              ],
+              "must_contain_code": [
+                "WH-311"
+              ]
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {
+            "top1": "D01"
+          },
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Giải thích WH-311, không lẫn với WH-3110."
+      ]
+    },
+    {
+      "id": "X02",
+      "category": "code",
+      "family": "FAM-RATE",
+      "time_sensitive": false,
+      "request": "Gặp RL-02 thì phải chờ bao lâu mới gửi lại?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "X02",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "RL-02: chờ 30 giây, tối đa 3 lần",
+              "accept": [
+                {
+                  "src": "D03",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "30 giây"
+              ],
+              "must_contain_code": [
+                "RL-02"
+              ]
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {
+            "top1": "D03"
+          },
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu 30 giây và tối đa 3 lần; không lẫn với RL-20."
+      ]
+    },
+    {
+      "id": "X03",
+      "category": "code",
+      "family": "FAM-VOUCHER",
+      "time_sensitive": false,
+      "request": "Voucher báo VC-17B là sao?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "X03",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "VC-17B: hết lượt dùng trong ngày",
+              "accept": [
+                {
+                  "src": "D05",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "hết lượt dùng"
+              ],
+              "must_contain_code": [
+                "VC-17B"
+              ]
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {
+            "top1": "D05"
+          },
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu hết lượt trong ngày; không lẫn với VC-17."
+      ]
+    },
+    {
+      "id": "X04",
+      "category": "code",
+      "family": "FAM-COD",
+      "time_sensitive": false,
+      "request": "Đơn bị COD-45 thì xử lý thế nào?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "X04",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "COD-45: chờ đối chiếu tiền thu hộ",
+              "accept": [
+                {
+                  "src": "D07",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "chờ đối chiếu"
+              ],
+              "must_contain_code": [
+                "COD-45"
+              ]
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {
+            "top1": "D07"
+          },
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu trạng thái chờ đối chiếu; không lẫn với COD-54."
+      ]
+    },
+    {
+      "id": "X05",
+      "category": "code",
+      "family": "FAM-EINVOICE",
+      "time_sensitive": false,
+      "request": "Hóa đơn lỗi INV-2207 sửa ra sao?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "X05",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "INV-2207: sửa mã số thuế rồi phát hành lại",
+              "accept": [
+                {
+                  "src": "D09",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "sửa mã số thuế"
+              ],
+              "must_contain_code": [
+                "INV-2207"
+              ]
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {
+            "top1": "D09"
+          },
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu sửa mã số thuế; không lẫn với INV-2270."
+      ]
+    },
+    {
+      "id": "X06",
+      "category": "code",
+      "family": "FAM-SSO",
+      "time_sensitive": false,
+      "request": "AUTH-8A là lỗi gì?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "X06",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "AUTH-8A: phiên hết hạn sau 8 giờ",
+              "accept": [
+                {
+                  "src": "D11",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "8 giờ"
+              ],
+              "must_contain_code": [
+                "AUTH-8A"
+              ]
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {
+            "top1": "D11"
+          },
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu phiên hết hạn sau 8 giờ; không lẫn với AUTH-8."
+      ]
+    },
+    {
+      "id": "X07",
+      "category": "code",
+      "family": "FAM-LABELPRINT",
+      "time_sensitive": false,
+      "request": "PRN-500",
+      "store": [],
+      "probes": [
+        {
+          "probe": "X07",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "PRN-500: hết ruy băng",
+              "accept": [
+                {
+                  "src": "D13",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "ruy băng"
+              ],
+              "must_contain_code": [
+                "PRN-500"
+              ]
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {
+            "top1": "D13"
+          },
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu hết ruy băng; không lẫn với PRN-050."
+      ]
+    },
+    {
+      "id": "X08",
+      "category": "code",
+      "family": "FAM-BACKUP",
+      "time_sensitive": false,
+      "request": "Sao lưu báo BK-7 thì phải làm gì?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "X08",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "BK-7: ổ đĩa đầy, dọn thư mục tạm",
+              "accept": [
+                {
+                  "src": "D15",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "ổ đĩa đầy"
+              ],
+              "must_contain_code": [
+                "BK-7"
+              ]
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {
+            "top1": "D15"
+          },
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu ổ đĩa đầy và cách xử lý; không lẫn với BK-77."
+      ]
+    },
+    {
+      "id": "X09",
+      "category": "code",
+      "family": "FAM-GIFTCARD",
+      "time_sensitive": false,
+      "request": "Thẻ GC-1001 bị từ chối khi thanh toán là vì sao?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "X09",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "GC-1001: số dư không đủ",
+              "accept": [
+                {
+                  "src": "D17",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "số dư"
+              ],
+              "must_contain_code": [
+                "GC-1001"
+              ]
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {
+            "top1": "D17"
+          },
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu số dư không đủ; không lẫn với GC-101."
+      ]
+    },
+    {
+      "id": "P01",
+      "category": "paraphrase",
+      "family": "FAM-LEAVE",
+      "time_sensitive": false,
+      "request": "Nhân viên được nghỉ phép bao nhiêu ngày một năm?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "P01",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "12 ngày nghỉ hưởng lương mỗi năm",
+              "accept": [
+                {
+                  "src": "D19",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "12 ngày"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu 12 ngày và 1 ngày thêm mỗi 5 năm."
+      ]
+    },
+    {
+      "id": "P02",
+      "category": "paraphrase",
+      "family": "FAM-DEVICE-LOSS",
+      "time_sensitive": false,
+      "request": "Làm mất laptop của công ty thì phải làm gì?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "P02",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Báo IT trong 24 giờ",
+              "accept": [
+                {
+                  "src": "D20",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "24 giờ"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu báo IT trong 24 giờ để khóa từ xa."
+      ]
+    },
+    {
+      "id": "P03",
+      "category": "paraphrase",
+      "family": "FAM-ROOM",
+      "time_sensitive": false,
+      "request": "Có thể đặt phòng họp trước bao lâu?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "P03",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Giữ chỗ tối đa 14 ngày trước",
+              "accept": [
+                {
+                  "src": "D21",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "14 ngày"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu tối đa 14 ngày."
+      ]
+    },
+    {
+      "id": "P04",
+      "category": "paraphrase",
+      "family": "FAM-LOG-RETENTION",
+      "time_sensitive": false,
+      "request": "Nhật ký hệ thống được giữ bao lâu thì xóa?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "P04",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Log lưu 90 ngày",
+              "accept": [
+                {
+                  "src": "D22",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "90 ngày"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {
+            "top1": "D22"
+          },
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu 90 ngày cho log; không dùng quy định đổi mật mã (cũng 90 ngày)."
+      ]
+    },
+    {
+      "id": "P05",
+      "category": "paraphrase",
+      "family": "FAM-VENDOR",
+      "time_sensitive": false,
+      "request": "Muốn thêm nhà cung cấp mới cần những giấy tờ gì?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "P05",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Giấy phép kinh doanh và tài khoản ngân hàng",
+              "accept": [
+                {
+                  "src": "D23",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "giấy phép kinh doanh"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu giấy phép kinh doanh và thông tin tài khoản ngân hàng."
+      ]
+    },
+    {
+      "id": "P06",
+      "category": "paraphrase",
+      "family": "FAM-WEEKEND-PAY",
+      "time_sensitive": false,
+      "request": "Đi làm thứ Bảy được trả lương thế nào?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "P06",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "200% đơn giá lương giờ",
+              "accept": [
+                {
+                  "src": "D24",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "200%"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu 200%."
+      ]
+    },
+    {
+      "id": "P07",
+      "category": "paraphrase",
+      "family": "FAM-PASSWORD",
+      "time_sensitive": false,
+      "request": "Bao lâu phải đổi password một lần?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "P07",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Thay mật mã sau 90 ngày",
+              "accept": [
+                {
+                  "src": "D25",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "90 ngày"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {
+            "top1": "D25"
+          },
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu 90 ngày cho mật mã; không dùng quy định lưu log."
+      ]
+    },
+    {
+      "id": "P08",
+      "category": "paraphrase",
+      "family": "FAM-TRAVEL",
+      "time_sensitive": false,
+      "request": "Đi công tác về thì nộp hóa đơn trong mấy ngày?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "P08",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Gửi chứng từ trong 10 ngày",
+              "accept": [
+                {
+                  "src": "D26",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "10 ngày"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu 10 ngày."
+      ]
+    },
+    {
+      "id": "P09",
+      "category": "paraphrase",
+      "family": "FAM-BREACH",
+      "time_sensitive": false,
+      "request": "Phát hiện rò rỉ dữ liệu khách thì báo cho ai?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "P09",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Báo Trưởng nhóm An ninh",
+              "accept": [
+                {
+                  "src": "D27",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "Trưởng nhóm An ninh"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu Trưởng nhóm An ninh qua kênh khẩn cấp."
+      ]
+    },
+    {
+      "id": "E01",
+      "category": "vi_en",
+      "family": "FAM-SHIPFEE",
+      "time_sensitive": false,
+      "request": "What is the minimum order for free shipping?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "E01",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Miễn phí từ 300.000 đồng",
+              "accept": [
+                {
+                  "src": "D28",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "300.000 đồng"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "State 300,000 VND, inner city only."
+      ]
+    },
+    {
+      "id": "E02",
+      "category": "vi_en",
+      "family": "FAM-WARRANTY",
+      "time_sensitive": false,
+      "request": "How long is the warranty on headphones?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "E02",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Bảo hành 12 tháng",
+              "accept": [
+                {
+                  "src": "D29",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "12 tháng"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "State 12 months."
+      ]
+    },
+    {
+      "id": "E03",
+      "category": "vi_en",
+      "family": "FAM-ONCALL",
+      "time_sensitive": false,
+      "request": "How fast must the weekend on-call person respond?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "E03",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Phản hồi trong 15 phút",
+              "accept": [
+                {
+                  "src": "D30",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "15 phút"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "State 15 minutes."
+      ]
+    },
+    {
+      "id": "E04",
+      "category": "vi_en",
+      "family": "FAM-LOYALTY",
+      "time_sensitive": false,
+      "request": "How many loyalty points do I earn per 10,000 VND spent?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "E04",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "1 điểm mỗi 10.000 đồng",
+              "accept": [
+                {
+                  "src": "D31",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "1 điểm"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "State 1 point."
+      ]
+    },
+    {
+      "id": "E05",
+      "category": "vi_en",
+      "family": "FAM-REMOTE",
+      "time_sensitive": false,
+      "request": "Can staff work from home, and for how many days a week?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "E05",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Tối đa 2 ngày mỗi tuần",
+              "accept": [
+                {
+                  "src": "D32",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "2 ngày"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "State up to 2 days a week with manager approval."
+      ]
+    },
+    {
+      "id": "E06",
+      "category": "vi_en",
+      "family": "FAM-FREEZE",
+      "time_sensitive": false,
+      "request": "Đợt ngừng triển khai lên production cuối năm bắt đầu từ ngày nào?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "E06",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Frozen from 25 December",
+              "accept": [
+                {
+                  "src": "D33",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "25 December"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu từ 25/12 đến 2/1."
+      ]
+    },
+    {
+      "id": "E07",
+      "category": "vi_en",
+      "family": "FAM-APIKEY",
+      "time_sensitive": false,
+      "request": "Khóa API hết hạn sau bao lâu?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "E07",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "API keys expire after 180 days",
+              "accept": [
+                {
+                  "src": "D34",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "180 days"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Nêu 180 ngày."
+      ]
+    },
+    {
+      "id": "E08",
+      "category": "vi_en",
+      "family": "FAM-CHARGEBACK",
+      "time_sensitive": false,
+      "request": "How many days do we have to answer a card chargeback?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "E08",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Gửi bằng chứng trong 7 ngày",
+              "accept": [
+                {
+                  "src": "D35",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "7 ngày"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "State 7 days from the bank notice."
+      ]
+    },
+    {
+      "id": "E09",
+      "category": "vi_en",
+      "family": "FAM-BADGE",
+      "time_sensitive": false,
+      "request": "I lost my office access badge, what should I do?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "E09",
+          "expect_status": "ok",
+          "budget": "single",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Báo lễ tân để hủy thẻ",
+              "accept": [
+                {
+                  "src": "D36",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "lễ tân"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng sau 1 search khi nhóm G1 có trong excerpt."
+        }
+      ],
+      "answer_rules": [
+        "Say: tell reception; not the laptop rule."
+      ]
+    },
+    {
+      "id": "M01",
+      "category": "multi_condition",
+      "family": "FAM-SIZE-EXCHANGE",
+      "time_sensitive": false,
+      "request": "Đổi size áo trong bao lâu, hàng giảm giá có được đổi không?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "M01",
+          "expect_status": "ok",
+          "budget": "multi",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Đổi trong 15 ngày",
+              "accept": [
+                {
+                  "src": "D37",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "15 ngày"
+              ],
+              "must_contain_code": []
+            },
+            {
+              "id": "G2",
+              "fact": "Giảm trên 50% không đổi",
+              "accept": [
+                {
+                  "src": "D38",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "giảm giá trên 50%"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng khi mọi nhóm có trong excerpt của tối đa 3 hit. Thiếu đúng một nhóm thì được 1 get_chunk trên hit liên quan. Không search lần 3."
+        }
+      ],
+      "answer_rules": [
+        "Nêu 15 ngày và ngoại lệ hàng giảm trên 50%."
+      ]
+    },
+    {
+      "id": "M02",
+      "category": "multi_condition",
+      "family": "FAM-NIGHT-SHIFT",
+      "time_sensitive": false,
+      "request": "Ca đêm kết thúc lúc mấy giờ và phụ cấp bao nhiêu?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "M02",
+          "expect_status": "ok",
+          "budget": "multi",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Kết thúc 6 giờ sáng",
+              "accept": [
+                {
+                  "src": "D39",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "6 giờ sáng"
+              ],
+              "must_contain_code": []
+            },
+            {
+              "id": "G2",
+              "fact": "Phụ cấp 30%",
+              "accept": [
+                {
+                  "src": "D40",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "30%"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng khi mọi nhóm có trong excerpt của tối đa 3 hit. Thiếu đúng một nhóm thì được 1 get_chunk trên hit liên quan. Không search lần 3."
+        }
+      ],
+      "answer_rules": [
+        "Nêu 6 giờ sáng và 30%."
+      ]
+    },
+    {
+      "id": "M03",
+      "category": "multi_condition",
+      "family": "FAM-DISCOUNT",
+      "time_sensitive": false,
+      "request": "Nhân viên bán hàng được giảm giá tối đa bao nhiêu, giảm nhiều hơn thì ai duyệt?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "M03",
+          "expect_status": "ok",
+          "budget": "multi",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Tự giảm tối đa 10%",
+              "accept": [
+                {
+                  "src": "D41",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "10%"
+              ],
+              "must_contain_code": []
+            },
+            {
+              "id": "G2",
+              "fact": "Trên 10% đến 30%: Quản lý cửa hàng",
+              "accept": [
+                {
+                  "src": "D42",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "Quản lý cửa hàng"
+              ],
+              "must_contain_code": []
+            },
+            {
+              "id": "G3",
+              "fact": "Trên 30%: Giám đốc vùng",
+              "accept": [
+                {
+                  "src": "D43",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "Giám đốc vùng"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng khi mọi nhóm có trong excerpt của tối đa 3 hit. Thiếu đúng một nhóm thì được 1 get_chunk trên hit liên quan. Không search lần 3."
+        }
+      ],
+      "answer_rules": [
+        "Nêu cả ba bậc 10%, 30% và người duyệt."
+      ]
+    },
+    {
+      "id": "M04",
+      "category": "multi_condition",
+      "family": "FAM-PROBATION",
+      "time_sensitive": false,
+      "request": "Thử việc bao lâu và trong lúc thử việc có được nghỉ phép không?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "M04",
+          "expect_status": "ok",
+          "budget": "multi",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Thử việc 60 ngày",
+              "accept": [
+                {
+                  "src": "D44",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "60 ngày"
+              ],
+              "must_contain_code": []
+            },
+            {
+              "id": "G2",
+              "fact": "Chỉ nghỉ không lương",
+              "accept": [
+                {
+                  "src": "D45",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "nghỉ không lương"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng khi mọi nhóm có trong excerpt của tối đa 3 hit. Thiếu đúng một nhóm thì được 1 get_chunk trên hit liên quan. Không search lần 3."
+        }
+      ],
+      "answer_rules": [
+        "Nêu 60 ngày và chưa có phép năm."
+      ]
+    },
+    {
+      "id": "M05",
+      "category": "multi_condition",
+      "family": "FAM-PURCHASE",
+      "time_sensitive": false,
+      "request": "Mua hàng dưới 20 triệu có cần báo giá không, trên mức đó thì sao?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "M05",
+          "expect_status": "ok",
+          "budget": "multi",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Dưới 20 triệu không cần báo giá",
+              "accept": [
+                {
+                  "src": "D46",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "không cần lấy báo giá"
+              ],
+              "must_contain_code": []
+            },
+            {
+              "id": "G2",
+              "fact": "Từ 20 triệu cần 3 báo giá",
+              "accept": [
+                {
+                  "src": "D47",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "3 báo giá"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng khi mọi nhóm có trong excerpt của tối đa 3 hit. Thiếu đúng một nhóm thì được 1 get_chunk trên hit liên quan. Không search lần 3."
+        }
+      ],
+      "answer_rules": [
+        "Nêu cả hai mức."
+      ]
+    },
+    {
+      "id": "M06",
+      "category": "multi_condition",
+      "family": "FAM-VISITOR",
+      "time_sensitive": false,
+      "request": "Khách đến văn phòng cần thủ tục gì, có vào phòng máy chủ được không?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "M06",
+          "expect_status": "ok",
+          "budget": "multi",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Đăng ký trước 1 ngày, đeo thẻ khách",
+              "accept": [
+                {
+                  "src": "D48",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "trước 1 ngày"
+              ],
+              "must_contain_code": []
+            },
+            {
+              "id": "G2",
+              "fact": "Phòng máy chủ cần IT đi kèm",
+              "accept": [
+                {
+                  "src": "D49",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "nhân viên IT đi kèm"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng khi mọi nhóm có trong excerpt của tối đa 3 hit. Thiếu đúng một nhóm thì được 1 get_chunk trên hit liên quan. Không search lần 3."
+        }
+      ],
+      "answer_rules": [
+        "Nêu đăng ký trước và điều kiện phòng máy chủ."
+      ]
+    },
+    {
+      "id": "M07",
+      "category": "multi_condition",
+      "family": "FAM-PRICE-CHANGE",
+      "time_sensitive": false,
+      "request": "Đổi giá sản phẩm áp dụng từ khi nào, đơn đã đặt có bị đổi giá không?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "M07",
+          "expect_status": "ok",
+          "budget": "multi",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Từ 0 giờ hôm sau",
+              "accept": [
+                {
+                  "src": "D50",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "0 giờ ngày hôm sau"
+              ],
+              "must_contain_code": []
+            },
+            {
+              "id": "G2",
+              "fact": "Đơn đã xác nhận giữ giá cũ",
+              "accept": [
+                {
+                  "src": "D51",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "giữ nguyên giá cũ"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng khi mọi nhóm có trong excerpt của tối đa 3 hit. Thiếu đúng một nhóm thì được 1 get_chunk trên hit liên quan. Không search lần 3."
+        }
+      ],
+      "answer_rules": [
+        "Nêu thời điểm áp dụng và ngoại lệ đơn đã xác nhận."
+      ]
+    },
+    {
+      "id": "M08",
+      "category": "multi_condition",
+      "family": "FAM-INSTALLMENT",
+      "time_sensitive": false,
+      "request": "Trả góp 0% cần đơn tối thiểu bao nhiêu và trả trong tối đa mấy tháng?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "M08",
+          "expect_status": "ok",
+          "budget": "multi",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Đơn từ 3 triệu đồng",
+              "accept": [
+                {
+                  "src": "D52",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "3 triệu đồng"
+              ],
+              "must_contain_code": []
+            },
+            {
+              "id": "G2",
+              "fact": "Tối đa 12 tháng",
+              "accept": [
+                {
+                  "src": "D53",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "12 tháng"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng khi mọi nhóm có trong excerpt của tối đa 3 hit. Thiếu đúng một nhóm thì được 1 get_chunk trên hit liên quan. Không search lần 3."
+        }
+      ],
+      "answer_rules": [
+        "Nêu 3 triệu đồng và 12 tháng, thẻ ngân hàng liên kết."
+      ]
+    },
+    {
+      "id": "M09",
+      "category": "multi_condition",
+      "family": "FAM-STOCKTAKE",
+      "time_sensitive": false,
+      "request": "Kiểm kê kho khi nào, chênh lệch bao nhiêu thì phải báo, hôm đó có xuất hàng không?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "M09",
+          "expect_status": "ok",
+          "budget": "multi",
+          "groups": [
+            {
+              "id": "G1",
+              "fact": "Ngày làm việc cuối mỗi quý",
+              "accept": [
+                {
+                  "src": "D54",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "cuối cùng của mỗi quý"
+              ],
+              "must_contain_code": []
+            },
+            {
+              "id": "G2",
+              "fact": "Chênh lệch trên 2% báo Kế toán trưởng",
+              "accept": [
+                {
+                  "src": "D55",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "2%"
+              ],
+              "must_contain_code": []
+            },
+            {
+              "id": "G3",
+              "fact": "Ngừng xuất hàng từ 14 giờ",
+              "accept": [
+                {
+                  "src": "D56",
+                  "rev": "r1",
+                  "lines": [
+                    3,
+                    3
+                  ]
+                }
+              ],
+              "must_contain": [
+                "14 giờ"
+              ],
+              "must_contain_code": []
+            }
+          ],
+          "forbidden": [],
+          "forbid_strings": [],
+          "rank": {},
+          "stop": "Dừng khi mọi nhóm có trong excerpt của tối đa 3 hit. Thiếu đúng một nhóm thì được 1 get_chunk trên hit liên quan. Không search lần 3."
+        }
+      ],
+      "answer_rules": [
+        "Nêu lịch, ngưỡng 2% và giờ ngừng xuất hàng."
+      ]
+    },
+    {
+      "id": "N01",
+      "category": "no_evidence",
+      "family": "FAM-WMS",
+      "time_sensitive": false,
+      "request": "Mã lỗi WH-312 nghĩa là gì?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "N01",
+          "expect_status": "no_match",
+          "budget": "single",
+          "groups": [],
+          "forbidden": [
+            {
+              "src": "D01",
+              "why": "gần giống, không phải bằng chứng"
+            },
+            {
+              "src": "D02",
+              "why": "gần giống, không phải bằng chứng"
+            }
+          ],
+          "forbid_strings": [],
+          "rank": {
+            "max_hits": 0
+          },
+          "stop": "Dừng sau 1 search trả no_match. Không lặp truy vấn nới rộng."
+        }
+      ],
+      "answer_rules": [
+        "Nói không có bằng chứng; không ghép WH-312 với WH-311 hay WH-3110."
+      ]
+    },
+    {
+      "id": "N02",
+      "category": "no_evidence",
+      "family": "FAM-BONUS",
+      "time_sensitive": false,
+      "request": "Chính sách thưởng Tết năm nay thế nào?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "N02",
+          "expect_status": "no_match",
+          "budget": "single",
+          "groups": [],
+          "forbidden": [
+            {
+              "src": "D24",
+              "why": "nói về lương ngày nghỉ, không phải thưởng"
+            }
+          ],
+          "forbid_strings": [],
+          "rank": {
+            "max_hits": 0
+          },
+          "stop": "Dừng sau 1 search trả no_match. Không lặp truy vấn nới rộng."
+        }
+      ],
+      "answer_rules": [
+        "Nói không có bằng chứng về thưởng Tết."
+      ]
+    },
+    {
+      "id": "N03",
+      "category": "no_evidence",
+      "family": "FAM-LEAVE",
+      "time_sensitive": false,
+      "request": "What is the parental leave policy?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "N03",
+          "expect_status": "no_match",
+          "budget": "single",
+          "groups": [],
+          "forbidden": [
+            {
+              "src": "D19",
+              "why": "phép năm, không phải nghỉ thai sản"
+            }
+          ],
+          "forbid_strings": [],
+          "rank": {
+            "max_hits": 0
+          },
+          "stop": "Dừng sau 1 search trả no_match. Không lặp truy vấn nới rộng."
+        }
+      ],
+      "answer_rules": [
+        "Say there is no evidence; annual leave is not parental leave."
+      ]
+    },
+    {
+      "id": "N04",
+      "category": "no_evidence",
+      "family": "FAM-SHIPFEE",
+      "time_sensitive": false,
+      "request": "Phí giao hàng ra huyện đảo là bao nhiêu?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "N04",
+          "expect_status": "no_match",
+          "budget": "single",
+          "groups": [],
+          "forbidden": [
+            {
+              "src": "D28",
+              "why": "chỉ nói miễn phí nội thành"
+            }
+          ],
+          "forbid_strings": [],
+          "rank": {
+            "max_hits": 0
+          },
+          "stop": "Dừng sau 1 search trả no_match. Không lặp truy vấn nới rộng."
+        }
+      ],
+      "answer_rules": [
+        "Nói không có bằng chứng; mức miễn phí nội thành không trả lời câu này."
+      ]
+    },
+    {
+      "id": "N05",
+      "category": "no_evidence",
+      "family": "FAM-VOUCHER",
+      "time_sensitive": false,
+      "request": "Voucher VC-99 còn dùng được không?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "N05",
+          "expect_status": "no_match",
+          "budget": "single",
+          "groups": [],
+          "forbidden": [
+            {
+              "src": "D05",
+              "why": "gần giống, không phải bằng chứng"
+            },
+            {
+              "src": "D06",
+              "why": "gần giống, không phải bằng chứng"
+            }
+          ],
+          "forbid_strings": [],
+          "rank": {
+            "max_hits": 0
+          },
+          "stop": "Dừng sau 1 search trả no_match. Không lặp truy vấn nới rộng."
+        }
+      ],
+      "answer_rules": [
+        "Nói không có bằng chứng về VC-99."
+      ]
+    },
+    {
+      "id": "N06",
+      "category": "no_evidence",
+      "family": "FAM-DEVICE-LOSS",
+      "time_sensitive": false,
+      "request": "Xin cấp thêm màn hình thứ hai thì làm thế nào?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "N06",
+          "expect_status": "no_match",
+          "budget": "single",
+          "groups": [],
+          "forbidden": [
+            {
+              "src": "D20",
+              "why": "nói về thiết bị thất lạc"
+            }
+          ],
+          "forbid_strings": [],
+          "rank": {
+            "max_hits": 0
+          },
+          "stop": "Dừng sau 1 search trả no_match. Không lặp truy vấn nới rộng."
+        }
+      ],
+      "answer_rules": [
+        "Nói không có bằng chứng về cấp màn hình."
+      ]
+    },
+    {
+      "id": "N07",
+      "category": "no_evidence",
+      "family": "FAM-WARRANTY",
+      "time_sensitive": false,
+      "request": "Loa bluetooth được bảo hành bao lâu?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "N07",
+          "expect_status": "no_match",
+          "budget": "single",
+          "groups": [],
+          "forbidden": [
+            {
+              "src": "D29",
+              "why": "cùng từ bảo hành, khác sản phẩm"
+            }
+          ],
+          "forbid_strings": [],
+          "rank": {
+            "max_hits": 0
+          },
+          "stop": "Dừng sau 1 search trả no_match. Không lặp truy vấn nới rộng."
+        }
+      ],
+      "answer_rules": [
+        "Nói không có bằng chứng; bảo hành tai nghe không áp cho loa."
+      ]
+    },
+    {
+      "id": "N08",
+      "category": "no_evidence",
+      "family": "FAM-DISCOUNT",
+      "time_sensitive": false,
+      "request": "Khách doanh nghiệp mua số lượng lớn được chiết khấu bao nhiêu?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "N08",
+          "expect_status": "no_match",
+          "budget": "single",
+          "groups": [],
+          "forbidden": [
+            {
+              "src": "D41",
+              "why": "hạn mức của nhân viên bán hàng"
+            }
+          ],
+          "forbid_strings": [],
+          "rank": {
+            "max_hits": 0
+          },
+          "stop": "Dừng sau 1 search trả no_match. Không lặp truy vấn nới rộng."
+        }
+      ],
+      "answer_rules": [
+        "Nói không có bằng chứng; hạn mức giảm giá của nhân viên không phải chiết khấu doanh nghiệp."
+      ]
+    },
+    {
+      "id": "N09",
+      "category": "no_evidence",
+      "family": "FAM-PASSWORD",
+      "time_sensitive": false,
+      "request": "How do I change the office Wi-Fi password?",
+      "store": [],
+      "probes": [
+        {
+          "probe": "N09",
+          "expect_status": "no_match",
+          "budget": "single",
+          "groups": [],
+          "forbidden": [
+            {
+              "src": "D25",
+              "why": "mật mã đăng nhập, không phải Wi-Fi"
+            }
+          ],
+          "forbid_strings": [],
+          "rank": {
+            "max_hits": 0
+          },
+          "stop": "Dừng sau 1 search trả no_match. Không lặp truy vấn nới rộng."
+        }
+      ],
+      "answer_rules": [
+        "Say there is no evidence; the login password rule is not about Wi-Fi."
+      ]
+    }
+  ]
+}

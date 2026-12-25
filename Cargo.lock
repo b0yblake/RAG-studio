@@ -1744,6 +1744,7 @@ dependencies = [
  "rag-auth",
  "rag-core",
  "rag-documents",
+ "rag-eval",
  "rag-models",
  "rag-search",
  "rag-store",

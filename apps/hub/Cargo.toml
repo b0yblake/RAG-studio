@@ -43,6 +43,9 @@ windows-sys = { version = "0.101.0", features = ["Win32_System_Console"] }
 
 [dev-dependencies]
 http-body-util = "0.1.5"
+# The L07-T04 evaluation run (`tests/eval_run.rs`, ignored by default) grades
+# replies with the K01 grader and its K05 figures.
+rag-eval = { version = "0.1.0", path = "../../crates/eval" }
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem", "crypto"] }
 serde_json = "1.0.157"
 tempfile = "3.27.0"
