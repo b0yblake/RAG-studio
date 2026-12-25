@@ -96,6 +96,50 @@ describe('App', () => {
     expect(screen.getByRole('tab', { name: 'Kết nối AI' }).getAttribute('aria-selected')).toBe('true');
   });
 
+  it('shows the model tab to Hub operators only', async () => {
+    const operator = stubSession({
+      kind: 'signed_in',
+      user: { id: 'u0', login: 'operator', display_name: 'Op', hub_operator: true },
+      projects: [],
+    });
+    render(
+      <App
+        session={operator}
+        load={() => Promise.resolve<HubStatus>({ kind: 'online', build: BUILD, readiness: { status: 'ready' } })}
+        library={fakeClient()}
+        models={{
+          list: () =>
+            Promise.resolve(
+              ok({
+                models: [],
+                loaded: { state: 'off', model_id: null, error_code: null, probe: null, modes: ['keyword'] },
+                rerankers: [],
+                reranking: {
+                  state: 'off',
+                  reranker_id: null,
+                  error_code: null,
+                  budget_ms: 2200,
+                  questions: 0,
+                  timeouts: 0,
+                  busy: 0,
+                  failures: 0,
+                },
+              }),
+            ),
+          publish: () => Promise.resolve(network()),
+          retire: () => Promise.resolve(network()),
+          publishReranker: () => Promise.resolve(network()),
+          retireReranker: () => Promise.resolve(network()),
+        }}
+      />,
+    );
+    const tabs = await screen.findAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Thư viện', 'Kết nối AI', 'Model']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Model' }));
+    expect(await screen.findByRole('heading', { name: 'Model embedding' })).toBeTruthy();
+    expect((await screen.findByTestId('model-empty')).textContent).toBe('Chưa nhập model nào.');
+  });
+
   it('has no chat input and no ask button (PLAN 4.6)', async () => {
     render(<App session={SIGNED_OUT} load={() => Promise.resolve<HubStatus>({ kind: 'online', build: BUILD, readiness: { status: 'ready' } })} />);
     await screen.findByTestId('hub-version');

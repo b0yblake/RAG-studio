@@ -5,6 +5,8 @@ import { createConnectionsClient, type ConnectionsClient } from './connectionsAp
 import { fetchHubStatus, type HubStatus, type Readiness } from './hub.ts';
 import { Library } from './Library.tsx';
 import { createLibraryClient, type LibraryClient } from './libraryApi.ts';
+import { Models } from './Models.tsx';
+import { createModelsClient, type ModelsClient } from './modelsApi.ts';
 import { createSessionClient, type ProjectSummary, type SessionClient } from './session.ts';
 import { SessionPanel } from './SessionPanel.tsx';
 
@@ -26,39 +28,46 @@ export interface AppProps {
   session?: SessionClient;
   library?: LibraryClient;
   connections?: ConnectionsClient;
+  models?: ModelsClient;
   pollMs?: number;
 }
 
 const defaultSession = createSessionClient();
 const defaultLibrary = createLibraryClient();
 const defaultConnections = createConnectionsClient();
+const defaultModels = createModelsClient();
 
-type Tab = 'library' | 'connections';
+type Tab = 'library' | 'connections' | 'models';
 
-const TABS: readonly { id: Tab; label: string }[] = [
+const TABS: readonly { id: Tab; label: string; operatorOnly?: boolean }[] = [
   { id: 'library', label: 'Thư viện' },
   { id: 'connections', label: 'Kết nối AI' },
+  { id: 'models', label: 'Model', operatorOnly: true },
 ];
 
-/** What a signed-in person works with: the library, or AI connections. */
+/** What a signed-in person works with: the library, AI connections and, for Hub operators, models. */
 function Workspace({
   projects,
   reload,
+  operator,
   library,
   connections,
+  models,
   pollMs,
 }: {
   projects: ProjectSummary[];
   reload: () => void;
+  operator: boolean;
   library: LibraryClient;
   connections: ConnectionsClient;
+  models: ModelsClient;
   pollMs: number | undefined;
 }) {
   const [tab, setTab] = useState<Tab>('library');
   return (
     <>
       <nav className="tabs" role="tablist" aria-label="Khu vực làm việc">
-        {TABS.map((item) => (
+        {TABS.filter((item) => operator || item.operatorOnly !== true).map((item) => (
           <button
             key={item.id}
             type="button"
@@ -72,7 +81,7 @@ function Workspace({
           </button>
         ))}
       </nav>
-      {tab === 'library' ? (
+      {tab === 'library' && (
         <Library
           client={library}
           projects={projects}
@@ -80,9 +89,9 @@ function Workspace({
           onSessionLost={reload}
           onProjectLost={reload}
         />
-      ) : (
-        <Connections client={connections} projects={projects} onSessionLost={reload} />
       )}
+      {tab === 'connections' && <Connections client={connections} projects={projects} onSessionLost={reload} />}
+      {tab === 'models' && operator && <Models client={models} onSessionLost={reload} />}
     </>
   );
 }
@@ -92,6 +101,7 @@ export function App({
   session = defaultSession,
   library = defaultLibrary,
   connections = defaultConnections,
+  models = defaultModels,
   pollMs,
 }: AppProps) {
   const [state, setState] = useState<ViewState>({ kind: 'loading' });
@@ -150,12 +160,14 @@ export function App({
       </section>
       <SessionPanel
         client={session}
-        renderSignedIn={(projects, reload) => (
+        renderSignedIn={(projects, reload, user) => (
           <Workspace
             projects={projects}
             reload={reload}
+            operator={user.hub_operator}
             library={library}
             connections={connections}
+            models={models}
             pollMs={pollMs}
           />
         )}

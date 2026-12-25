@@ -1,6 +1,6 @@
 import { type ReactNode, type SyntheticEvent, useCallback, useEffect, useState } from 'react';
 
-import type { ProjectRole, ProjectSummary, SessionClient, SessionState } from './session.ts';
+import type { ProjectRole, ProjectSummary, SessionClient, SessionState, SessionUser } from './session.ts';
 
 const ROLE_LABELS: Readonly<Record<ProjectRole, string>> = {
   project_admin: 'Quản trị project',
@@ -21,7 +21,7 @@ export interface SessionPanelProps {
    * What to show while signed in (the library). It is unmounted on sign-out
    * or when the session ends, which drops everything it showed.
    */
-  renderSignedIn?: (projects: ProjectSummary[], reload: () => void) => ReactNode;
+  renderSignedIn?: (projects: ProjectSummary[], reload: () => void, user: SessionUser) => ReactNode;
 }
 
 export function SessionPanel({ client, renderSignedIn }: SessionPanelProps) {
@@ -132,7 +132,7 @@ export function SessionPanel({ client, renderSignedIn }: SessionPanelProps) {
         </>
       )}
     </section>
-    {state.kind === 'signed_in' && renderSignedIn?.(state.projects, refresh)}
+    {state.kind === 'signed_in' && renderSignedIn?.(state.projects, refresh, state.user)}
     </>
   );
 }

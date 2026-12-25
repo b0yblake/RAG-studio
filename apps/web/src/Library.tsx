@@ -52,6 +52,18 @@ export function statusOf(row: ListedDocument): string {
   return 'Đã công bố';
 }
 
+/** Why a search ran with less than the Hub normally uses. */
+const SEARCH_NOTES: Readonly<Record<string, string>> = {
+  model_unavailable: 'Model embedding chưa sẵn sàng nên lượt này chỉ tìm bằng từ khóa.',
+  query_embedding_failed: 'Model embedding gặp lỗi nên lượt này chỉ tìm bằng từ khóa.',
+  embedding_pending: 'Một số tài liệu đang được tạo vector nên lượt này chỉ tìm bằng từ khóa.',
+  reranker_unavailable: 'Model xếp hạng lại chưa sẵn sàng nên thứ tự kết quả có thể kém chính xác hơn.',
+  rerank_busy: 'Hub đang bận nên kết quả chưa được xếp hạng lại. Có thể tìm lại sau ít giây.',
+  rerank_partial: 'Hub chưa kịp đọc lại mọi đoạn nên có thể thiếu kết quả. Có thể tìm lại sau ít giây.',
+  rerank_timeout: 'Xếp hạng lại quá lâu nên kết quả giữ thứ tự ban đầu. Có thể tìm lại sau ít giây.',
+  rerank_failed: 'Model xếp hạng lại gặp lỗi nên kết quả giữ thứ tự ban đầu.',
+};
+
 type ListState =
   | { kind: 'loading' }
   | { kind: 'ready'; library: LibraryData; etag: string | null }
@@ -353,6 +365,15 @@ function ProjectLibrary({ client, projectId, pollMs, onSessionLost, onProjectLos
                   Không tìm được ({results.outcome.code}).
                 </p>
               )}
+              {!searching &&
+                results?.outcome.ok === true &&
+                results.outcome.value.warnings
+                  .filter((code) => Object.hasOwn(SEARCH_NOTES, code))
+                  .map((code) => (
+                    <p key={code} className="muted" data-testid="search-note">
+                      {SEARCH_NOTES[code]}
+                    </p>
+                  ))}
               {!searching && results?.outcome.ok === true && results.outcome.value.hits.length === 0 && (
                 <p data-testid="search-empty">Không có đoạn nào khớp trong phạm vi bạn được xem.</p>
               )}

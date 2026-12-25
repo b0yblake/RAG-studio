@@ -170,6 +170,21 @@ describe('Library', () => {
     expect(screen.getByTestId('viewer-moved')).toBeTruthy();
   });
 
+  it('says when a search ran without the model or the reranker, and nothing for other codes', async () => {
+    const state = { library: lib('p1', [row({ id: 'd1', path: 'a.md' })]), version: 1 };
+    const search = () =>
+      Promise.resolve(ok({ snapshot: 's1', warnings: ['rerank_timeout', 'group_truncated', 'constructor'], hits: [] }));
+    const client = fakeClient({ list: servedBy(state).list, search });
+    render(<Library client={client} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} onProjectLost={vi.fn()} />);
+    await screen.findByTestId('document-table');
+    fireEvent.change(screen.getByLabelText('Tìm trong nội dung thư viện'), { target: { value: 'ALPHA731' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm' }));
+    const notes = await screen.findAllByTestId('search-note');
+    expect(notes.map((note) => note.textContent)).toEqual([
+      'Xếp hạng lại quá lâu nên kết quả giữ thứ tự ban đầu. Có thể tìm lại sau ít giây.',
+    ]);
+  });
+
   it('stops polling while the tab is hidden and asks again when it shows', async () => {
     const state = { library: lib('p1', [row({ id: 'd1', path: 'a.md' })]), version: 1 };
     const served = servedBy(state);
