@@ -14,7 +14,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use rag_auth::AuthError;
 use rag_search::evidence::{self, ChunkRequest};
-use rag_search::service::{self, SearchRequest};
+use rag_search::service::{self, Reranking, SearchRequest, Vectors};
 use rag_search::wire::{ChunkReply, SearchReply, StatusReply};
 use rag_search::{Caller, SearchError};
 use serde::Deserialize;
@@ -80,6 +80,11 @@ pub(crate) async fn search(
                     k: body.k,
                     mode: body.mode.as_deref(),
                     kind: body.kind.as_deref(),
+                    // The Hub has no model yet.
+                    vectors: Vectors::Off,
+                    eval_modes: false,
+                    min_coverage: None,
+                    reranking: Reranking::Off,
                 },
                 &base_url,
                 &now,

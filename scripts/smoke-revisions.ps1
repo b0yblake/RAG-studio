@@ -409,8 +409,7 @@ try {
     $plain = @(Get-Hits (Find $b $P1 'hoan tien doi soat noi bo'))
     Add-Check 'a query without Vietnamese diacritics finds the same chunk' ($plain.Count -ge 1 -and $plain[0].chunk_id -eq $hit.chunk_id)
     $hybrid = Find $b $P1 'ALPHA731' @{ mode = 'hybrid' }
-    $hj = Read-Json $hybrid
-    Add-Check 'asking for hybrid without a model answers in keyword mode with a warning' ($hybrid.Status -eq 200 -and $hj.mode_used -eq 'keyword' -and @($hj.warnings) -contains 'hybrid_unavailable' -and @(Get-Hits $hybrid).Count -ge 1)
+    Add-Check 'asking for hybrid without a model is refused (503 hybrid_unavailable, LAN08), never answered by keywords as hybrid' ($hybrid.Status -eq 503 -and (Get-ErrorCode $hybrid) -eq 'hybrid_unavailable') "status $($hybrid.Status)"
 
     $chunk = Get-Chunk $b $P1 $snap1 $hit.chunk_id
     $cj = Read-Json $chunk

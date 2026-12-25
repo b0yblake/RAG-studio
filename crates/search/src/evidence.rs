@@ -15,7 +15,7 @@ use rag_store::rusqlite::{self, Connection, OptionalExtension, params};
 
 use crate::cursor::{self, Binding, CURSOR_TTL_SECONDS, CursorError, CursorKey, MAX_CURSOR_CHARS};
 use crate::scope::{self, Channel, Scope, VisibleDoc, json_array};
-use crate::service::source_url;
+use crate::service::{ModelState, missing_vectors, source_url};
 use crate::{SearchError, SearchResult};
 
 /// Largest window of one chunk in UTF-8 bytes (PLAN 4.3).
@@ -341,6 +341,17 @@ pub struct IndexStatus {
 }
 
 pub fn status(conn: &Connection, caller: &Caller<'_>) -> SearchResult<IndexStatus> {
+    status_with(conn, caller, ModelState::Off)
+}
+
+/// [`status`] with the Hub's embedding model: `hybrid` is listed only when
+/// the model is loaded and every chunk in the caller's scope has its
+/// vector, the same condition under which a search runs hybrid.
+pub fn status_with(
+    conn: &Connection,
+    caller: &Caller<'_>,
+    model: ModelState<'_>,
+) -> SearchResult<IndexStatus> {
     let scope = match scope::scope(
         conn,
         caller.principal,
@@ -382,6 +393,22 @@ pub fn status(conn: &Connection, caller: &Caller<'_>) -> SearchResult<IndexStatu
     if pending > 0 {
         warnings.push("publish_pending");
     }
+    let mut modes = vec!["keyword"];
+    let embedding = match model {
+        ModelState::Off => None,
+        ModelState::Unavailable(why) => {
+            warnings.push(why);
+            None
+        }
+        ModelState::Ready(model_id) => {
+            if missing_vectors(conn, &scope.chunk_sets_json(), model_id)? > 0 {
+                warnings.push("embedding_pending");
+            } else {
+                modes.push("hybrid");
+            }
+            Some(model_id.to_owned())
+        }
+    };
     Ok(Ok(IndexStatus {
         project_id: caller.project_id.to_owned(),
         snapshot: scope.snapshot_id.clone(),
@@ -389,8 +416,8 @@ pub fn status(conn: &Connection, caller: &Caller<'_>) -> SearchResult<IndexStatu
         fresh: pending == 0,
         documents: scope.docs.len(),
         chunks: usize::try_from(chunks).unwrap_or(0),
-        modes: vec!["keyword"],
-        embedding: None,
+        modes,
+        embedding,
         chunker: CHUNKER,
         contract: CONTRACT,
         capabilities: CAPABILITIES.to_vec(),

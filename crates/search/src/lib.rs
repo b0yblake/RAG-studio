@@ -55,4 +55,8 @@ pub enum SearchError {
     /// (409). Only reported after access was decided.
     #[error("stale snapshot")]
     StaleSnapshot { snapshot: Option<String> },
+    /// The mode asked for cannot run now (503), e.g. `hybrid_unavailable`
+    /// while no model is loaded or the snapshot is not fully embedded.
+    #[error("unavailable: {0}")]
+    Unavailable(&'static str),
 }

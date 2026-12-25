@@ -363,6 +363,65 @@ fn raw_query_syntax_is_inert_and_k_is_bounded() {
     assert!(w.find("ZZZ999").hits.is_empty());
 }
 
+/// L07-T04: a question is not answered with chunks that only share its
+/// everyday words, nor with an item of a neighbouring code; amounts and
+/// times are no codes in that sense.
+#[test]
+fn a_question_without_evidence_is_no_match_for_keywords() {
+    let w = World::new();
+    for (path, body) in [
+        (
+            "kb/a.md",
+            "# Bảo hành tai nghe\n\nTai nghe được bảo hành 12 tháng, giữ hóa đơn.\n",
+        ),
+        (
+            "kb/b.md",
+            "# Voucher VC-17\n\nVC-17: voucher không áp dụng cho đơn dưới 100.000 đồng.\n",
+        ),
+        (
+            "kb/c.md",
+            "# Miễn phí vận chuyển\n\nĐơn hàng từ 300.000 đồng được miễn phí vận chuyển.\n",
+        ),
+        (
+            "kb/d.md",
+            "# Giờ mở cửa\n\nCửa hàng mở cửa đến 21:30 mỗi ngày.\n",
+        ),
+    ] {
+        w.publish_new(&w.editor, &w.p1.clone(), path, body, false);
+    }
+    let first = |query: &str| w.find(query).hits.first().map(|h| h.path.clone());
+
+    for query in [
+        "Loa bluetooth màu đỏ mua hôm qua được đổi trong bao lâu?",
+        "Voucher VC-99 còn dùng được không?",
+        "Voucher VC-170 còn dùng được không?",
+    ] {
+        let found = w.find(query);
+        assert_eq!((found.status, found.hits.len()), ("no_match", 0), "{query}");
+    }
+    assert_eq!(
+        first("Tai nghe bảo hành mấy tháng?").as_deref(),
+        Some("kb/a.md")
+    );
+    assert_eq!(first("VC-17 là gì vậy bạn ơi?").as_deref(), Some("kb/b.md"));
+    assert_eq!(first("lỗi:VC-17").as_deref(), Some("kb/b.md"));
+    // The floor decides on the question, not on each chunk: the second
+    // source shares only "đồng" and "đơn hàng" with it and still comes.
+    let found = w.find("Voucher không áp dụng cho đơn dưới bao nhiêu đồng?");
+    let paths: Vec<&str> = found.hits.iter().map(|h| h.path.as_str()).collect();
+    assert_eq!(paths.first(), Some(&"kb/b.md"));
+    assert!(paths.contains(&"kb/c.md"), "{paths:?}");
+    // Another amount or hour in the question does not rule the rule out.
+    assert_eq!(
+        first("Đơn hàng 250.000 đồng được miễn phí vận chuyển không?").as_deref(),
+        Some("kb/c.md")
+    );
+    assert_eq!(
+        first("Cửa hàng mở cửa lúc 22:00 không?").as_deref(),
+        Some("kb/d.md")
+    );
+}
+
 #[test]
 fn drafts_are_not_searchable_until_published() {
     let w = World::new();

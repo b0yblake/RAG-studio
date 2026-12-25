@@ -90,6 +90,23 @@ fn is_code(code: &str) -> bool {
     joined || (has_letter && has_digit)
 }
 
+/// Whether a code token ([`code_token`]) names one item, like `PAY-409`:
+/// letters and digits both. Times (`22:00`), amounts (`300.000`) and
+/// joined words (`Idempotency-Key`) are codes to search for, but another
+/// one of them does not make a text be about something else.
+pub fn names_item(token: &str) -> bool {
+    let bytes: Vec<u8> = token
+        .get(1..)
+        .unwrap_or_default()
+        .as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .filter_map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect();
+    bytes.iter().any(u8::is_ascii_alphabetic) && bytes.iter().any(u8::is_ascii_digit)
+}
+
 /// The single FTS token that stands for a code: `k` and the hex of its
 /// exact bytes, so the tokenizer can neither split nor fold it.
 pub fn code_token(code: &str) -> String {
@@ -138,5 +155,16 @@ mod tests {
             }
             assert!(a.chars().all(|c| c.is_ascii_alphanumeric()));
         }
+    }
+
+    #[test]
+    fn only_letters_with_digits_name_an_item() {
+        for code in ["PAY-409", "VC-17B", "ALPHA731"] {
+            assert!(names_item(&code_token(code)), "{code}");
+        }
+        for code in ["22:00", "300.000", "25/12/2026", "Idempotency-Key"] {
+            assert!(!names_item(&code_token(code)), "{code}");
+        }
+        assert!(!names_item(""));
     }
 }

@@ -1066,8 +1066,17 @@ fn search_over_http_cites_the_revision_and_opens_its_source() {
         &t.p1,
         json!({ "query": "ALPHA731", "mode": "hybrid" }),
     );
-    assert_eq!(hybrid.json()["warnings"], json!(["hybrid_unavailable"]));
-    assert_eq!(hybrid.json()["mode_used"], "keyword");
+    // LAN08 (from L07): an explicit hybrid search is refused while no model
+    // is published, never answered by keywords as if it were hybrid.
+    assert_eq!(
+        (hybrid.status, hybrid.code()),
+        (503, "hybrid_unavailable".to_owned()),
+        "{}",
+        hybrid.body
+    );
+    let auto = search(&t.reader_b, &t.p1, json!({ "query": "ALPHA731" }));
+    assert_eq!(auto.json()["mode_used"], "keyword");
+    assert_eq!(auto.json()["warnings"], json!([]));
 
     // A new head replaces the old one in search; the old link is history.
     let reply = t.editor_a.request(

@@ -108,6 +108,9 @@ pub(crate) enum Fail {
     Store(String),
     /// The store is not open (starting, failed or stopping).
     NotReady,
+    /// What was asked cannot run now (e.g. `hybrid_unavailable`): 503 with
+    /// that code.
+    Unavailable(&'static str),
 }
 
 impl From<AuthError> for Fail {
@@ -123,6 +126,7 @@ impl From<rag_search::SearchError> for Fail {
             SearchError::Auth(auth) => Self::Auth(auth),
             SearchError::Invalid(code) => Self::Auth(AuthError::Invalid(code)),
             SearchError::StaleSnapshot { .. } => Self::Auth(AuthError::Conflict("stale_snapshot")),
+            SearchError::Unavailable(code) => Self::Unavailable(code),
         }
     }
 }
@@ -197,6 +201,11 @@ impl Fail {
                 StatusCode::SERVICE_UNAVAILABLE,
                 error_code::UNAVAILABLE,
                 "the Hub is not ready",
+            ),
+            Self::Unavailable(code) => ctx.error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                code,
+                "this search mode is not available now; use mode auto",
             ),
         }
     }

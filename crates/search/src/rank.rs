@@ -41,6 +41,11 @@ impl Fields<'_> {
     }
 }
 
+/// Rarity of a term found in `n` of `chunks` chunks; never negative.
+pub fn idf(chunks: f64, n: f64) -> f64 {
+    (1.0 + (chunks - n + 0.5) / (n + 0.5)).ln()
+}
+
 /// `terms` are (term, field mask): words search heading and body, codes
 /// only the code field. `df` holds each term's document frequency in scope.
 pub fn score(stats: &Stats, fields: &Fields<'_>, terms: &[(String, [bool; 3])], df: &[f64]) -> f64 {
@@ -62,8 +67,7 @@ pub fn score(stats: &Stats, fields: &Fields<'_>, terms: &[(String, [bool; 3])], 
         if weighted == 0.0 {
             continue;
         }
-        let idf = (1.0 + (stats.chunks - n + 0.5) / (n + 0.5)).ln();
-        total += idf * weighted * (K1 + 1.0) / (weighted + K1);
+        total += idf(stats.chunks, *n) * weighted * (K1 + 1.0) / (weighted + K1);
     }
     total
 }

@@ -26,8 +26,6 @@ use rag_search::wire::SearchReply;
 
 const MANIFEST: &str = include_str!("../../../docs/quality/seed-manifest.json");
 const BASE: &str = "https://hub.lab.test:8443";
-/// Probes the L03 keyword search is known to fail, and why.
-const KNOWN_FAILURES: [(&str, &str); 2] = [("R09", "WRONG_STATUS"), ("R10", "WRONG_STATUS")];
 
 struct Seed {
     lab: Lab,
@@ -262,13 +260,7 @@ fn the_seed_cases_through_the_real_search_match_the_recorded_baseline() {
     println!("{table}");
     assert_eq!(verdicts.len(), 15, "{table}");
     for verdict in &verdicts {
-        match KNOWN_FAILURES.iter().find(|(id, _)| *id == verdict.probe) {
-            Some((_, reason)) => assert!(
-                !verdict.pass && verdict.reasons.iter().any(|r| r == reason),
-                "baseline changed for {}:\n{table}",
-                verdict.probe
-            ),
-            None => assert!(verdict.pass, "{} fails:\n{table}", verdict.probe),
-        }
+        // R09 and R10 (no evidence) failed until the keyword floor of L07-T04.
+        assert!(verdict.pass, "{} fails:\n{table}", verdict.probe);
     }
 }
