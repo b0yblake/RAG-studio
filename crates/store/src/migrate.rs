@@ -42,6 +42,11 @@ pub static MIGRATIONS: &[Migration] = &[
         name: "rerankers",
         sql: include_str!("../migrations/0006_rerankers.sql"),
     },
+    Migration {
+        version: 7,
+        name: "index_runs",
+        sql: include_str!("../migrations/0007_index_runs.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {
