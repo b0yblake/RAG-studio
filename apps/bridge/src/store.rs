@@ -3,13 +3,14 @@
 //! `%LOCALAPPDATA%\RAGStudio\bridge` (or `RAG_BRIDGE_HOME`) holds
 //! `bindings.json` (which Hub, project, channel, device; no secret) and one
 //! DPAPI blob per binding under `secrets\`. Files are replaced atomically
-//! (write, flush, rename). A lock file serialises token renewal between
-//! processes, so two bridges never present the same refresh token (which
-//! the Hub would treat as theft and revoke the binding); another one
-//! serialises every change to `bindings.json`, so a renewal never drops the
-//! folders `connect` approved meanwhile.
+//! (write, flush, rename). An operating-system lock on a file serialises
+//! token renewal between processes, so two bridges never present the same
+//! refresh token (which the Hub would treat as theft and revoke the
+//! binding); another one serialises every change to `bindings.json`, so a
+//! renewal never drops the folders `connect` approved meanwhile. The lock
+//! files are empty and stay on disk; only the lock on them counts.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -22,9 +23,12 @@ use crate::secrets;
 const BINDINGS_FILE: &str = "bindings.json";
 const SECRETS_DIR: &str = "secrets";
 const BINDINGS_LOCK: &str = "bindings.lock";
+/// How long to wait while another process holds a lock.
 const LOCK_WAIT: Duration = Duration::from_secs(20);
-/// A lock older than this was left by a process that died.
-const LOCK_STALE: Duration = Duration::from_secs(60);
+/// How long to wait while the lock file itself cannot be opened: a virus
+/// scanner may hold it for a moment, a missing permission does not go away.
+const OPEN_WAIT: Duration = Duration::from_secs(5);
+const LOCK_POLL: Duration = Duration::from_millis(50);
 
 /// One binding as the bridge remembers it. Nothing here is secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,14 +89,17 @@ pub struct Home {
     dir: PathBuf,
 }
 
-/// Removes the lock file when dropped.
+/// An exclusive operating-system lock, released when dropped. Windows also
+/// releases it when the process ends, however it ends.
+#[derive(Debug)]
 pub struct Lock {
-    path: PathBuf,
+    file: File,
 }
 
 impl Drop for Lock {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        // Closing the file releases the lock too, but possibly later.
+        let _ = self.file.unlock();
     }
 }
 
@@ -191,6 +198,7 @@ impl Home {
         let _lock = acquire(
             self.dir.join(BINDINGS_LOCK),
             "another rag-bridge is writing the bindings; try again",
+            LOCK_WAIT,
         )?;
         let mut all = self.load()?;
         let out = change(&mut all)?;
@@ -263,6 +271,9 @@ impl Home {
             all.retain(|b| b.binding_id != binding_id);
             Ok(all.len() != before)
         })?;
+        // Empty, and useless without the credential. A process still holding
+        // it keeps its lock; one that waits finds no credential to renew.
+        let _ = fs::remove_file(self.secrets_dir().join(format!("{binding_id}.lock")));
         match fs::remove_file(&path) {
             Ok(()) => Ok(true),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(known),
@@ -280,34 +291,48 @@ impl Home {
         acquire(
             self.secrets_dir().join(format!("{binding_id}.lock")),
             "another rag-bridge is renewing this credential; try again",
+            LOCK_WAIT,
         )
     }
 }
 
-/// Takes a lock file, waiting at most [`LOCK_WAIT`]; one left by a process
-/// that died is taken over after [`LOCK_STALE`].
-fn acquire(path: PathBuf, busy: &str) -> Result<Lock, String> {
+/// Whether another program keeps the file from being opened right now:
+/// access denied (also a file being deleted), sharing or lock violation.
+fn held_elsewhere(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied
+        || (cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33)))
+}
+
+/// Locks the file at `path`, creating it when missing, and waits at most
+/// `wait` for another holder. The file is never deleted: creating and
+/// deleting it as the lock made a waiting process fail with "access denied"
+/// while a deletion was in progress (V07), and needed a guess about which
+/// lock a dead process had left behind.
+fn acquire(path: PathBuf, busy: &str, wait: Duration) -> Result<Lock, String> {
     let started = Instant::now();
     loop {
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(_) => return Ok(Lock { path }),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                let stale = fs::metadata(&path)
-                    .and_then(|m| m.modified())
-                    .ok()
-                    .and_then(|at| at.elapsed().ok())
-                    .is_some_and(|age| age > LOCK_STALE);
-                if stale {
-                    let _ = fs::remove_file(&path);
-                    continue;
+        match OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+        {
+            Ok(file) => match file.try_lock() {
+                Ok(()) => return Ok(Lock { file }),
+                Err(TryLockError::WouldBlock) => {
+                    if started.elapsed() >= wait {
+                        return Err(busy.to_owned());
+                    }
                 }
-                if started.elapsed() > LOCK_WAIT {
-                    return Err(busy.to_owned());
+                Err(TryLockError::Error(error)) => {
+                    return Err(format!("cannot take the lock: {error}"));
                 }
-                std::thread::sleep(Duration::from_millis(50));
-            }
+            },
+            Err(error) if held_elsewhere(&error) && started.elapsed() < OPEN_WAIT.min(wait) => {}
             Err(error) => return Err(format!("cannot take the lock: {error}")),
         }
+        std::thread::sleep(LOCK_POLL);
     }
 }
 
@@ -403,7 +428,8 @@ mod tests {
         let json =
             String::from_utf8(fs::read(dir.path().join(BINDINGS_FILE)).expect("f")).expect("utf8");
         assert!(!json.contains("roots"));
-        assert!(!dir.path().join(BINDINGS_LOCK).exists());
+        // Nobody holds the lock once a change is written.
+        drop(acquire(dir.path().join(BINDINGS_LOCK), "held", Duration::ZERO).expect("free"));
     }
 
     #[test]
@@ -458,17 +484,127 @@ mod tests {
         let home = Home::at(dir.path().to_path_buf());
         let first = home.lock(ID).expect("lock");
         let path = dir.path().join("secrets").join(format!("{ID}.lock"));
-        assert!(path.exists());
-        assert!(
-            OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .is_err()
+        let short = Duration::from_millis(200);
+        assert_eq!(
+            acquire(path.clone(), "held", short).expect_err("held"),
+            "held"
+        );
+        // However long the holder takes (a renewal may retry for more than a
+        // minute), its lock is never taken over.
+        first
+            .file
+            .set_modified(SystemTime::now() - Duration::from_secs(3600))
+            .expect("age");
+        assert_eq!(
+            acquire(path.clone(), "held", short).expect_err("still held"),
+            "held"
         );
         drop(first);
-        assert!(!path.exists());
+        drop(acquire(path.clone(), "held", Duration::ZERO).expect("released"));
+        // A file left behind by a process that died, or by an older bridge,
+        // is not a lock.
+        assert!(path.exists());
         drop(home.lock(ID).expect("again"));
+    }
+
+    /// V07: processes that take turns quickly must only ever wait.
+    #[test]
+    fn a_contended_lock_never_fails_and_never_has_two_holders() {
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+        static HELD: AtomicBool = AtomicBool::new(false);
+        static TURNS: AtomicU32 = AtomicU32::new(0);
+        let dir = tempfile::tempdir().expect("tmp");
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    let until = Instant::now() + Duration::from_secs(2);
+                    while Instant::now() < until {
+                        let lock = acquire(dir.path().join("x.lock"), "held", LOCK_WAIT)
+                            .expect("only ever waits");
+                        assert!(!HELD.swap(true, Ordering::SeqCst), "two holders");
+                        TURNS.fetch_add(1, Ordering::SeqCst);
+                        HELD.store(false, Ordering::SeqCst);
+                        drop(lock);
+                    }
+                });
+            }
+        });
+        assert!(TURNS.load(Ordering::SeqCst) > 100, "too few turns");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_lock_file_another_program_holds_is_waited_for_but_not_for_ever() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().expect("tmp");
+        let path = dir.path().join("x.lock");
+        // Like a virus scanner: open, shared with nobody.
+        let scanner = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .open(&path)
+            .expect("scanner");
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                drop(scanner);
+            });
+            drop(acquire(path.clone(), "held", LOCK_WAIT).expect("after the scan"));
+        });
+        // A folder in its place is refused with "access denied", for good.
+        let folder = dir.path().join("folder.lock");
+        fs::create_dir(&folder).expect("mkdir");
+        let started = Instant::now();
+        let refused = acquire(folder, "held", Duration::from_millis(200)).expect_err("a folder");
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "waited too long"
+        );
+        assert!(refused.starts_with("cannot take the lock: "), "{refused}");
+    }
+
+    /// The child half of the next test; does nothing on its own.
+    #[test]
+    fn lock_holder_child() {
+        if let Some(path) = std::env::var_os("RAG_TEST_HOLD_LOCK") {
+            let _lock = acquire(PathBuf::from(path), "held", LOCK_WAIT).expect("child lock");
+            println!("holding");
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    }
+
+    #[test]
+    fn a_killed_process_leaves_no_lock_behind() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().expect("tmp");
+        let path = dir.path().join("x.lock");
+        let mut child = Command::new(std::env::current_exe().expect("exe"))
+            .args([
+                "--exact",
+                "store::tests::lock_holder_child",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("RAG_TEST_HOLD_LOCK", &path)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("child");
+        let out = BufReader::new(child.stdout.take().expect("stdout"));
+        let holding = out
+            .lines()
+            .map_while(Result::ok)
+            .any(|line| line.contains("holding"));
+        let while_held = acquire(path.clone(), "held", Duration::from_millis(200));
+        child.kill().expect("kill");
+        child.wait().expect("wait");
+        assert!(holding, "the child never took the lock");
+        assert_eq!(while_held.expect_err("held by the child"), "held");
+        let started = Instant::now();
+        drop(acquire(path, "held", LOCK_WAIT).expect("released by the system"));
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[cfg(windows)]

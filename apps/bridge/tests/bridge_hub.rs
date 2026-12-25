@@ -637,10 +637,10 @@ fn the_bridge_pairs_reads_renews_and_survives_restart_and_revocation() {
     let forgotten = bridge(&b1, &["forget", "--binding", &first.binding], "").ok("forget");
     assert_eq!(forgotten.json()["status"], "forgotten");
     assert!(files_containing(&b1, first.binding.as_bytes()).is_empty());
-    assert!(
-        files(&b1).is_empty() || files(&b1) == vec![b1.join("bindings.json")],
-        "left behind: {:?}",
-        files(&b1)
+    // Only the (now empty) list and its lock file stay; neither names it.
+    assert_eq!(
+        files(&b1),
+        vec![b1.join("bindings.json"), b1.join("bindings.lock")]
     );
     assert_eq!(
         bridge(&b1, &["list"], "").ok("list").json()["bindings"],
