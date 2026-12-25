@@ -1,12 +1,7 @@
 import { type ReactNode, type SyntheticEvent, useCallback, useEffect, useState } from 'react';
 
-import type { ProjectRole, ProjectSummary, SessionClient, SessionState, SessionUser } from './session.ts';
-
-const ROLE_LABELS: Readonly<Record<ProjectRole, string>> = {
-  project_admin: 'Quản trị project',
-  editor: 'Biên tập',
-  reader: 'Đọc',
-};
+import { ROLE_LABELS } from './labels.ts';
+import type { ProjectSummary, SessionClient, SessionState, SessionUser } from './session.ts';
 
 const SIGN_IN_ERRORS: Readonly<Record<string, string>> = {
   invalid_credentials: 'Tên đăng nhập hoặc mật khẩu không đúng.',

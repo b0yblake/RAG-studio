@@ -97,7 +97,7 @@ const str = (value: unknown): value is string => typeof value === 'string';
 const optStr = (value: unknown): string | null | undefined =>
   value === null ? null : str(value) ? value : undefined;
 
-const JOB_STATES: readonly JobState[] = [
+export const JOB_STATES: readonly JobState[] = [
   'queued',
   'indexing',
   'validating',

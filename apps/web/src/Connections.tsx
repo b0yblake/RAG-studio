@@ -15,16 +15,11 @@ import { type SyntheticEvent, useCallback, useEffect, useState } from 'react';
 
 import type { Outcome } from './api.ts';
 import type { Binding, ChannelsInfo, ConnectionsClient, IssuedPairing, Pairing } from './connectionsApi.ts';
-import type { ProjectRole, ProjectSummary } from './session.ts';
+import { ROLE_LABELS, when } from './labels.ts';
+import type { ProjectSummary } from './session.ts';
 
 /** How often an open pairing is checked while the page waits. */
 export const PAIRING_POLL_MS = 2000;
-
-const ROLE_LABELS: Readonly<Record<ProjectRole, string>> = {
-  project_admin: 'Quản trị project',
-  editor: 'Biên tập',
-  reader: 'Đọc',
-};
 
 export const CHANNEL_LABELS: Readonly<Record<string, string>> = {
   internal: 'Nội bộ (AI chạy trên máy trong LAN)',
@@ -54,10 +49,6 @@ const ERRORS: Readonly<Record<string, string>> = {
 
 function message(outcome: Outcome<unknown>): string {
   return outcome.ok ? '' : (ERRORS[outcome.code] ?? 'Hub từ chối yêu cầu.');
-}
-
-function when(iso: string | null): string {
-  return iso === null ? '—' : `${iso.replace('T', ' ').slice(0, 16)} UTC`;
 }
 
 const OPEN_STATES: readonly Pairing['state'][] = ['issued', 'claimed', 'confirmed'];

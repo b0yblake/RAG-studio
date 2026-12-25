@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Connections } from './Connections.tsx';
 import { createConnectionsClient, type ConnectionsClient } from './connectionsApi.ts';
 import { fetchHubStatus, type HubStatus, type Readiness } from './hub.ts';
+import { createIndexClient, type IndexClient } from './indexApi.ts';
+import { IndexPage } from './IndexPage.tsx';
 import { Library } from './Library.tsx';
 import { createLibraryClient, type LibraryClient } from './libraryApi.ts';
 import { Models } from './Models.tsx';
@@ -27,6 +29,7 @@ export interface AppProps {
   load?: () => Promise<HubStatus>;
   session?: SessionClient;
   library?: LibraryClient;
+  index?: IndexClient;
   connections?: ConnectionsClient;
   models?: ModelsClient;
   pollMs?: number;
@@ -34,23 +37,26 @@ export interface AppProps {
 
 const defaultSession = createSessionClient();
 const defaultLibrary = createLibraryClient();
+const defaultIndex = createIndexClient();
 const defaultConnections = createConnectionsClient();
 const defaultModels = createModelsClient();
 
-type Tab = 'library' | 'connections' | 'models';
+type Tab = 'library' | 'index' | 'connections' | 'models';
 
 const TABS: readonly { id: Tab; label: string; operatorOnly?: boolean }[] = [
   { id: 'library', label: 'Thư viện' },
+  { id: 'index', label: 'Chỉ mục' },
   { id: 'connections', label: 'Kết nối AI' },
   { id: 'models', label: 'Model', operatorOnly: true },
 ];
 
-/** What a signed-in person works with: the library, AI connections and, for Hub operators, models. */
+/** What a signed-in person works with: the library, its index, AI connections and, for Hub operators, models. */
 function Workspace({
   projects,
   reload,
   operator,
   library,
+  index,
   connections,
   models,
   pollMs,
@@ -59,6 +65,7 @@ function Workspace({
   reload: () => void;
   operator: boolean;
   library: LibraryClient;
+  index: IndexClient;
   connections: ConnectionsClient;
   models: ModelsClient;
   pollMs: number | undefined;
@@ -90,6 +97,15 @@ function Workspace({
           onProjectLost={reload}
         />
       )}
+      {tab === 'index' && (
+        <IndexPage
+          client={index}
+          projects={projects}
+          {...(pollMs === undefined ? {} : { pollMs })}
+          onSessionLost={reload}
+          onProjectLost={reload}
+        />
+      )}
       {tab === 'connections' && <Connections client={connections} projects={projects} onSessionLost={reload} />}
       {tab === 'models' && operator && <Models client={models} onSessionLost={reload} />}
     </>
@@ -100,6 +116,7 @@ export function App({
   load = fetchHubStatus,
   session = defaultSession,
   library = defaultLibrary,
+  index = defaultIndex,
   connections = defaultConnections,
   models = defaultModels,
   pollMs,
@@ -166,6 +183,7 @@ export function App({
             reload={reload}
             operator={user.hub_operator}
             library={library}
+            index={index}
             connections={connections}
             models={models}
             pollMs={pollMs}

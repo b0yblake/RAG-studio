@@ -16,17 +16,12 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { Editor, type EditorTarget } from './Editor.tsx';
 import type { Outcome } from './api.ts';
+import { ROLE_LABELS, when } from './labels.ts';
 import type { LibraryClient, LibraryData, ListedDocument, Opened, SearchData } from './libraryApi.ts';
 import { PENDING_JOB_STATES } from './libraryApi.ts';
-import type { ProjectRole, ProjectSummary } from './session.ts';
+import type { ProjectSummary } from './session.ts';
 
 export const POLL_MS = 3000;
-
-const ROLE_LABELS: Readonly<Record<ProjectRole, string>> = {
-  project_admin: 'Quản trị project',
-  editor: 'Biên tập',
-  reader: 'Đọc',
-};
 
 /** Case- and accent-insensitive form for filtering by name. */
 export function fold(text: string): string {
@@ -35,10 +30,6 @@ export function fold(text: string): string {
     .replace(/\p{M}/gu, '')
     .replace(/[đĐ]/g, 'd')
     .toLowerCase();
-}
-
-function when(iso: string | null): string {
-  return iso === null ? '—' : `${iso.replace('T', ' ').slice(0, 16)} UTC`;
 }
 
 export function statusOf(row: ListedDocument): string {

@@ -88,7 +88,7 @@ describe('App', () => {
       />,
     );
     const tabs = await screen.findAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Thư viện', 'Kết nối AI']);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Thư viện', 'Chỉ mục', 'Kết nối AI']);
     expect(screen.getByRole('heading', { name: 'Thư viện tài liệu' })).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Kết nối AI' }));
     expect(await screen.findByRole('heading', { name: 'Kết nối AI' })).toBeTruthy();
@@ -134,7 +134,7 @@ describe('App', () => {
       />,
     );
     const tabs = await screen.findAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Thư viện', 'Kết nối AI', 'Model']);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Thư viện', 'Chỉ mục', 'Kết nối AI', 'Model']);
     fireEvent.click(screen.getByRole('tab', { name: 'Model' }));
     expect(await screen.findByRole('heading', { name: 'Model embedding' })).toBeTruthy();
     expect((await screen.findByTestId('model-empty')).textContent).toBe('Chưa nhập model nào.');
