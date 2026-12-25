@@ -40,7 +40,7 @@ pub const PENDING: [&str; 3] = ["queued", "indexing", "validating"];
 pub struct JobView {
     pub id: String,
     pub project_id: String,
-    /// `publish`, `rollback` or `withdraw`.
+    /// `publish`, `rollback`, `withdraw` or `sync`.
     pub kind: String,
     /// queued, indexing, validating, published, conflict, failed, cancelled.
     pub state: String,
@@ -103,12 +103,12 @@ pub(crate) fn load_job(conn: &Connection, job_id: &str) -> rusqlite::Result<Opti
     .optional()
 }
 
-fn must_job(conn: &Connection, job_id: &str) -> rusqlite::Result<JobView> {
+pub(crate) fn must_job(conn: &Connection, job_id: &str) -> rusqlite::Result<JobView> {
     load_job(conn, job_id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)
 }
 
 /// Hash of a client key; the key itself is never stored or logged.
-fn key_hash(key: Option<&str>) -> Result<String, DocError> {
+pub(crate) fn key_hash(key: Option<&str>) -> Result<String, DocError> {
     let Some(key) = key else {
         return Err(DocError::Invalid("idempotency_key_required"));
     };
@@ -118,7 +118,7 @@ fn key_hash(key: Option<&str>) -> Result<String, DocError> {
     Ok(sha256_hex(format!("rag-idempotency\n{key}").as_bytes()))
 }
 
-fn payload_hash(parts: &[&str]) -> String {
+pub(crate) fn payload_hash(parts: &[&str]) -> String {
     sha256_hex(parts.join("\n").as_bytes())
 }
 
@@ -137,7 +137,7 @@ fn if_match_part(if_match: &IfMatch) -> String {
 
 /// The job an earlier request with this key created, if any. `Err` when
 /// the key was used for a different payload.
-fn replay(
+pub(crate) fn replay(
     tx: &Transaction<'_>,
     project_id: &str,
     actor: &Principal,
@@ -174,22 +174,24 @@ pub(crate) fn pending_job(
     .optional()
 }
 
-struct NewJob<'a> {
-    project_id: &'a str,
-    kind: &'a str,
-    actor_id: &'a str,
-    key_hash: &'a str,
-    payload_hash: &'a str,
-    document_id: &'a str,
-    draft_id: Option<&'a str>,
-    blob_hash: Option<&'a str>,
-    base_revision_id: Option<&'a str>,
-    source_revision_id: Option<&'a str>,
-    head_etag: &'a str,
+pub(crate) struct NewJob<'a> {
+    pub(crate) project_id: &'a str,
+    pub(crate) kind: &'a str,
+    pub(crate) actor_id: &'a str,
+    pub(crate) key_hash: &'a str,
+    pub(crate) payload_hash: &'a str,
+    /// `None` for a sync of the whole project.
+    pub(crate) document_id: Option<&'a str>,
+    pub(crate) draft_id: Option<&'a str>,
+    pub(crate) blob_hash: Option<&'a str>,
+    pub(crate) base_revision_id: Option<&'a str>,
+    pub(crate) source_revision_id: Option<&'a str>,
+    pub(crate) head_etag: &'a str,
 }
 
-/// Records the job and its outbox row in the caller's transaction.
-fn enqueue(tx: &Transaction<'_>, job: &NewJob<'_>) -> rusqlite::Result<String> {
+/// Records the job, its index run and its outbox row in the caller's
+/// transaction.
+pub(crate) fn enqueue(tx: &Transaction<'_>, job: &NewJob<'_>) -> rusqlite::Result<String> {
     let id = new_id();
     tx.execute(
         &format!(
@@ -213,6 +215,7 @@ fn enqueue(tx: &Transaction<'_>, job: &NewJob<'_>) -> rusqlite::Result<String> {
             job.head_etag,
         ],
     )?;
+    rag_index::runs::start(tx, &id, job.project_id, job.kind, job.document_id)?;
     tx.execute(
         &format!(
             "INSERT INTO outbox (job_id, project_id, event_type, payload, created_at)
@@ -321,7 +324,7 @@ pub fn request_publish(
             actor_id: &actor.user_id,
             key_hash: &key,
             payload_hash: &payload,
-            document_id: &doc.id,
+            document_id: Some(&doc.id),
             draft_id: Some(&draft.id),
             blob_hash: Some(&draft.sha256),
             base_revision_id: doc.head_revision_id.as_deref(),
@@ -421,7 +424,7 @@ pub fn request_rollback(
             actor_id: &actor.user_id,
             key_hash: &key,
             payload_hash: &payload,
-            document_id: &doc.id,
+            document_id: Some(&doc.id),
             draft_id: None,
             blob_hash: Some(&blob_hash),
             base_revision_id: doc.head_revision_id.as_deref(),
@@ -535,7 +538,7 @@ pub fn withdraw(
                 actor_id: &actor.user_id,
                 key_hash: &sha256_hex(format!("rag-internal\n{internal}").as_bytes()),
                 payload_hash: &payload_hash(&["withdraw", document_id]),
-                document_id,
+                document_id: Some(document_id),
                 draft_id: None,
                 blob_hash: None,
                 base_revision_id: doc.head_revision_id.as_deref(),

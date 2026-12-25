@@ -378,6 +378,9 @@ pub(crate) fn deactivate(
 pub fn publish(tx: &Transaction<'_>, id: &str, by: Option<&str>) -> Result<ModelRow, ModelError> {
     let current = get(tx, id)?.ok_or_else(|| ModelError::NotFound(id.to_owned()))?;
     activate(tx, "embedding_models", id, &current.state, by)?;
+    if current.state != "active" {
+        rag_index::runs::start_for_model(tx, id)?;
+    }
     get(tx, id)?.ok_or_else(|| ModelError::NotFound(id.to_owned()))
 }
 

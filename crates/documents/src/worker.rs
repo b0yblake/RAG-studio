@@ -6,6 +6,11 @@
 //!                                                   └──▶ conflict | cancelled
 //! ```
 //!
+//! A `sync` job ([`crate::sync`]) takes the same path for the whole
+//! project: it may stay in `indexing` for several steps, and ends in
+//! `published` with the active snapshot unchanged when nothing had to be
+//! indexed again.
+//!
 //! Each arrow is one write transaction, so a crash (or a killed process)
 //! between two arrows leaves a job that the next worker run resumes from
 //! where it stopped; the steps are idempotent (chunk sets are reused, state
@@ -17,6 +22,7 @@
 //! two jobs on different documents both survive: each copies the snapshot
 //! that is active when it activates.
 
+use rag_index::runs;
 use rag_store::rusqlite::{self, Connection, OptionalExtension, Transaction, params};
 use rag_store::{Store, StoreError};
 
@@ -89,12 +95,13 @@ impl Fail {
     }
 }
 
-struct JobRow {
-    id: String,
-    project_id: String,
+pub(crate) struct JobRow {
+    pub(crate) id: String,
+    pub(crate) project_id: String,
     kind: String,
     state: String,
     actor_id: String,
+    /// Empty for a sync of the whole project.
     document_id: String,
     draft_id: Option<String>,
     blob_hash: Option<String>,
@@ -105,7 +112,7 @@ struct JobRow {
 
 fn next_job(conn: &Connection) -> rusqlite::Result<Option<JobRow>> {
     conn.query_row(
-        "SELECT id, project_id, kind, state, actor_id, document_id, draft_id, blob_hash,
+        "SELECT id, project_id, kind, state, actor_id, coalesce(document_id, ''), draft_id, blob_hash,
                 base_revision_id, coalesce(head_etag, ''), chunk_set_id
          FROM jobs WHERE state IN ('queued', 'indexing', 'validating')
          ORDER BY created_at, id LIMIT 1",
@@ -129,7 +136,7 @@ fn next_job(conn: &Connection) -> rusqlite::Result<Option<JobRow>> {
     .optional()
 }
 
-fn set_state(tx: &Transaction<'_>, job: &JobRow, state: &str) -> rusqlite::Result<()> {
+pub(crate) fn set_state(tx: &Transaction<'_>, job: &JobRow, state: &str) -> rusqlite::Result<()> {
     tx.execute(
         &format!("UPDATE jobs SET state = ?2, updated_at = {NOW} WHERE id = ?1 AND state = ?3"),
         params![job.id, state, job.state],
@@ -172,7 +179,7 @@ fn finish(
     Ok(state.to_owned())
 }
 
-fn deliver(tx: &Transaction<'_>, job: &JobRow) -> rusqlite::Result<()> {
+pub(crate) fn deliver(tx: &Transaction<'_>, job: &JobRow) -> rusqlite::Result<()> {
     tx.execute(
         &format!(
             "UPDATE outbox SET delivered_at = {NOW} WHERE job_id = ?1 AND delivered_at IS NULL"
@@ -182,7 +189,7 @@ fn deliver(tx: &Transaction<'_>, job: &JobRow) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn system_audit(
+pub(crate) fn system_audit(
     tx: &Transaction<'_>,
     job: &JobRow,
     action: &str,
@@ -193,7 +200,7 @@ fn system_audit(
         &format!(
             "INSERT INTO audit (at_utc, actor_kind, actor_id, action, project_id, object_id,
                                 revision_id, result, reason)
-             VALUES ({NOW}, 'system', NULL, ?1, ?2, ?3,
+             VALUES ({NOW}, 'system', NULL, ?1, ?2, nullif(?3, ''),
                      (SELECT result_revision_id FROM jobs WHERE id = ?4), ?5, ?6)"
         ),
         params![
@@ -256,7 +263,26 @@ pub(crate) fn activate_snapshot(
     Ok(snapshot)
 }
 
+/// The chunk set the active snapshot serves the document from.
+fn served_set(
+    tx: &Transaction<'_>,
+    project_id: &str,
+    document_id: &str,
+) -> rusqlite::Result<Option<String>> {
+    tx.query_row(
+        "SELECT e.chunk_set_id FROM projects p
+         JOIN snapshot_entries e ON e.snapshot_id = p.active_snapshot_id
+         WHERE p.id = ?1 AND e.document_id = ?2",
+        params![project_id, document_id],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
 fn index(tx: &Transaction<'_>, job: &JobRow) -> rusqlite::Result<String> {
+    if job.kind == "sync" {
+        return crate::sync::index(tx, job);
+    }
     if job.kind == "withdraw" {
         set_state(tx, job, "validating")?;
         return Ok("validating".into());
@@ -283,6 +309,8 @@ fn index(tx: &Transaction<'_>, job: &JobRow) -> rusqlite::Result<String> {
         ),
         params![job.id, set.id],
     )?;
+    let previous = served_set(tx, &job.project_id, &doc.id)?;
+    runs::indexed(tx, &job.id, &job.project_id, &set, previous.as_deref())?;
     Ok("validating".into())
 }
 
@@ -297,10 +325,16 @@ fn activate(
     fail: Option<Fail>,
     stopped: &AtomicBool,
 ) -> rusqlite::Result<String> {
+    if job.kind == "sync" {
+        return crate::sync::activate(tx, job);
+    }
     let Some(doc) = load_document(tx, &job.project_id, &job.document_id)? else {
         return finish(tx, job, "failed", "document_missing", "discarded");
     };
     if job.kind == "withdraw" {
+        if let Some(set) = served_set(tx, &job.project_id, &job.document_id)? {
+            runs::withdrawn(tx, &job.id, runs::dropped(tx, &set, None)?)?;
+        }
         let snapshot = activate_snapshot(tx, &job.project_id, &job.document_id, None)?;
         tx.execute(
             &format!(

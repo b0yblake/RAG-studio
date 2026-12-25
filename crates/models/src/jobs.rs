@@ -10,7 +10,8 @@
 //! 1. read (fresh read-only connection): up to `limit` missing chunks, and
 //!    which of their reuse keys already have a vector in the same project;
 //! 2. embed only the inputs that have no vector, with **no transaction
-//!    open** (inference can take seconds);
+//!    open** (inference can take seconds); a failure is counted on the
+//!    index runs of the batch's chunks and the batch is tried again;
 //! 3. write, in one short transaction: if the model is no longer active
 //!    the batch is dropped; vectors are stored only for projects that still
 //!    exist, links only for chunks that still exist.
@@ -25,6 +26,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use rag_index::runs;
 use rag_store::Store;
 use rag_store::rusqlite::{Connection, OptionalExtension, params};
 
@@ -43,6 +45,7 @@ pub fn job_key(fingerprint: &str, chunker: &str, input: &str) -> String {
 #[derive(Debug, Clone)]
 struct Work {
     chunk_pk: i64,
+    chunk_set_id: String,
     project_id: String,
     chunker: String,
     index_text: String,
@@ -55,7 +58,8 @@ pub struct StepReport {
     pub chunks: usize,
     /// Inputs sent to the model (document embeddings computed).
     pub embedded: usize,
-    /// Chunks whose vector already existed in their project.
+    /// Chunks that share a vector: it already existed in their project, or
+    /// another chunk of the batch has the same input.
     pub reused: usize,
     /// Inputs longer than the model's token limit (their end was cut).
     pub truncated: usize,
@@ -75,7 +79,7 @@ pub enum Step {
 /// stable order (project, then chunk).
 fn missing(conn: &Connection, model_id: &str, limit: usize) -> Result<Vec<Work>, ModelError> {
     let mut stmt = conn.prepare(
-        "SELECT c.pk, cs.project_id, cs.chunker, c.index_text
+        "SELECT c.pk, cs.id, cs.project_id, cs.chunker, c.index_text
          FROM projects p
          JOIN snapshot_entries se ON se.snapshot_id = p.active_snapshot_id
          JOIN chunk_sets cs ON cs.id = se.chunk_set_id
@@ -92,9 +96,10 @@ fn missing(conn: &Connection, model_id: &str, limit: usize) -> Result<Vec<Work>,
             |r| {
                 Ok(Work {
                     chunk_pk: r.get(0)?,
-                    project_id: r.get(1)?,
-                    chunker: r.get(2)?,
-                    index_text: r.get(3)?,
+                    chunk_set_id: r.get(1)?,
+                    project_id: r.get(2)?,
+                    chunker: r.get(3)?,
+                    index_text: r.get(4)?,
                 })
             },
         )?
@@ -153,21 +158,40 @@ pub fn step(store: &Store, embedder: &dyn Embedder, limit: usize) -> Result<Step
     // 2. Embed what is missing, once per distinct input, outside any
     //    transaction.
     let mut links = Vec::with_capacity(work.len());
+    // (project, chunk set) -> (vectors created, vectors reused)
+    let mut per_set: BTreeMap<(String, String), (i64, i64)> = BTreeMap::new();
     let mut to_embed: BTreeMap<String, String> = BTreeMap::new(); // key -> model input
     let mut report = StepReport::default();
     for item in &work {
         let input = embedder.passage_input(&item.index_text);
         let key = job_key(&fingerprint, &item.chunker, &embedder_input(item));
-        if known.contains(&(item.project_id.clone(), key.clone())) {
+        let counts = per_set
+            .entry((item.project_id.clone(), item.chunk_set_id.clone()))
+            .or_default();
+        if known.contains(&(item.project_id.clone(), key.clone())) || to_embed.contains_key(&key) {
             report.reused += 1;
+            counts.1 += 1;
         } else {
-            to_embed.entry(key.clone()).or_insert(input);
+            to_embed.insert(key.clone(), input);
+            counts.0 += 1;
         }
         links.push((item.chunk_pk, item.project_id.clone(), key));
     }
     let keys: Vec<String> = to_embed.keys().cloned().collect();
     let inputs: Vec<String> = to_embed.into_values().collect();
-    let vectors = embedder.embed_inputs(&inputs)?;
+    let vectors = match embedder.embed_inputs(&inputs) {
+        Ok(vectors) => vectors,
+        Err(error) => {
+            let code = error.code();
+            registry::change(store, move |tx| {
+                for (project_id, set_id) in per_set.keys() {
+                    runs::vector_failure(tx, project_id, set_id, code)?;
+                }
+                Ok(())
+            })?;
+            return Err(error);
+        }
+    };
     report.embedded = vectors.len();
     report.truncated = vectors.iter().filter(|v| v.truncated).count();
     let computed: BTreeMap<String, crate::engine::Embedded> =
@@ -213,6 +237,9 @@ pub fn step(store: &Store, embedder: &dyn Embedder, limit: usize) -> Result<Step
                 ])?;
             }
             linked += insert_link.execute(params![chunk_pk, model_id, project_id, key])?;
+        }
+        for ((project_id, set_id), (created, reused)) in &per_set {
+            runs::add_vectors(tx, project_id, set_id, *created, *reused)?;
         }
         Ok(Some(linked))
     })?;

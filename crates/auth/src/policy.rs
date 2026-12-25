@@ -65,6 +65,9 @@ pub enum Action<'a> {
     /// Open or close cloud channels for the project, revoke other people's
     /// device bindings in it (L05). Project admins only.
     ManageChannels,
+    /// Ask for a sync of the project's index and read what each indexing run
+    /// did (L08). Project admins only.
+    ManageIndex,
     /// Share a document with cloud channels the project has opened (L05).
     /// Project admins only.
     ShareDocument {
@@ -238,7 +241,10 @@ pub fn authorize(
 
     Ok(match action {
         Action::ViewProject => allow,
-        Action::RenameProject | Action::ViewMembers | Action::ManageChannels => admin_only(role),
+        Action::RenameProject
+        | Action::ViewMembers
+        | Action::ManageChannels
+        | Action::ManageIndex => admin_only(role),
         Action::ManageMember { target_user_id } => {
             if role != Role::ProjectAdmin || target_user_id == me {
                 Decision::Forbidden

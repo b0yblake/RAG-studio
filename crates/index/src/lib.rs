@@ -9,7 +9,9 @@
 //! only pass published content.
 
 pub mod chunk;
+pub mod cleanup;
 pub mod fold;
+pub mod runs;
 
 use rag_store::rusqlite::{self, OptionalExtension, Transaction, params};
 
@@ -75,6 +77,51 @@ pub fn ensure_chunk_set(
             chunks.len() as i64
         ],
     )?;
+    fill(tx, &id, &chunks)?;
+    Ok(ChunkSet {
+        id,
+        chunk_count: chunks.len(),
+        created: true,
+    })
+}
+
+/// Whether a stored chunk set still has every chunk and search key it was
+/// built with.
+pub fn chunk_set_is_whole(tx: &Transaction<'_>, set_id: &str) -> rusqlite::Result<bool> {
+    let found: Option<(i64, i64)> = tx
+        .query_row(
+            "SELECT s.chunk_count,
+                    (SELECT count(*) FROM chunks c JOIN chunks_fts f ON f.rowid = c.pk
+                     WHERE c.chunk_set_id = s.id)
+             FROM chunk_sets s WHERE s.id = ?1",
+            [set_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    Ok(found.is_some_and(|(expected, stored)| expected == stored))
+}
+
+/// Writes the chunks and search keys of a stored set again, with the same
+/// ids, from the content it was built from. Their vectors are linked again
+/// by the embedding worker, without computing the same input twice.
+pub fn rebuild_chunk_set(
+    tx: &Transaction<'_>,
+    set_id: &str,
+    path: &str,
+    markdown: bool,
+    text: &str,
+) -> rusqlite::Result<usize> {
+    tx.execute("DELETE FROM chunks WHERE chunk_set_id = ?1", [set_id])?;
+    let chunks = chunk_document(text, path, markdown);
+    tx.execute(
+        "UPDATE chunk_sets SET chunk_count = ?2 WHERE id = ?1",
+        params![set_id, chunks.len() as i64],
+    )?;
+    fill(tx, set_id, &chunks)?;
+    Ok(chunks.len())
+}
+
+fn fill(tx: &Transaction<'_>, id: &str, chunks: &[Chunk]) -> rusqlite::Result<()> {
     let mut insert = tx.prepare_cached(
         "INSERT INTO chunks (id, chunk_set_id, ordinal, line_start, line_end, byte_start, byte_end,
                              orig_start, orig_end, heading, section_path, source_text, index_text,
@@ -84,9 +131,9 @@ pub fn ensure_chunk_set(
     let mut keys = tx.prepare_cached(
         "INSERT INTO chunks_fts (rowid, heading, body, codes) VALUES (?1, ?2, ?3, ?4)",
     )?;
-    for chunk in &chunks {
+    for chunk in chunks {
         insert.execute(params![
-            chunk_id(&id, chunk.ordinal),
+            chunk_id(id, chunk.ordinal),
             id,
             chunk.ordinal as i64,
             chunk.line_start as i64,
@@ -112,9 +159,5 @@ pub fn ensure_chunk_set(
             chunk.fts_codes.join(" "),
         ])?;
     }
-    Ok(ChunkSet {
-        id,
-        chunk_count: chunks.len(),
-        created: true,
-    })
+    Ok(())
 }
