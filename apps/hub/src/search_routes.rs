@@ -9,19 +9,30 @@
 //! nor audited; chunk text is never logged. Only denials are audited,
 //! without the query or the chunk.
 
+use std::time::Instant;
+
 use axum::extract::{Path, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use rag_auth::AuthError;
 use rag_search::evidence::{self, ChunkRequest};
-use rag_search::service::{self, Reranking, SearchRequest, Vectors};
+use rag_search::query::Query;
+use rag_search::service::{
+    self, ModelState, QueryVector, Rerank, Reranking, SearchRequest, Vectors,
+};
 use rag_search::wire::{ChunkReply, SearchReply, StatusReply};
 use rag_search::{Caller, SearchError};
 use serde::Deserialize;
 
 use crate::device_routes::Reader;
+use crate::models::ModelSlot;
+use crate::rerank::NoScores;
+use crate::rerankers::RerankSlot;
 use crate::routes::{ApiJson, Fail, clock, denial_reason, read, respond};
 use crate::server::{AppState, Ctx};
+
+/// The warning while the published reranker is loading or broken.
+const RERANKER_UNAVAILABLE: &str = "reranker_unavailable";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +44,90 @@ pub(crate) struct SearchBody {
     mode: Option<String>,
     #[serde(default)]
     kind: Option<String>,
+}
+
+/// The query embedded with the model in use, or why it is not. Only for a
+/// mode that may use vectors and a query the search will accept; counted
+/// apart from document embeddings. Runs off the async workers.
+async fn embed_query(state: &AppState, body: &SearchBody) -> Result<QueryEmbedding, Fail> {
+    if body.mode.as_deref() == Some("keyword") || Query::parse(&body.query).is_err() {
+        return Ok(QueryEmbedding::Off);
+    }
+    let models = state.models();
+    let model = match models.slot() {
+        ModelSlot::Off => return Ok(QueryEmbedding::Off),
+        ModelSlot::Loading { .. } | ModelSlot::Failed { .. } => {
+            return Ok(QueryEmbedding::Unavailable("model_unavailable"));
+        }
+        ModelSlot::Ready { model, .. } => model,
+    };
+    let text = body.query.clone();
+    let embedder = model.clone();
+    let embedded = tokio::task::spawn_blocking(move || embedder.embed_query(&text))
+        .await
+        .map_err(|error| Fail::Store(format!("query embedding task: {error}")))?;
+    let stats = models.stats();
+    match embedded {
+        Ok(vector) if vector.len() == model.dimensions() => {
+            stats
+                .query_embeddings
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(QueryEmbedding::Ready {
+                model_id: model.model_id().to_owned(),
+                vector,
+                min_similarity: models.min_similarity(),
+            })
+        }
+        failed => {
+            stats
+                .query_failures
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if let Err(error) = failed {
+                tracing::warn!(
+                    code = error.code(),
+                    "query embedding failed; keyword search"
+                );
+            }
+            Ok(QueryEmbedding::Unavailable("query_embedding_failed"))
+        }
+    }
+}
+
+enum QueryEmbedding {
+    Off,
+    Unavailable(&'static str),
+    Ready {
+        model_id: String,
+        vector: Vec<f32>,
+        min_similarity: f32,
+    },
+}
+
+impl QueryEmbedding {
+    fn vectors(&self) -> Vectors<'_> {
+        match self {
+            Self::Off => Vectors::Off,
+            Self::Unavailable(why) => Vectors::Unavailable(why),
+            Self::Ready {
+                model_id,
+                vector,
+                min_similarity,
+            } => Vectors::Ready(QueryVector {
+                model_id,
+                values: vector,
+                min_similarity: *min_similarity,
+            }),
+        }
+    }
+}
+
+/// The model side of `GET P/status`.
+fn model_state(state: &AppState) -> (Option<String>, Option<&'static str>) {
+    match state.models().slot() {
+        ModelSlot::Off => (None, None),
+        ModelSlot::Loading { .. } | ModelSlot::Failed { .. } => (None, Some("model_unavailable")),
+        ModelSlot::Ready { model, .. } => (Some(model.model_id().to_owned()), None),
+    }
 }
 
 /// Audits a denied read (without its query or content) and turns the error
@@ -64,13 +159,26 @@ pub(crate) async fn search(
         reader
             .check_project(&state, &ctx, "search", &project_id)
             .await?;
+        let deadline = Instant::now() + state.models().rerankers().budget();
+        let embedded = embed_query(&state, &body).await?;
+        let (credential, hub) = (reader.credential(), state.clone());
         let (actor, channel) = (reader.principal().clone(), reader.channel());
         let project = project_id.clone();
         let base_url = state.site().base_url().to_owned();
         let fixed = state.test_clock();
         let found = read(&state, move |conn| {
-            let now = clock(conn, fixed)?;
-            service::search(
+            let now = clock(conn, fixed.clone())?;
+            let rerankers = hub.models().rerankers();
+            let slot = rerankers.slot();
+            let scores = |question: &str, passages: Vec<String>| match &slot {
+                RerankSlot::Ready { reranker, .. } => {
+                    let outcome = reranker.scores(question, passages, deadline);
+                    rerankers.stats().count(&outcome);
+                    outcome.map_err(NoScores::warning)
+                }
+                _ => Err(RERANKER_UNAVAILABLE),
+            };
+            let found = service::search(
                 conn,
                 &actor,
                 &project,
@@ -80,15 +188,28 @@ pub(crate) async fn search(
                     k: body.k,
                     mode: body.mode.as_deref(),
                     kind: body.kind.as_deref(),
-                    // The Hub has no model yet.
-                    vectors: Vectors::Off,
+                    vectors: embedded.vectors(),
                     eval_modes: false,
                     min_coverage: None,
-                    reranking: Reranking::Off,
+                    reranking: match &slot {
+                        RerankSlot::Off => Reranking::Off,
+                        RerankSlot::Loading { .. } | RerankSlot::Failed { .. } => {
+                            Reranking::Unavailable(RERANKER_UNAVAILABLE)
+                        }
+                        RerankSlot::Ready { reranker, .. } => Reranking::Ready(Rerank {
+                            scores: &scores,
+                            min_best: reranker.scorer().min_best(),
+                            min_each: reranker.scorer().min_each(),
+                        }),
+                    },
                 },
                 &base_url,
                 &now,
-            )
+            )?;
+            // The search decided account, project and documents again; the
+            // credential may have been revoked while it ran.
+            let still = credential.recheck(conn, &clock(conn, fixed)?)?;
+            Ok(found.and_then(|found| still.map_err(SearchError::from).map(|()| found)))
         })
         .await?;
         match found {
@@ -114,9 +235,15 @@ pub(crate) async fn status(
         let project = project_id.clone();
         let base_url = state.site().base_url().to_owned();
         let fixed = state.test_clock();
+        let (model_id, unavailable) = model_state(&state);
         let found = read(&state, move |conn| {
             let now = clock(conn, fixed)?;
-            evidence::status(
+            let model = match (&model_id, unavailable) {
+                (Some(id), _) => ModelState::Ready(id),
+                (None, Some(why)) => ModelState::Unavailable(why),
+                (None, None) => ModelState::Off,
+            };
+            evidence::status_with(
                 conn,
                 &Caller {
                     principal: &actor,
@@ -125,6 +252,7 @@ pub(crate) async fn status(
                     base_url: &base_url,
                     now: &now,
                 },
+                model,
             )
         })
         .await?;

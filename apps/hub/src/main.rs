@@ -1,8 +1,11 @@
 use std::process::ExitCode;
 
 use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
+use rag_core::data_root::DataRoot;
+use rag_hub::admin::AdminError;
 use rag_hub::config::{DataRootArg, HubArgs};
 use rag_hub::runtime::exit_code;
 use rag_hub::{Hub, HubConfig, logging};
@@ -30,6 +33,63 @@ enum Command {
     Admin {
         #[command(subcommand)]
         command: AdminCommand,
+    },
+    /// Embedding models (local files only; the Hub must be stopped).
+    Model {
+        #[command(subcommand)]
+        command: ModelCommand,
+    },
+    /// Rerankers, which order the results of a hybrid search (local files
+    /// only; the Hub must be stopped).
+    Reranker {
+        #[command(subcommand)]
+        command: ModelCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ModelCommand {
+    /// Check a model brought as local files (every SHA-256, the ONNX
+    /// Runtime, the session and a probe). Writes nothing unless --apply.
+    Import {
+        #[command(flatten)]
+        data_root: DataRootArg,
+        /// Folder with the ONNX model and the tokenizer files.
+        #[arg(long)]
+        model_dir: PathBuf,
+        /// Folder with onnxruntime.dll.
+        #[arg(long)]
+        runtime_dir: PathBuf,
+        /// Manifest. Default: rag-model.json (rag-reranker.json for a
+        /// reranker) in the model folder.
+        #[arg(long)]
+        manifest: Option<PathBuf>,
+        /// Runtime manifest. Default: <runtime-dir>/rag-runtime.json.
+        #[arg(long)]
+        runtime_manifest: Option<PathBuf>,
+        /// Copy the files under the data root and record the model as
+        /// verified (not yet used).
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Make an imported model the active one (loaded and checked first).
+    Publish {
+        #[command(flatten)]
+        data_root: DataRootArg,
+        /// Its id, as `list` shows it.
+        id: String,
+    },
+    /// Take a model out of use. Without an embedding model searches use
+    /// keywords; without a reranker they keep the order of the two branches.
+    Retire {
+        #[command(flatten)]
+        data_root: DataRootArg,
+        id: String,
+    },
+    /// List imported models.
+    List {
+        #[command(flatten)]
+        data_root: DataRootArg,
     },
 }
 
@@ -80,7 +140,232 @@ fn main() -> ExitCode {
                     password_stdin,
                 },
         } => create_operator(&data_root, &login, display_name.as_deref(), password_stdin),
+        Command::Model { command } => with_data_root(command, model),
+        Command::Reranker { command } => with_data_root(command, reranker),
     }
+}
+
+/// Resolves the data root of `command`, runs it and turns the outcome into
+/// the exit code.
+fn with_data_root(
+    command: ModelCommand,
+    run: impl FnOnce(&DataRoot, ModelCommand) -> Result<(), CommandError>,
+) -> ExitCode {
+    let data_root = match &command {
+        ModelCommand::Import { data_root, .. }
+        | ModelCommand::Publish { data_root, .. }
+        | ModelCommand::Retire { data_root, .. }
+        | ModelCommand::List { data_root } => data_root,
+    };
+    let root = match data_root.resolve() {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("rag-hub: {error}");
+            return code(exit_code::INVALID_CONFIG);
+        }
+    };
+    match run(&root, command) {
+        Ok(()) => code(exit_code::OK),
+        Err(CommandError::Manifest(error)) => {
+            eprintln!("rag-hub: {error}");
+            code(exit_code::USAGE)
+        }
+        Err(CommandError::Admin(error)) => {
+            eprintln!("rag-hub: {error}");
+            code(error.exit_code())
+        }
+    }
+}
+
+enum CommandError {
+    /// A manifest cannot be read or is not valid.
+    Manifest(String),
+    Admin(AdminError),
+}
+
+impl From<String> for CommandError {
+    fn from(error: String) -> Self {
+        Self::Manifest(error)
+    }
+}
+
+impl From<AdminError> for CommandError {
+    fn from(error: AdminError) -> Self {
+        Self::Admin(error)
+    }
+}
+
+fn read_manifest<T>(
+    path: &Path,
+    parse: impl FnOnce(&str) -> Result<T, rag_models::ModelError>,
+) -> Result<T, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    parse(&text).map_err(|error| format!("{}: {error} ({})", path.display(), error.code()))
+}
+
+fn print_row(row: &rag_models::registry::ModelRow) {
+    println!(
+        "{}  {:<8}  {}  {} dims  runtime {}  imported {}",
+        row.id, row.state, row.name, row.dimensions, row.runtime.version, row.imported_at
+    );
+}
+
+fn read_runtime(
+    runtime_dir: &Path,
+    manifest: Option<PathBuf>,
+) -> Result<rag_models::RuntimeManifest, String> {
+    let path = manifest.unwrap_or_else(|| runtime_dir.join("rag-runtime.json"));
+    read_manifest(&path, rag_models::RuntimeManifest::parse)
+}
+
+fn model(root: &DataRoot, command: ModelCommand) -> Result<(), CommandError> {
+    match command {
+        ModelCommand::Import {
+            model_dir,
+            runtime_dir,
+            manifest,
+            runtime_manifest,
+            apply,
+            ..
+        } => {
+            let manifest = manifest.unwrap_or_else(|| model_dir.join("rag-model.json"));
+            let source = rag_models::registry::Source {
+                model: read_manifest(&manifest, rag_models::ModelManifest::parse)?,
+                runtime: read_runtime(&runtime_dir, runtime_manifest)?,
+                model_dir,
+                runtime_dir,
+            };
+            let report = rag_hub::admin::model_import(root, &source, apply)?;
+            let p = &report.preview;
+            println!("model {} ({})", p.id, p.model.name);
+            println!("  fingerprint {}", p.fingerprint);
+            println!(
+                "  files verified: {} model, {} runtime (ONNX Runtime {})",
+                p.model.files.len(),
+                p.runtime.files.len(),
+                p.runtime.version
+            );
+            println!(
+                "  probe: {} dims, related {:.4} > unrelated {:.4}",
+                p.probe.dimensions, p.probe.related, p.probe.unrelated
+            );
+            match report.recorded {
+                Some(row) => println!(
+                    "imported as {}; publish with `rag-hub model publish {}`",
+                    row.state, row.id
+                ),
+                None => println!("{PREVIEW_ONLY}"),
+            }
+        }
+        ModelCommand::Publish { id, .. } => {
+            let row = rag_hub::admin::model_publish(root, &id)?;
+            println!("published");
+            print_row(&row);
+        }
+        ModelCommand::Retire { id, .. } => {
+            let row = rag_hub::admin::model_retire(root, &id)?;
+            println!("retired");
+            print_row(&row);
+        }
+        ModelCommand::List { .. } => {
+            let rows = rag_hub::admin::model_list(root)?;
+            if rows.is_empty() {
+                println!("no models imported");
+            }
+            rows.iter().for_each(print_row);
+        }
+    }
+    Ok(())
+}
+
+const PREVIEW_ONLY: &str = "preview only: nothing written (add --apply to import)";
+
+fn print_reranker(row: &rag_models::rerank_registry::RerankRow) {
+    println!(
+        "{}  {:<8}  {}  thresholds {} / {}  runtime {}  imported {}",
+        row.id,
+        row.state,
+        row.name,
+        row.model.min_best,
+        row.model.min_each,
+        row.runtime.version,
+        row.imported_at
+    );
+}
+
+fn reranker(root: &DataRoot, command: ModelCommand) -> Result<(), CommandError> {
+    match command {
+        ModelCommand::Import {
+            model_dir,
+            runtime_dir,
+            manifest,
+            runtime_manifest,
+            apply,
+            ..
+        } => {
+            let manifest = manifest.unwrap_or_else(|| model_dir.join("rag-reranker.json"));
+            let source = rag_models::rerank_registry::RerankSource {
+                model: read_manifest(&manifest, rag_models::RerankManifest::parse)?,
+                runtime: read_runtime(&runtime_dir, runtime_manifest)?,
+                model_dir,
+                runtime_dir,
+            };
+            let report = rag_hub::admin::reranker_import(root, &source, apply)?;
+            let p = &report.preview;
+            println!("reranker {} ({})", p.id, p.model.name);
+            println!("  fingerprint {}", p.fingerprint);
+            println!(
+                "  files verified: {} model, {} runtime (ONNX Runtime {})",
+                p.model.files.len(),
+                p.runtime.files.len(),
+                p.runtime.version
+            );
+            println!(
+                "  probe: {} published scores, at most {:.3} away (allowed {})",
+                p.probe.pairs, p.probe.worst_difference, p.model.reference_tolerance
+            );
+            println!(
+                "  thresholds: best {}, each {}",
+                p.model.min_best, p.model.min_each
+            );
+            let budget = rag_hub::rerank::BUDGET.as_millis();
+            println!(
+                "  slowest question here: {} ms of the {budget} ms a search allows",
+                report.slowest_ms
+            );
+            if u128::from(report.slowest_ms) > budget {
+                println!(
+                    "  WARNING: too slow on this machine; questions with long passages will keep the order of the two branches"
+                );
+            }
+            match report.recorded {
+                Some(row) => println!(
+                    "imported as {}; publish with `rag-hub reranker publish {}`",
+                    row.state, row.id
+                ),
+                None => println!("{PREVIEW_ONLY}"),
+            }
+        }
+        ModelCommand::Publish { id, .. } => {
+            let row = rag_hub::admin::reranker_publish(root, &id)?;
+            println!("published");
+            print_reranker(&row);
+        }
+        ModelCommand::Retire { id, .. } => {
+            let row = rag_hub::admin::reranker_retire(root, &id)?;
+            println!("retired");
+            print_reranker(&row);
+        }
+        ModelCommand::List { .. } => {
+            let rows = rag_hub::admin::reranker_list(root)?;
+            if rows.is_empty() {
+                println!("no rerankers imported");
+            }
+            rows.iter().for_each(print_reranker);
+        }
+    }
+    Ok(())
 }
 
 fn read_password(from_stdin: bool) -> Result<String, String> {

@@ -192,12 +192,18 @@ impl Hub {
             ),
         };
         let state = AppState::new(crate::build_info(), site);
+        state.models().set_dir(config.data_root.models_dir());
         let app = router(state.clone(), config.web_dir.as_deref());
 
+        // The embedding model loads after the store, in the background: the
+        // Hub is ready (keyword search) before the model is.
         let opener = match early_store {
             Some(store) => {
                 state.set_ready(store);
-                None
+                let state = state.clone();
+                Some(tokio::task::spawn_blocking(move || {
+                    crate::models::load_active(&state);
+                }))
             }
             None => {
                 let state = state.clone();
@@ -205,7 +211,10 @@ impl Hub {
                 let lock = Arc::clone(&lock);
                 Some(tokio::task::spawn_blocking(move || {
                     match open_store(&root, &lock) {
-                        Ok(store) => state.set_ready(Arc::new(store)),
+                        Ok(store) => {
+                            state.set_ready(Arc::new(store));
+                            crate::models::load_active(&state);
+                        }
                         Err(error) => {
                             tracing::error!(%error, "store failed to open; readiness stays not_ready");
                             state.set_failed();
@@ -219,9 +228,10 @@ impl Hub {
         let (worker_stop, worker_stop_rx) = watch::channel(false);
         let worker = crate::jobs::spawn(
             state.clone(),
-            worker_stop_rx,
+            worker_stop_rx.clone(),
             crate::jobs::fail_point_from_env(),
         );
+        let embedder = crate::embed_jobs::spawn(state.clone(), worker_stop_rx);
         let task_state = state.clone();
         let task = tokio::spawn(async move {
             serve(listener, app, filter, acceptor, stop_rx, task_state.clone()).await;
@@ -234,6 +244,11 @@ impl Hub {
             }
             let _ = worker_stop.send(true);
             let _ = worker.await;
+            let _ = embedder.await;
+            // No request is left: end the reranking thread, so that no
+            // inference runs while the process exits.
+            let closing = task_state.clone();
+            let _ = tokio::task::spawn_blocking(move || closing.models().rerankers().close()).await;
             let mut result = Ok(());
             if let Some(store) = task_state.take_store() {
                 let stopped =

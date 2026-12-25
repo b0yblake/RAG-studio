@@ -43,6 +43,23 @@ pub(crate) fn api_routes(state: AppState) -> Router<AppState> {
         .route(api::SEARCH_PATH, post(crate::search_routes::search))
         .route(api::STATUS_PATH, get(crate::search_routes::status))
         .route(api::CHUNK_PATH, get(crate::search_routes::get_chunk))
+        .route(api::ADMIN_MODELS_PATH, get(crate::models::list_models))
+        .route(
+            api::ADMIN_MODEL_PUBLISH_PATH,
+            post(crate::models::publish_model),
+        )
+        .route(
+            api::ADMIN_MODEL_RETIRE_PATH,
+            post(crate::models::retire_model),
+        )
+        .route(
+            api::ADMIN_RERANKER_PUBLISH_PATH,
+            post(crate::rerankers::publish_reranker),
+        )
+        .route(
+            api::ADMIN_RERANKER_RETIRE_PATH,
+            post(crate::rerankers::retire_reranker),
+        )
         .merge(pairing_routes())
         .merge(document_routes())
         .route_layer(middleware::from_fn_with_state(state, origin_guard))
@@ -366,7 +383,7 @@ pub(crate) fn denial_reason(error: &AuthError) -> &'static str {
     match error {
         AuthError::Unauthenticated => "inactive_account",
         AuthError::NotFound => "not_visible",
-        AuthError::Forbidden(code) => code,
+        AuthError::Forbidden(code) | AuthError::CredentialRejected(code) => code,
         _ => "denied",
     }
 }

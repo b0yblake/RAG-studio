@@ -107,6 +107,20 @@ pub fn validate(conn: &Connection, presented: &str) -> rusqlite::Result<Option<A
     .optional()
 }
 
+/// Whether a session validated earlier in this request is still open: asked
+/// again before an answer that took long to make leaves the Hub. The
+/// account and the project are decided again by the search itself.
+pub fn still_open(conn: &Connection, session_id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        &format!(
+            "SELECT EXISTS (SELECT 1 FROM sessions
+                 WHERE id = ?1 AND revoked_at IS NULL AND expires_at > {NOW})"
+        ),
+        [session_id],
+        |row| row.get(0),
+    )
+}
+
 /// Records activity for the idle timeout.
 pub fn touch(tx: &Transaction<'_>, session_id: &str) -> rusqlite::Result<()> {
     tx.execute(

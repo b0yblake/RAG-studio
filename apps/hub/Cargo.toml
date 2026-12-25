@@ -18,6 +18,7 @@ ipnet = "2.12.3"
 rag-auth = { version = "0.1.0", path = "../../crates/auth" }
 rag-core = { version = "0.1.0", path = "../../crates/core" }
 rag-documents = { version = "0.1.0", path = "../../crates/documents" }
+rag-models = { version = "0.1.0", path = "../../crates/models" }
 rag-search = { version = "0.1.0", path = "../../crates/search" }
 rag-store = { version = "0.1.0", path = "../../crates/store" }
 rpassword = "7.5.5"

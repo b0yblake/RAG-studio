@@ -20,10 +20,11 @@ use rag_auth::audit::{self, Event, Outcome};
 use rag_auth::devices::{
     self, BindingView, Claim, Credentials, DeviceSession, NewPairing, PairingView, Redeemed,
 };
-use rag_auth::sessions::ActiveSession;
+use rag_auth::sessions::{self, ActiveSession};
 use rag_auth::{AuthError, Principal};
 use rag_core::api::error_code;
 use rag_search::Channel;
+use rag_store::rusqlite::{self, Connection};
 use serde::{Deserialize, Serialize};
 
 use crate::routes::{
@@ -142,6 +143,32 @@ pub(crate) fn ambiguous(ctx: &Ctx) -> Response {
     )
 }
 
+/// What a request was authenticated with.
+pub(crate) enum Credential {
+    Session(String),
+    Binding(String),
+}
+
+impl Credential {
+    /// Refuses when the credential was revoked or ran out since the request
+    /// was authenticated: a search may take seconds (reranking).
+    pub(crate) fn recheck(
+        &self,
+        conn: &Connection,
+        now: &str,
+    ) -> rusqlite::Result<Result<(), AuthError>> {
+        Ok(match self {
+            Self::Session(id) if !sessions::still_open(conn, id)? => {
+                Err(AuthError::Unauthenticated)
+            }
+            Self::Binding(id) if !devices::still_usable(conn, id, now)? => {
+                Err(AuthError::CredentialRejected("credential_revoked"))
+            }
+            _ => Ok(()),
+        })
+    }
+}
+
 /// Who reads `status`, `search` and chunks: a person's session (internal
 /// channel) or a device credential (the binding's project and channel).
 pub(crate) enum Reader {
@@ -165,6 +192,14 @@ impl Reader {
                 "chatgpt" => Channel::Chatgpt,
                 _ => Channel::Internal,
             },
+        }
+    }
+
+    /// The credential of this request, to ask about again later.
+    pub(crate) fn credential(&self) -> Credential {
+        match self {
+            Self::Person(session) => Credential::Session(session.session_id.clone()),
+            Self::Device(session) => Credential::Binding(session.binding_id.clone()),
         }
     }
 

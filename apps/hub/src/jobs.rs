@@ -56,7 +56,11 @@ pub fn spawn(
                 continue;
             };
             let wait = match tokio::task::spawn_blocking(move || worker::step(&store, fail)).await {
-                Ok(Ok(Step::Advanced { .. })) => continue,
+                Ok(Ok(Step::Advanced { .. })) => {
+                    // A snapshot may have become active: new chunks to embed.
+                    state.models().wake();
+                    continue;
+                }
                 Ok(Ok(Step::Idle)) => IDLE_POLL,
                 Ok(Err(error)) => {
                     tracing::warn!(%error, "publish worker step failed; will retry");

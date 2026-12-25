@@ -59,6 +59,8 @@ struct Inner {
     /// invalidates every cursor. `None` only if the system RNG failed:
     /// chunk reads then fail closed.
     cursor_key: Option<rag_search::CursorKey>,
+    /// The embedding model (L07): off, loading, ready or failed.
+    models: crate::models::Models,
     /// Fixed UTC time for rule effective dates (K03 tests). Debug builds
     /// only; release builds always read the system clock.
     #[cfg(debug_assertions)]
@@ -86,6 +88,7 @@ impl AppState {
                 shutting_down: AtomicBool::new(false),
                 worker_wake: tokio::sync::Notify::new(),
                 cursor_key: rag_search::CursorKey::generate().ok(),
+                models: crate::models::Models::default(),
                 #[cfg(debug_assertions)]
                 test_clock: RwLock::new(None),
             }),
@@ -98,6 +101,11 @@ impl AppState {
 
     pub(crate) fn cursor_key(&self) -> Option<&rag_search::CursorKey> {
         self.inner.cursor_key.as_ref()
+    }
+
+    /// The embedding model the Hub holds.
+    pub fn models(&self) -> &crate::models::Models {
+        &self.inner.models
     }
 
     /// Fixes the clock used for rule effective dates, or releases it with

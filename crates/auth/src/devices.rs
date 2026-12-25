@@ -1157,6 +1157,12 @@ pub fn authenticate(
     }))
 }
 
+/// Whether a binding authenticated earlier in this request may still read:
+/// asked again before an answer that took long to make leaves the Hub.
+pub fn still_usable(conn: &Connection, binding_id: &str, now: &str) -> rusqlite::Result<bool> {
+    Ok(load_binding(conn, binding_id)?.is_some_and(|b| b.usable(now)))
+}
+
 pub fn touch(tx: &Transaction<'_>, binding_id: &str, now: &str) -> rusqlite::Result<()> {
     tx.execute(
         "UPDATE bindings SET last_used_at = ?2 WHERE id = ?1",

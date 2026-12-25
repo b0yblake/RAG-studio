@@ -66,6 +66,14 @@ pub const PROJECT_CHANNELS_PATH: &str = "/api/v1/projects/{project_id}/channels"
 pub const DOCUMENT_CHANNELS_PATH: &str =
     "/api/v1/projects/{project_id}/documents/{document_id}/channels";
 
+/// Embedding models of the Hub (operators only, L07).
+pub const ADMIN_MODELS_PATH: &str = "/api/v1/admin/models";
+pub const ADMIN_MODEL_PUBLISH_PATH: &str = "/api/v1/admin/models/{model_id}/publish";
+pub const ADMIN_MODEL_RETIRE_PATH: &str = "/api/v1/admin/models/{model_id}/retire";
+/// Rerankers are listed with the models.
+pub const ADMIN_RERANKER_PUBLISH_PATH: &str = "/api/v1/admin/rerankers/{reranker_id}/publish";
+pub const ADMIN_RERANKER_RETIRE_PATH: &str = "/api/v1/admin/rerankers/{reranker_id}/retire";
+
 /// Header carrying the client's retry key on publish requests.
 pub const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
 
@@ -112,6 +120,9 @@ pub const REGISTERED_ROUTES: &[&str] = &[
     BINDING_REVOKE_PATH,
     PROJECT_CHANNELS_PATH,
     DOCUMENT_CHANNELS_PATH,
+    ADMIN_MODELS_PATH,
+    ADMIN_MODEL_PUBLISH_PATH,
+    ADMIN_MODEL_RETIRE_PATH,
 ];
 
 /// Studio has no chat and generates no answers (PLAN 4.6). No route may

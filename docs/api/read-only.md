@@ -46,6 +46,18 @@ Hub không lưu token dạng rõ, không ghi token vào log hay audit. Client ph
 
 Phản hồi không chứa đường dẫn file trên Hub, credential, danh sách project hay dữ liệu của project khác.
 
+### Cảnh báo khi Hub tìm yếu hơn bình thường (L07)
+
+`mode_used` ghi chế độ thực chạy (`keyword` hoặc `hybrid`). Các mã sau trong `warnings` cho biết lượt đó thiếu một phần:
+
+| Mã | Lượt tìm đó |
+|---|---|
+| `model_unavailable`, `query_embedding_failed`, `embedding_pending` | Chỉ tìm bằng từ khóa: model chưa sẵn sàng, lỗi khi đọc câu hỏi, hoặc có tài liệu chưa có vector |
+| `rerank_partial` | Đã xếp hạng lại, trừ một hoặc hai đoạn cuối |
+| `rerank_timeout`, `rerank_busy`, `rerank_failed`, `reranker_unavailable` | Không xếp hạng lại, giữ thứ tự gộp của hai nhánh |
+
+`no_match` kèm một trong các mã này **chưa chứng minh kho không có đáp án**. Client nên tìm lại một lần sau vài giây; nếu vẫn vậy thì nói rõ lượt tìm bị giới hạn. Thiết kế: [ADR 0010](../adr/0010-reranker.md).
+
 ### Thiết bị tự thu hồi (L06)
 
 `POST /api/v1/device/revoke` với `Authorization: Bearer <access token>`, không cần body. Hub thu hồi **đúng binding của token đó** cùng mọi token của nó, ghi audit `binding.revoke` với tác nhân là thiết bị, rồi trả `200 {binding:{id, status:"revoked"}}`. Binding khác của cùng người, cùng project không bị ảnh hưởng. `rag-bridge disconnect` dùng endpoint này khi gỡ thư mục cuối cùng (mục 7).
