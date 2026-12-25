@@ -164,7 +164,7 @@ impl World {
             .expect("search")
     }
 
-    /// The excerpt is verbatim text of its line in the published source.
+    /// The excerpt is verbatim text of its lines in the published source.
     fn assert_quote(&self, response: &SearchResponse) {
         for hit in &response.hits {
             let source = self
@@ -173,13 +173,20 @@ impl World {
                 .expect("source");
             assert_eq!(source.revision_id, hit.revision);
             let text = lf_form(std::str::from_utf8(&source.bytes).expect("utf-8"));
-            let line = text.lines().nth(hit.line_start - 1).expect("line");
+            let lines: Vec<&str> = text.lines().collect();
+            let quoted = lines[hit.line_start - 1..hit.line_end].join("\n");
             assert!(
-                line.contains(&hit.excerpt),
-                "{}:{} {line:?} does not contain {:?}",
+                quoted.contains(&hit.excerpt),
+                "{}:{}-{} {quoted:?} does not contain {:?}",
                 hit.path,
                 hit.line_start,
+                hit.line_end,
                 hit.excerpt
+            );
+            // Exactly those lines: neither end is outside the excerpt.
+            assert_eq!(
+                hit.excerpt.lines().count(),
+                hit.line_end - hit.line_start + 1
             );
             assert!(!hit.excerpt.contains('#'), "headings are not quoted");
             assert!(hit.source_url.starts_with(BASE));
@@ -641,4 +648,77 @@ fn cloud_channels_only_see_documents_shared_with_them() {
         .find_as(&w.reader, Channel::Chatgpt, "PAY-409", Some(10))
         .expect("search");
     assert_eq!(chatgpt.status, "no_match");
+}
+
+#[test]
+fn a_repeated_passage_is_one_hit_and_what_differs_stays() {
+    let w = World::new();
+    let p1 = w.p1.clone();
+    // The same note three times in one section path, and once under
+    // another heading; the same sentence in a second document.
+    let note = "Gửi yêu cầu hoàn tiền qua cổng nội bộ trước 17 giờ.";
+    let text = format!(
+        "# Hoàn tiền\n\n## Ghi chú\n{note}\n\n## Ghi chú\n{note}\n\n## Ghi chú\n{note}\n\n## Ví điện tử\n{note}\n"
+    );
+    let (doc, _) = w.publish_new(&w.editor, &p1, "policy/refunds.md", &text, false);
+    let other = format!("# Hỗ trợ\n\n## Hoàn tiền\n{note}\n");
+    let (second, _) = w.publish_new(&w.editor, &p1, "support/faq.md", &other, false);
+
+    let found = w
+        .find_as(
+            &w.reader,
+            Channel::Internal,
+            "hoàn tiền qua cổng nội bộ trước mấy giờ",
+            Some(10),
+        )
+        .expect("search");
+    w.assert_quote(&found);
+    let mut seen: Vec<(&str, &str)> = found
+        .hits
+        .iter()
+        .map(|hit| (hit.doc_id.as_str(), hit.section_path.as_str()))
+        .collect();
+    seen.sort_unstable();
+    let mut expected = vec![
+        (doc.as_str(), "Hoàn tiền > Ghi chú"),
+        (doc.as_str(), "Hoàn tiền > Ví điện tử"),
+        (second.as_str(), "Hỗ trợ > Hoàn tiền"),
+    ];
+    expected.sort_unstable();
+    assert_eq!(seen, expected);
+    assert!(
+        found
+            .hits
+            .iter()
+            .all(|hit| hit.excerpt == note && !hit.partial)
+    );
+}
+
+#[test]
+fn an_excerpt_brings_the_lines_around_and_tells_when_the_chunk_goes_on() {
+    let w = World::new();
+    let p1 = w.p1.clone();
+    let filler = "Nhân viên ghi nhận yêu cầu, kiểm tra chứng từ và báo lại cho khách.\n".repeat(8);
+    let text = format!(
+        "# Bảo hành\n\n## Đổi máy\nĐổi máy mới trong 30 ngày đầu.\nKhông áp dụng cho máy rơi vỡ.\n\n## Sửa máy\nSửa máy miễn phí trong 12 tháng.\n{filler}Ngoại lệ: pin chỉ được sửa trong 6 tháng.\n"
+    );
+    w.publish_new(&w.editor, &p1, "policy/warranty.md", &text, false);
+
+    // Rule and exception on neighbouring lines: one hit answers.
+    let found = w.find("đổi máy mới trong bao nhiêu ngày");
+    w.assert_quote(&found);
+    let top = &found.hits[0];
+    assert_eq!(
+        top.excerpt,
+        "Đổi máy mới trong 30 ngày đầu.\nKhông áp dụng cho máy rơi vỡ."
+    );
+    assert_eq!((top.line_start, top.line_end, top.partial), (4, 5, false));
+
+    // The exception is too far down: the hit says there is more.
+    let found = w.find("sửa máy miễn phí mấy tháng");
+    w.assert_quote(&found);
+    let top = &found.hits[0];
+    assert!(top.excerpt.starts_with("Sửa máy miễn phí trong 12 tháng."));
+    assert!(top.partial && !top.excerpt.contains("Ngoại lệ"));
+    assert!(top.excerpt.chars().count() <= 520);
 }

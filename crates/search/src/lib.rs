@@ -20,6 +20,7 @@
 pub mod cursor;
 pub mod effect;
 pub mod evidence;
+pub mod excerpt;
 pub mod query;
 pub mod rank;
 pub mod scope;

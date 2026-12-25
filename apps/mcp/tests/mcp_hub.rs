@@ -1515,3 +1515,240 @@ fn the_bridge_crate_graph_has_no_database_or_model() {
         assert!(!tree.contains(banned), "rag-mcp depends on {banned}");
     }
 }
+
+// ------------------------------------------------------------------ K06 ----
+
+/// One question as a host that follows the tool descriptions asks it: search,
+/// stop as soon as the evidence is there, open one partial hit if not, else
+/// search once more. Every result line counts, whatever is in it.
+#[derive(Debug, Default)]
+struct Turn {
+    searches: usize,
+    gets: usize,
+    bytes: usize,
+    /// Bytes of excerpt text sent again inside a chunk window.
+    repeated: usize,
+    text: String,
+}
+
+struct Host<'a> {
+    stdin: std::process::ChildStdin,
+    lines: &'a mpsc::Receiver<Value>,
+    id: i64,
+}
+
+impl Host<'_> {
+    /// Calls a tool; returns its JSON and the bytes of the result line.
+    fn call(&mut self, tool: &str, args: Value) -> (Value, usize) {
+        self.id += 1;
+        send(
+            &mut self.stdin,
+            json!({"jsonrpc": "2.0", "id": self.id, "method": "tools/call",
+                   "params": {"name": tool, "arguments": args}}),
+        );
+        let answer = wait_for(self.lines, self.id, Duration::from_secs(20));
+        let text = answer["result"]["content"][0]["text"]
+            .as_str()
+            .expect("text");
+        assert_eq!(answer["result"]["isError"], false, "{text}");
+        (
+            serde_json::from_str(text).expect("json"),
+            answer.to_string().len() + 1,
+        )
+    }
+
+    fn ask(&mut self, queries: &[&str], needs: &[&str]) -> Turn {
+        let mut turn = Turn::default();
+        let enough = |turn: &Turn| needs.iter().all(|need| turn.text.contains(need));
+        for query in queries {
+            let (found, bytes) = self.call("search_knowledge", json!({ "query": query }));
+            turn.searches += 1;
+            turn.bytes += bytes;
+            let hits = found["hits"].as_array().expect("hits");
+            assert!(hits.len() <= 3, "k is 3 unless asked otherwise");
+            for hit in hits {
+                let excerpt = hit["excerpt"].as_str().expect("excerpt");
+                assert!(excerpt.chars().count() <= 520);
+                turn.text.push_str(excerpt);
+                turn.text.push('\n');
+            }
+            if enough(&turn) || needs.is_empty() {
+                return turn;
+            }
+            let partial = hits.iter().find(|hit| hit["partial"] == true);
+            if let Some(hit) = partial.filter(|_| turn.gets == 0) {
+                let (window, bytes) = self.call(
+                    "get_chunk",
+                    json!({ "chunk_id": hit["chunk_id"], "snapshot": found["snapshot"] }),
+                );
+                turn.gets += 1;
+                turn.bytes += bytes;
+                turn.repeated += hit["excerpt"].as_str().expect("excerpt").len();
+                turn.text.push_str(window["text"].as_str().expect("text"));
+                if enough(&turn) {
+                    return turn;
+                }
+            }
+        }
+        turn
+    }
+}
+
+/// K06 through the real `rag-mcp` process: what one question costs, by
+/// bytes of every tool result, for questions of one fact and of several
+/// conditions. It measures the product's side; how a real AI behaves is
+/// checked with that AI (L08-T04).
+#[test]
+fn k06_one_question_stays_within_its_budget() {
+    const TARGET: usize = 12 * 1024;
+    let t = team();
+    let mut full = 0;
+    let mut add = |path: &str, text: &str| {
+        full += text.len();
+        doc_at(&t.admin1, &t.p1, path, text, false);
+    };
+    let mut handbook = String::from("# Sổ tay vận hành\n");
+    for n in 1..=100 {
+        handbook.push_str(&format!(
+            "\n## Quy định {n:03}\nPhòng ban số {n:03} lưu hồ sơ loại QD-{n:03} trong {} ngày.\nHồ sơ quá hạn được chuyển sang kho lưu trữ chung của công ty.\n",
+            n + 10
+        ));
+    }
+    add("guide/handbook.md", &handbook);
+    let filler =
+        "Nhân viên ghi nhận yêu cầu, kiểm tra chứng từ và báo lại cho khách trong ngày làm việc.\n"
+            .repeat(8);
+    add(
+        "policy/warranty.md",
+        &format!(
+            "# Bảo hành\n\n## Đổi máy\nĐổi máy mới trong 30 ngày đầu.\nKhông áp dụng cho máy rơi vỡ.\n\n## Sửa máy\nSửa máy miễn phí trong 12 tháng.\n{filler}Ngoại lệ: pin chỉ được sửa trong 6 tháng.\n"
+        ),
+    );
+    add(
+        "policy/shipping.md",
+        "# Giao hàng\n\n## Phí giao\nMiễn phí giao hàng cho đơn từ 500 nghìn đồng.\n\n## Vùng xa\nĐơn đi hải đảo cộng thêm 40 nghìn đồng.\n",
+    );
+    add(
+        "policy/transfer.md",
+        "# Chuyển khoản\n\n## Hạn mức\nHạn mức chuyển khoản nhanh là 499 triệu đồng một lần.\n\n## Phí\nPhí chuyển khoản nhanh là 3.300 đồng.\n",
+    );
+
+    // Three long passages on one subject: the most a search can send.
+    for (file, team) in [("a", "miền Bắc"), ("b", "miền Trung"), ("c", "miền Nam")] {
+        let line = format!(
+            "Đội khảo sát {team} đo độ ẩm, chụp ảnh hiện trường và lập biên bản kiểm định.\n"
+        );
+        add(
+            &format!("survey/{file}.md"),
+            &format!("# Khảo sát\n\n## Kiểm định\n{}", line.repeat(10)),
+        );
+    }
+
+    let home_dir = tempfile::tempdir().expect("home");
+    let repo = tempfile::tempdir().expect("repo");
+    let binding = pair_device(&t.lab, &t.reader_b, home_dir.path(), &t.p1, repo.path());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_rag-mcp"))
+        .args(["--binding", &binding])
+        .env("RAG_BRIDGE_HOME", home_dir.path())
+        .env("CLAUDE_PROJECT_DIR", repo.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let lines = read_lines(child.stdout.take().expect("stdout"));
+    handshake(&mut stdin, &lines);
+    let mut host = Host {
+        stdin,
+        lines: &lines,
+        id: 1,
+    };
+
+    // (name, queries, what the answer needs, searches, chunks opened)
+    type Case<'a> = (&'a str, &'a [&'a str], &'a [&'a str], usize, usize);
+    let cases: &[Case<'_>] = &[
+        (
+            "one fact",
+            &["phí chuyển khoản nhanh"],
+            &["3.300 đồng"],
+            1,
+            0,
+        ),
+        (
+            "no accents",
+            &["phi chuyen khoan nhanh"],
+            &["3.300 đồng"],
+            1,
+            0,
+        ),
+        (
+            "a code",
+            &["hồ sơ QD-042 lưu bao lâu"],
+            &["QD-042 trong 52 ngày"],
+            1,
+            0,
+        ),
+        (
+            "rule and exception side by side",
+            &["đổi máy mới trong bao nhiêu ngày"],
+            &["30 ngày", "máy rơi vỡ"],
+            1,
+            0,
+        ),
+        (
+            "exception outside the excerpt",
+            &["sửa máy miễn phí mấy tháng"],
+            &["12 tháng", "6 tháng"],
+            1,
+            1,
+        ),
+        (
+            "two conditions of two sections",
+            &[
+                "miễn phí giao hàng đơn từ bao nhiêu",
+                "phụ phí giao đơn đi hải đảo",
+            ],
+            &["500 nghìn", "40 nghìn"],
+            2,
+            0,
+        ),
+        ("nothing to find", &["lịch nghỉ tết dương"], &[], 1, 0),
+    ];
+    for (name, queries, needs, searches, gets) in cases {
+        let turn = host.ask(queries, needs);
+        println!(
+            "K06 {name}: {} search, {} get, {} bytes ({} sent twice; all sources {full})",
+            turn.searches, turn.gets, turn.bytes, turn.repeated
+        );
+        for need in *needs {
+            assert!(turn.text.contains(need), "{name}: {need} missing");
+        }
+        assert!(turn.searches <= *searches, "{name}: {turn:?}");
+        assert_eq!(turn.gets, *gets, "{name}: {turn:?}");
+        assert!(turn.bytes <= TARGET, "{name}: {} bytes", turn.bytes);
+        assert!(turn.bytes * 3 < full, "{name}: no better than whole files");
+    }
+    // The most a question may cost: two full searches and one chunk.
+    let worst = host.ask(
+        &[
+            "đội khảo sát lập biên bản kiểm định",
+            "khảo sát đo độ ẩm chụp ảnh",
+        ],
+        &["(không có trong kho)"],
+    );
+    println!(
+        "K06 worst: {} bytes ({} sent twice)",
+        worst.bytes, worst.repeated
+    );
+    assert_eq!((worst.searches, worst.gets), (2, 1));
+    assert!(
+        worst.bytes > 6 * 1024,
+        "the passages are long: {}",
+        worst.bytes
+    );
+    assert!(worst.bytes <= TARGET, "{} bytes", worst.bytes);
+    drop(host);
+    let (code, _, _) = wait_or_kill(child, Duration::from_secs(8));
+    assert!(code.is_some());
+}

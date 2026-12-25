@@ -14,6 +14,7 @@ use rag_index::CHUNKER;
 use rag_store::rusqlite::{self, Connection, OptionalExtension, params};
 
 use crate::cursor::{self, Binding, CURSOR_TTL_SECONDS, CursorError, CursorKey, MAX_CURSOR_CHARS};
+use crate::excerpt::{short_heading, short_section};
 use crate::scope::{self, Channel, Scope, VisibleDoc, json_array};
 use crate::service::{ModelState, missing_vectors, source_url};
 use crate::{SearchError, SearchResult};
@@ -28,6 +29,7 @@ pub const CONTRACT: &str = "rag-studio/retrieval@1";
 pub const CAPABILITIES: &[&str] = &[
     "search.groups",
     "search.conflict",
+    "search.partial",
     "get_chunk.cursor",
     "stale_snapshot",
 ];
@@ -306,8 +308,8 @@ pub fn get_chunk_with(
         revision: doc.revision_id,
         chunk_id: req.chunk_id.to_owned(),
         path: doc.path,
-        heading: stored.heading,
-        section_path: stored.section_path,
+        heading: short_heading(&stored.heading),
+        section_path: short_section(&stored.section_path),
         line_start,
         line_end,
         offset,

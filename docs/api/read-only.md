@@ -44,6 +44,8 @@ Hub không lưu token dạng rõ, không ghi token vào log hay audit. Client ph
 - **Quy tắc thay thế và ngoại lệ (K03)** cũng xét theo kênh. Nếu bản thay thế có hiệu lực nhưng kênh không được đọc, kênh đó không nhận lại bản cũ. Nếu ngoại lệ bắt buộc không đọc được, cả nhóm bị ẩn.
 - **Quyền được xét lại ở mỗi request.** Một tài liệu bị thu hồi chia sẻ giữa search và get sẽ trả `404` ở get. Snapshot cũ trả `409 stale_snapshot`, khi đó cần tìm lại.
 
+Mỗi hit có `excerpt` gồm các dòng nguyên văn quanh dòng khớp nhất, tối đa 520 ký tự, và `locator` ghi đúng khoảng dòng đó. `partial: true` nghĩa là đoạn còn văn bản ngoài trích đoạn; chỉ khi đó gọi `chunks/{chunk_id}` mới có thêm nội dung.
+
 Phản hồi không chứa đường dẫn file trên Hub, credential, danh sách project hay dữ liệu của project khác.
 
 ### Cảnh báo khi Hub tìm yếu hơn bình thường (L07)
@@ -73,10 +75,11 @@ Mọi endpoint khác đều trả `401 session_required` khi nhận credential t
 
 - file đầy đủ và nguồn theo revision, kể cả `source_url` trong kết quả tìm kiếm (link nguồn chỉ mở được qua phiên Web hợp lệ);
 - danh sách tài liệu, nháp, tạo hoặc sửa tài liệu, publish, withdraw, trạng thái job;
+- các đợt lập chỉ mục và yêu cầu đồng bộ (`…/index-runs`), kể cả khi người ghép thiết bị là quản trị project ([ADR 0011](../adr/0011-index-runs-and-read-budget.md));
 - người dùng, project, thành viên, kênh của project hoặc tài liệu;
 - ghép, xác nhận, liệt kê thiết bị hoặc thu hồi thiết bị khác (chỉ tự thu hồi được chính binding của mình); `me`, đăng xuất.
 
-Gửi cùng lúc `Authorization: Bearer` và cookie phiên ở bất kỳ endpoint nào sẽ bị trả `400 ambiguous_credentials`. Endpoint index-runs chưa có (L07); khi có, nó thuộc nhóm bị chặn này.
+Gửi cùng lúc `Authorization: Bearer` và cookie phiên ở bất kỳ endpoint nào sẽ bị trả `400 ambiguous_credentials`.
 
 ## 5. Mã lỗi và cách client xử lý
 
@@ -97,6 +100,8 @@ Gửi cùng lúc `Authorization: Bearer` và cookie phiên ở bất kỳ endpoi
 Khi chính credential bị từ chối (`token_expired`, `credential_revoked`, `credential_expired`, `invalid_credential`), phản hồi 401 có header `WWW-Authenticate: Bearer realm="rag-hub"`. `session_required` thì không có header này: credential vẫn hợp lệ, chỉ là endpoint đó không dành cho nó.
 
 Giới hạn tốc độ: claim 20/phút/IP, redeem 60/phút/IP, gia hạn 30/phút/IP, đọc 120/phút/binding.
+
+Ngoài số lượt, Hub giới hạn **1 MiB phản hồi mỗi phút** cho mỗi bộ người, kênh và project. Hai thiết bị của một người trên cùng kênh và project dùng chung mức này. Phản hồi làm vượt mức vẫn được trả đủ, lượt sau nhận `429` kèm `Retry-After`. Các mức là tạm, sẽ chỉnh theo tải thật ở L13.
 
 ## 6. Quy tắc gửi lại
 

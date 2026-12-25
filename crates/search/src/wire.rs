@@ -26,6 +26,9 @@ pub struct HitBody {
     pub heading_match: bool,
     pub locator: Locator,
     pub excerpt: String,
+    /// Only sent when true: the chunk has more text than the excerpt.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
     pub source_url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relation: Option<&'static str>,
@@ -48,6 +51,7 @@ impl From<Hit> for HitBody {
                 line_end: hit.line_end,
             },
             excerpt: hit.excerpt,
+            partial: hit.partial,
             source_url: hit.source_url,
             relation: hit.relation,
             related_doc_id: hit.related_doc_id,

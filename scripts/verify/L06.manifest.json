@@ -7,7 +7,7 @@
       "rag_mcp_tools::tests::unknown_fields_and_wrong_types_are_refused",
       "rag_mcp_tools::tests::search_checks_bounds_before_the_hub_is_asked",
       "rag_mcp_tools::tests::chunk_paths_take_only_hub_tokens_and_encode_them",
-      "rag_mcp_tools::tests::a_small_search_reply_passes_unchanged",
+      "rag_mcp_tools::tests::a_small_search_reply_only_loses_what_it_says_twice",
       "rag_mcp_tools::tests::an_oversized_search_reply_drops_whole_groups_from_the_end",
       "rag_mcp_tools::tests::a_first_group_that_cannot_fit_gives_insufficient_evidence_not_half_a_group",
       "rag_mcp_tools::tests::replies_for_another_project_or_chunk_are_discarded",

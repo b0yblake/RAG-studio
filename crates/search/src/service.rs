@@ -1,16 +1,18 @@
 //! Search over the caller's scope (L03-T03, PLAN 4.2 `POST P/search`).
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 use rag_auth::Principal;
-use rag_index::fold::{code_token, codes, fold, names_item, words};
+use rag_index::fold::names_item;
 use rag_store::rusqlite::{self, Connection, OptionalExtension, params};
 
 use crate::evidence::Caller;
+use crate::excerpt::{excerpt, short_heading, short_section};
 use crate::query::Query;
 use crate::rank::{Fields, Stats, idf, score};
 use crate::scope::{Channel, Scope, scope};
-use crate::{DEFAULT_K, MAX_EXCERPT_CHARS, MAX_K, SearchError, SearchResult};
+use crate::{DEFAULT_K, MAX_K, SearchError, SearchResult};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SearchRequest<'a> {
@@ -167,6 +169,9 @@ pub struct Hit {
     pub line_end: usize,
     /// A substring of the chunk's `source_text`, at most 520 characters.
     pub excerpt: String,
+    /// The chunk has more text than `excerpt`: only then can `get_chunk`
+    /// add anything.
+    pub partial: bool,
     /// True when the query matched the headings or path of the chunk.
     pub heading_match: bool,
     /// Built by the Hub; opening it decides access again.
@@ -475,7 +480,7 @@ fn run(
                     by_rank()
                 }
                 Reranking::Ready(by) => {
-                    let mut all = fuse(&scope, &query, &keywords.ranked, &near);
+                    let mut all = distinct(fuse(&scope, &query, &keywords.ranked, &near));
                     all.truncate(RERANK_CANDIDATES);
                     let asked = all.len();
                     let scores = scores(req.query, &all, &by);
@@ -500,6 +505,7 @@ fn run(
             }
         }
     };
+    let ranked = distinct(ranked);
     if ranked.is_empty() {
         return Ok(Ok(response));
     }
@@ -508,7 +514,7 @@ fn run(
         .into_iter()
         .filter_map(|pick| {
             let doc = scope.doc_by_set(&pick.candidate.chunk_set_id)?;
-            let (excerpt, line) = excerpt(
+            let quote = excerpt(
                 &pick.candidate.source_text,
                 pick.candidate.line_start,
                 &query,
@@ -518,19 +524,20 @@ fn run(
                 revision: doc.revision_id.clone(),
                 chunk_id: pick.candidate.chunk_id.clone(),
                 path: doc.path.clone(),
-                heading: pick.candidate.heading.clone(),
-                section_path: pick.candidate.section_path.clone(),
-                line_start: line,
-                line_end: line,
-                excerpt,
+                heading: short_heading(&pick.candidate.heading),
+                section_path: short_section(&pick.candidate.section_path),
+                line_start: quote.line_start,
+                line_end: quote.line_end,
+                partial: quote.partial,
+                excerpt: quote.text,
                 heading_match: pick.heading_match,
                 source_url: source_url(
                     base_url,
                     project_id,
                     &doc.document_id,
                     &doc.revision_id,
-                    line,
-                    line,
+                    quote.line_start,
+                    quote.line_end,
                 ),
                 relation: pick.relation,
                 related_doc_id: pick.related,
@@ -556,6 +563,24 @@ fn run(
         (false, _, false) => "ok",
     };
     Ok(Ok(response))
+}
+
+/// Leaves out a chunk that repeats a better ranked one: the same text in
+/// the same section of the same document version. The same text under
+/// another heading, or in another document, says something of its own (or
+/// confirms the first) and stays.
+fn distinct(ranked: Vec<(&Candidate, bool)>) -> Vec<(&Candidate, bool)> {
+    let mut seen = HashSet::new();
+    ranked
+        .into_iter()
+        .filter(|(c, _)| {
+            seen.insert((
+                c.chunk_set_id.as_str(),
+                c.section_path.as_str(),
+                c.source_text.as_str(),
+            ))
+        })
+        .collect()
 }
 
 /// A chunk chosen for the answer, with why it came along.
@@ -985,74 +1010,6 @@ fn rerank<'a>(
     }
     scored.retain(|s| s.0 >= f64::from(by.min_each));
     scored.into_iter().map(|(_, _, _, c, h)| (c, h)).collect()
-}
-
-/// The line of `source_text` that best matches the query (most distinct
-/// words, codes count double), cut to [`MAX_EXCERPT_CHARS`] around the
-/// first match. Returns the excerpt (verbatim substring) and its line.
-pub fn excerpt(source_text: &str, line_start: usize, query: &Query) -> (String, usize) {
-    // (matches, line index): the first non-blank line with the most matches.
-    let mut best: Option<(usize, usize)> = None;
-    for (index, line) in source_text.split('\n').enumerate() {
-        if line.trim().is_empty() {
-            continue;
-        }
-        let line_words = words(line);
-        let line_codes: Vec<String> = codes(line).iter().map(|c| code_token(c)).collect();
-        let hits = query
-            .words
-            .iter()
-            .filter(|w| line_words.contains(w))
-            .count()
-            + 2 * query
-                .codes
-                .iter()
-                .filter(|c| line_codes.contains(c))
-                .count();
-        if best.is_none_or(|(most, _)| hits > most) {
-            best = Some((hits, index));
-        }
-    }
-    let index = best.map_or(0, |(_, index)| index);
-    let line = source_text
-        .split('\n')
-        .nth(index)
-        .unwrap_or_default()
-        .trim();
-    (window(line, query), line_start + index)
-}
-
-/// At most [`MAX_EXCERPT_CHARS`] characters of `line`, starting a little
-/// before the first word that matches the query.
-fn window(line: &str, query: &Query) -> String {
-    let chars: Vec<(usize, char)> = line.char_indices().collect();
-    if chars.len() <= MAX_EXCERPT_CHARS {
-        return line.to_owned();
-    }
-    let mut first = 0;
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i].1.is_alphanumeric() {
-            let start = i;
-            while i < chars.len() && chars[i].1.is_alphanumeric() {
-                i += 1;
-            }
-            let byte_end = chars.get(i).map_or(line.len(), |c| c.0);
-            if query.words.contains(&fold(&line[chars[start].0..byte_end])) {
-                first = start;
-                break;
-            }
-        } else {
-            i += 1;
-        }
-    }
-    let begin = first
-        .saturating_sub(80)
-        .min(chars.len() - MAX_EXCERPT_CHARS);
-    let end = begin + MAX_EXCERPT_CHARS;
-    let byte_begin = chars[begin].0;
-    let byte_end = chars.get(end).map_or(line.len(), |c| c.0);
-    line[byte_begin..byte_end].to_owned()
 }
 
 /// Hub URL of the exact revision source, with the lines as a fragment.
