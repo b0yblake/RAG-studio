@@ -10,6 +10,7 @@ pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L03
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L04
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L05
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L06
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L07 (needs the real models, see scripts/eval.ps1)
 
 A gate also runs the required tests of every earlier implemented gate
 (regression).
@@ -38,7 +39,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
 # Gates whose suites exist. Extend phase by phase; never add a gate here
 # before its checks are written.
-$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06')
+$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07')
 
 function Exit-Usage([string]$Message) {
     [Console]::Error.WriteLine("verify: $Message")
@@ -328,13 +329,15 @@ Invoke-Step 'contract-static' {
                 $shipsStore
             } |
             ForEach-Object { Get-RelativePath $_.FullName })
-    # rag-auth (L02) and rag-documents, rag-index, rag-search (L03) work on
-    # the store's transactions inside the Hub process; no other binary uses
-    # them. rag-eval grades JSON and has no database.
+    # rag-auth (L02), rag-documents, rag-index, rag-search (L03) and rag-models
+    # (L07, the embedding model registry) work on the store's transactions
+    # inside the Hub process; no other binary uses them. rag-eval grades JSON
+    # and has no database.
     $allowed = @('apps/hub/Cargo.toml', 'crates/auth/Cargo.toml', 'crates/store/Cargo.toml',
-        'crates/documents/Cargo.toml', 'crates/index/Cargo.toml', 'crates/search/Cargo.toml')
+        'crates/documents/Cargo.toml', 'crates/index/Cargo.toml', 'crates/search/Cargo.toml',
+        'crates/models/Cargo.toml')
     foreach ($owner in $owners) { if ($allowed -notcontains $owner) { $problems.Add("database dependency outside the Hub: $owner") } }
-    $checks.Add('only rag-hub and the libraries it runs in-process (auth, documents, index, search, store) link the database outside dev-dependencies')
+    $checks.Add('only rag-hub and the libraries it runs in-process (auth, documents, index, search, models, store) link the database outside dev-dependencies')
 
     # The Web client keeps no local data and calls no chat/ask endpoint.
     $sources = Get-ChildItem -LiteralPath (Join-Path $WebDir 'src') -Recurse -File -Include *.ts, *.tsx
@@ -562,6 +565,39 @@ Invoke-Step 'contract-static' {
         $checks.Add('ADR 0008, Claude Code user guide and smoke-mcp.ps1 present and harmless (fake claude.cmd or empty PATH for every CLI run); rag-mcp and mcp-tools ship no database, Hub library, model runtime or TLS bypass; Connect uses local scope only')
     }
 
+    if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L07')) {
+        # L07: decisions recorded; the dev set is the approved, locked one;
+        # the model crate cannot download anything; no model or runtime file
+        # is in the repo; the model smoke is present and harmless.
+        foreach ($doc in 'docs/adr/0009-embedding-models.md', 'docs/adr/0010-reranker.md', 'docs/quality/reports/l07-t04-k05.md') {
+            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $doc))) { $problems.Add("$doc missing") }
+        }
+        $devSet = Join-Path $RepoRoot 'docs/quality/dev-manifest.json'
+        $devLock = Join-Path $RepoRoot 'docs/quality/dev-manifest.sha256'
+        if (-not (Test-Path -LiteralPath $devSet) -or -not (Test-Path -LiteralPath $devLock)) { $problems.Add('the dev set or its lock is missing') }
+        elseif (((Get-Content -LiteralPath $devLock -TotalCount 1) -split '\s+')[0] -ne (Get-FileHash -LiteralPath $devSet -Algorithm SHA256).Hash) {
+            $problems.Add('docs/quality/dev-manifest.json is not the approved, locked dev set (D19, D20)')
+        }
+        $models = Join-Path $RepoRoot 'crates/models/Cargo.toml'
+        foreach ($hit in (Select-String -LiteralPath $models -Pattern '"(hf-hub[a-z-]*|ort-download-binaries[a-z-]*|download-binaries)"|^\s*(hf-hub|reqwest|ureq|hyper)\s*=')) {
+            $problems.Add("a way to download in crates/models/Cargo.toml:$($hit.LineNumber)")
+        }
+        $binaries = @(& git -C $RepoRoot ls-files --cached --others --exclude-standard -- '*.onnx' '*.onnx_data' '*.dll' '*.safetensors')
+        if ($LASTEXITCODE -ne 0) { $problems.Add("git ls-files exited $LASTEXITCODE") }
+        foreach ($file in $binaries) { $problems.Add("model or runtime file in the repo: $file") }
+        $smoke = Join-Path $RepoRoot 'scripts/smoke-models.ps1'
+        if (-not (Test-Path -LiteralPath $smoke)) { $problems.Add('scripts/smoke-models.ps1 missing') }
+        else {
+            $tokens = $null; $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($smoke, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { $problems.Add("scripts/smoke-models.ps1 has $($parseErrors.Count) parse error(s)") }
+            if ((Get-Content -LiteralPath $smoke -Raw) -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b|New-Service|sc(\.exe)?\s+create|SkipCertificateCheck|Invoke-WebRequest|Start-BitsTransfer') {
+                $problems.Add('smoke-models.ps1 touches the firewall, a certificate store or a service, or downloads')
+            }
+        }
+        $checks.Add('ADR 0009, ADR 0010, K05 report and smoke-models.ps1 present and harmless; the dev set is the locked one; rag-models has no download feature; no model or runtime file in the repo')
+    }
+
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
 }
 
@@ -675,13 +711,29 @@ Invoke-Step 'contract-runtime' {
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
 }
 
+# ------------------------------------------------ K05 on the dev set (L07)
+if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L07')) {
+    Invoke-Step 'k05-dev' {
+        $evalDir = Join-Path $RunDir 'k05-dev'
+        $run = Invoke-Native -LogName 'k05-dev' -Command 'pwsh.exe' -Arguments @('-NoProfile', '-File', (Join-Path $RepoRoot 'scripts/eval.ps1'), '-Mode', 'hybrid', '-Split', 'dev', '-RequireK05', '-OutDir', $evalDir)
+        $resultFile = Join-Path $evalDir 'result.json'
+        $data = if (Test-Path -LiteralPath $resultFile) { Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json -Depth 10 } else { $null }
+        $problems = [System.Collections.Generic.List[string]]::new()
+        if ($run.ExitCode -eq 4) { $problems.Add('BLOCKED: real model files missing (RAG_TEST_MODEL_DIR, RAG_TEST_RUNTIME_DIR, RAG_TEST_RERANKER_DIR)') }
+        elseif ($run.ExitCode -ne 0) { $problems.Add("eval.ps1 exited $($run.ExitCode)") }
+        if (-not $data -or $data.status -ne 'DONE' -or -not $data.k05 -or $data.k05.met -ne $true) { $problems.Add('no result that meets K05') }
+        $figures = if ($data -and $data.PSObject.Properties['k05'] -and $data.k05) { ($data.k05.checks.PSObject.Properties | ForEach-Object { "$($_.Name) $($_.Value.value)" }) -join ', ' } else { 'none' }
+        [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @("hybrid on the locked dev set with the real models: $figures"); Detail = @($problems) }
+    }
+}
+
 # ------------------------------------------------- verifier self-test (L01-T05)
 Invoke-Step 'verifier-self-test' {
     $checks = [System.Collections.Generic.List[string]]::new()
     $problems = [System.Collections.Generic.List[string]]::new()
 
     # 1. Unknown or not-yet-implemented gates are errors, never PASS.
-    foreach ($bad in 'L99', 'L07', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L00') {
+    foreach ($bad in 'L99', 'L08', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L00') {
         $global:LASTEXITCODE = -999
         $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
         if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }
