@@ -220,9 +220,9 @@ def system():
     c.node(40, 312, 232, 68, "rag-mcp.exe", (t("3 công cụ chỉ đọc · không DB", "3 read-only tools · no DB", "3 个只读工具 · 无数据库"),))
     c.node(40, 444, 232, 68, "ChatGPT Web", (t("Qua tunnel được tổ chức duyệt", "Through an approved tunnel", "经组织批准的隧道"),), "plan", "L09")
     c.node(424, 284, 168, 124, t("Cổng vào chung", "Single entry point", "统一入口"),
-           ("Axum · TLS", t("Danh tính, quyền,", "Identity, access,", "身份、权限、"), t("kênh, audit", "channel, audit", "渠道、审计")), "focal")
+           ("Axum · TLS", t("Danh tính, quyền,", "Identity, access,", "身份、权限、"), t("kênh, hạn mức, audit", "channel, limits, audit", "渠道、限额、审计")), "focal")
     c.node(656, 56, 256, 76, t("Tài liệu và worker", "Documents and worker", "文档与 worker"),
-           (t("Nháp, phiên bản, công bố,", "Drafts, revisions, publishing,", "草稿、版本、发布、"), t("chia đoạn, lập chỉ mục", "chunking, indexing", "切分、建索引")))
+           (t("Nháp, phiên bản, công bố,", "Drafts, revisions, publishing,", "草稿、版本、发布、"), t("lập chỉ mục, đồng bộ, dọn dẹp", "indexing, sync, clean-up", "建索引、同步、清理")))
     c.node(656, 184, 256, 76, "SQLite · FTS5", (t("Một file, chỉ Hub mở", "One file, opened only by the Hub", "单个文件，仅 Hub 打开"), r"db\hub.sqlite3"), "store", mono=(1,))
     c.node(656, 312, 256, 76, t("Truy xuất", "Retrieval", "检索"),
            (t("Lọc quyền trước, BM25 và vector,", "Access first, BM25 and vectors,", "先过滤权限，再用 BM25 与向量，"), t("mặc định 3 trích đoạn", "3 excerpts by default", "默认最多 3 条摘录")))
@@ -351,7 +351,8 @@ def retrieval():
     c.node(x3, r3, w, h, t("6 · Kiểm lại quyền", "6 · Check again", "6 · 再次检查权限"),
            (t("Ngay trước khi gửi:", "Just before sending:", "发送之前："), t("quyền, snapshot, bản", "access, snapshot, revision", "权限、快照、版本")), "focal")
     c.node(x2, r3, w, h, t("Phản hồi", "Reply", "响应"),
-           (t("≤ 520 ký tự mỗi đoạn", "≤ 520 characters each", "每条 ≤ 520 字符"), t("kèm bản, dòng, link nguồn", "revision, line, source link", "附版本、行号、来源链接")), "input")
+           (t("≤ 520 ký tự mỗi đoạn", "≤ 520 characters each", "每条 ≤ 520 字符"),
+            t("partial: đoạn còn tiếp", "partial: the chunk goes on", "partial：该块还有后文"), t("kèm bản, dòng, link nguồn", "revision, line, source link", "附版本、行号、来源链接")), "input")
     c.arrow([(x1 + w, 76), (x2, 76)])
     c.arrow([(x2 + w, 76), (x3, 76)])
     c.arrow([(x3 + w, 76), (x4, 76)])
@@ -422,10 +423,10 @@ def crates():
     n = lambda x, y, name, *subs, kind="solid", w=232: c.node(x, y, w, 72, name, subs, kind)
     n(216, 56, "rag-hub", t("REST, TLS, trang React,", "REST, TLS, React pages,", "REST、TLS、React 页面、"), t("worker, Windows Service", "worker, Windows Service", "worker、Windows 服务"), kind="focal")
     n(40, 56, "rag-models", t("Embedding, reranker", "Embeddings, reranker", "嵌入、重排序"), "ONNX Runtime CPU", w=152)
-    n(56, 180, "rag-documents", t("Nháp, công bố, rút lại,", "Drafts, publish, withdraw,", "草稿、发布、撤回、"), t("quan hệ quy định", "rule relations", "规则关系"))
+    n(56, 180, "rag-documents", t("Nháp, công bố, rút lại,", "Drafts, publish, withdraw,", "草稿、发布、撤回、"), t("đồng bộ, quan hệ quy định", "sync, rule relations", "同步、规则关系"))
     n(376, 180, "rag-search", t("Phạm vi, BM25, vector, RRF,", "Scope, BM25, vectors, RRF,", "范围、BM25、向量、RRF、"), t("nhóm, trích đoạn, cursor", "groups, excerpts, cursor", "成组、摘录、游标"))
     n(56, 316, "rag-auth", t("Tài khoản, vai trò, phiên,", "Accounts, roles, sessions,", "账户、角色、会话、"), t("thiết bị, audit", "devices, audit", "设备、审计"))
-    n(376, 316, "rag-index", t("Chia đoạn theo đề mục,", "Chunks by heading,", "按标题切分、"), t("bỏ dấu, khóa tìm", "folding, search keys", "去除声调、检索键"))
+    n(376, 316, "rag-index", t("Chia đoạn, bỏ dấu, khóa tìm,", "Chunks, folding, search keys,", "切分、去除声调、检索键、"), t("đợt lập chỉ mục, dọn dữ liệu", "index runs, clean-up", "索引批次、清理"))
     n(56, 440, "rag-store", "SQLite WAL, FTS5,", t("migration, một writer", "migrations, one writer", "迁移、单写入者"), kind="store")
     n(376, 440, "rag-core", t("Data root, đường API,", "Data root, API paths,", "数据根目录、API 路径、"), t("mã lỗi, phiên bản", "error codes, version", "错误码、版本"))
     n(696, 56, "rag-mcp", t("MCP stdio cho", "MCP stdio for", "MCP stdio，供"), "Claude Code", w=208)
@@ -445,12 +446,12 @@ def crates():
     c.arrow([(904, 92), (920, 92), (920, 352), (904, 352)])
     c.arrow([(696, 216), (660, 216), (660, 92), (448, 92)], "link")
     c.label(550, 92, "HTTPS · REST", True, ground=ZONE)
-    for y, s in ((532, t("rag-models, rag-documents, rag-search còn gọi thẳng rag-store.",
-                         "rag-models, rag-documents, rag-search also call rag-store.",
-                         "rag-models、rag-documents、rag-search 也直接调用 rag-store。")),
-                 (548, t("rag-hub còn gọi thẳng rag-store, rag-auth, rag-core.",
-                         "rag-hub also calls rag-store, rag-auth, rag-core.",
-                         "rag-hub 还直接调用 rag-store、rag-auth、rag-core。"))):
+    for y, s in ((532, t("rag-models gọi rag-index, rag-store. rag-documents, rag-search còn gọi thẳng rag-store.",
+                         "rag-models calls rag-index, rag-store. rag-documents, rag-search also call rag-store.",
+                         "rag-models 调用 rag-index、rag-store。rag-documents、rag-search 也直接调用 rag-store。")),
+                 (548, t("rag-hub còn gọi thẳng rag-index, rag-store, rag-auth, rag-core.",
+                         "rag-hub also calls rag-index, rag-store, rag-auth, rag-core.",
+                         "rag-hub 还直接调用 rag-index、rag-store、rag-auth、rag-core。"))):
         c.nodes.append(c.text(56, y, s, 10, anchor="start"))
     c.nodes.append(c.text(696, 420, t("Không DB, không model.", "No database, no model.", "无数据库、无模型。"), anchor="start"))
     c.nodes.append(c.text(696, 438, t("Không link tới code Hub.", "No link to Hub code.", "不链接 Hub 代码。"), anchor="start"))
@@ -503,7 +504,7 @@ def data():
         (t("Thiết bị AI", "AI devices", "AI 设备"),
          ["pairings", "bindings", "tokens", t("chỉ lưu hash của token", "only token hashes are kept", "仅保存令牌哈希")]),
         (t("Quy trình và quy định", "Process and rules", "流程与规则"),
-         ["drafts", "jobs · outbox", "rule_versions", "rule_requires"]),
+         ["drafts", "jobs · outbox · index_runs", "rule_versions", "rule_requires"]),
         (t("Vector và model", "Vectors and models", "向量与模型"),
          ["embedding_models · rerankers", "embeddings", "chunk_embeddings", t("dùng lại khi đầu vào không đổi", "reused when input is unchanged", "输入不变则复用")]),
     ])
