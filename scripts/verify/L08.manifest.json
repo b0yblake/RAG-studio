@@ -1,0 +1,45 @@
+{
+  "gate": "L08",
+  "note": "Required tests added by L08 (index runs and sync, clean-up of data nothing reads, read counters and budgets, short excerpts within the 12 KiB target of one question, the index page). verify.ps1 also requires every test of the earlier gates' manifests (L01-L07), among them the three-tool list and the missing /ask and /chat routes. Renaming or removing one requires updating this manifest in the same change. From this gate on, verify.ps1 also runs scripts/smoke-reuse.ps1 -Profile lab -Sessions 2 -Queries 20 with the real embedding model, rag-mcp.exe and a browser. Claude Code itself, the machines H and B, a cut WAN and the reboot of H (L08-T04, docs/uat/lan-mvp.md) are not part of this manifest.",
+  "rust": {
+    "min_tests": 314,
+    "required": [
+      "sync::every_run_records_what_it_indexed_reused_and_removed",
+      "sync::syncing_an_unchanged_project_builds_nothing_and_keeps_the_snapshot",
+      "sync::a_sync_rebuilds_missing_and_broken_chunks_and_only_those",
+      "sync::only_project_admins_sync_one_at_a_time_and_a_retry_is_the_same_job",
+      "sync::a_document_published_or_withdrawn_during_a_sync_ends_up_right",
+      "sync::the_clean_up_frees_what_nothing_reads_and_nothing_else",
+      "index_http::an_unchanged_library_makes_no_vector_over_a_restart_a_sync_and_twenty_queries",
+      "index_http::one_changed_chunk_of_a_hundred_makes_one_vector_and_access_changes_make_none",
+      "index_http::only_project_admins_see_or_start_index_runs",
+      "index_http::a_failing_model_is_counted_on_the_run_until_it_works_again",
+      "index_http::reads_are_held_to_a_budget_per_person_channel_and_project",
+      "index_http::a_new_model_is_a_run_of_its_own_and_going_back_reuses_its_vectors",
+      "index_http::the_hub_frees_replaced_chunks_and_vectors_by_itself",
+      "rag_hub::limiter::tests::a_byte_budget_admits_until_it_is_spent_and_starts_again",
+      "rag_search::excerpt::tests::a_short_chunk_is_quoted_whole_and_says_so",
+      "rag_search::excerpt::tests::a_long_chunk_is_quoted_by_whole_lines_around_the_best_one",
+      "rag_search::excerpt::tests::one_line_over_the_limit_is_cut_and_never_inside_a_letter",
+      "rag_search::excerpt::tests::long_headings_are_shortened_at_the_far_end",
+      "search::a_repeated_passage_is_one_hit_and_what_differs_stays",
+      "search::an_excerpt_brings_the_lines_around_and_tells_when_the_chunk_goes_on",
+      "mcp_hub::k06_one_question_stays_within_its_budget"
+    ]
+  },
+  "web": {
+    "min_tests": 117,
+    "required": [
+      "index page shows an admin the scope, the whole project and each run apart",
+      "index page shows a reader the own scope only and never asks for the rest",
+      "index page sends one sync for a double click and stays locked while it runs",
+      "index page retries a lost reply as the same request, and a new wish as a new one",
+      "index page warns about old data while a change is being indexed, and stops after",
+      "index page hides the figures without a connection and takes them again",
+      "index page does not act on a late refusal from the project left behind",
+      "index page has no text box, no question and no chat (PLAN 4.6)",
+      "index API client asks for a sync with the key, the CSRF token and no body",
+      "index API client never turns a missing or odd figure into a number"
+    ]
+  }
+}

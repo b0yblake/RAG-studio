@@ -11,6 +11,7 @@ pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L04
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L05
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L06
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L07 (needs the real models, see scripts/eval.ps1)
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L08 (the same models, and Microsoft Edge)
 
 A gate also runs the required tests of every earlier implemented gate
 (regression).
@@ -39,7 +40,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
 # Gates whose suites exist. Extend phase by phase; never add a gate here
 # before its checks are written.
-$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07')
+$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08')
 
 function Exit-Usage([string]$Message) {
     [Console]::Error.WriteLine("verify: $Message")
@@ -598,6 +599,31 @@ Invoke-Step 'contract-static' {
         $checks.Add('ADR 0009, ADR 0010, K05 report and smoke-models.ps1 present and harmless; the dev set is the locked one; rag-models has no download feature; no model or runtime file in the repo')
     }
 
+    if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L08')) {
+        # L08: the decision and the UAT are written down; the reuse smoke and
+        # the UAT's test client are present and harmless; the web app has no
+        # question box beyond the known fields and no chat or answer page.
+        foreach ($doc in 'docs/adr/0011-index-runs-and-read-budget.md', 'docs/uat/lan-mvp.md') {
+            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $doc))) { $problems.Add("$doc missing") }
+        }
+        foreach ($name in 'smoke-reuse.ps1', 'mcp-probe.ps1') {
+            $script = Join-Path $RepoRoot "scripts/$name"
+            if (-not (Test-Path -LiteralPath $script)) { $problems.Add("scripts/$name missing"); continue }
+            $tokens = $null; $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { $problems.Add("scripts/$name has $($parseErrors.Count) parse error(s)") }
+            if ((Get-Content -LiteralPath $script -Raw) -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b|New-Service|sc(\.exe)?\s+create|SkipCertificateCheck|Invoke-WebRequest|Start-BitsTransfer|Disable-NetAdapter|Set-ExecutionPolicy|-ExecutionPolicy|claude(\.exe|\.cmd)?\s+mcp') {
+                $problems.Add("$name touches the firewall, a certificate store, a service, the network, a script policy or Claude Code, or downloads")
+            }
+        }
+        $pages = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'apps/web/src') -File -Filter '*.tsx' | Where-Object { $_.Name -notlike '*.test.tsx' })
+        foreach ($page in $pages) {
+            if ($page.BaseName -match '(?i)chat|ask|answer|conversation|prompt') { $problems.Add("page $($page.Name) looks like a chat or an answer page") }
+            foreach ($hit in (Select-String -LiteralPath $page.FullName -Pattern '<textarea|contentEditable' | Where-Object { $page.Name -ne 'Editor.tsx' })) { $problems.Add("a free text field in $($page.Name):$($hit.LineNumber)") }
+        }
+        $checks.Add('ADR 0011, UAT lan-mvp.md, smoke-reuse.ps1 and mcp-probe.ps1 present and harmless; no chat or answer page and no free text field outside the document editor')
+    }
+
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
 }
 
@@ -727,13 +753,31 @@ if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L07')) {
     }
 }
 
+# ------------------------------------- reuse over new sessions, real parts (L08)
+if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L08')) {
+    Invoke-Step 'reuse-smoke' {
+        $smokeId = "gate-$RunId"
+        $smokeId = $smokeId.Substring(0, [Math]::Min(64, $smokeId.Length))
+        $run = Invoke-Native -LogName 'reuse-smoke' -Command 'pwsh.exe' -Arguments @('-NoProfile', '-File', (Join-Path $RepoRoot 'scripts/smoke-reuse.ps1'), '-Profile', 'lab', '-Sessions', '2', '-Queries', '20', '-RunId', $smokeId)
+        $resultFile = Join-Path $RepoRoot "artifacts/checks/L08-smoke/$smokeId/result.json"
+        $data = if (Test-Path -LiteralPath $resultFile) { Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json -Depth 10 } else { $null }
+        $problems = [System.Collections.Generic.List[string]]::new()
+        if ($run.ExitCode -eq 4) { $problems.Add('BLOCKED: real model files missing (RAG_TEST_MODEL_DIR, RAG_TEST_RUNTIME_DIR)') }
+        elseif ($run.ExitCode -ne 0) { $problems.Add("smoke-reuse.ps1 exited $($run.ExitCode)") }
+        if (-not $data -or $data.result -ne 'PASS' -or $data.total -lt 18 -or $data.passed -ne $data.total) { $problems.Add('no complete result of at least 18 checks') }
+        if ($data) { foreach ($check in $data.checks) { if ($check.status -ne 'PASS') { $problems.Add("$($check.name): $($check.detail)") } } }
+        $figures = if ($data) { "$($data.passed)/$($data.total) checks, $($data.figures.queries) questions in $($data.figures.sessions) sessions, tool result $($data.figures.tool_bytes_max) bytes at most" } else { 'none' }
+        [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @("one library, new sessions, a restart, real model and browser: $figures"); Detail = @($problems) }
+    }
+}
+
 # ------------------------------------------------- verifier self-test (L01-T05)
 Invoke-Step 'verifier-self-test' {
     $checks = [System.Collections.Generic.List[string]]::new()
     $problems = [System.Collections.Generic.List[string]]::new()
 
     # 1. Unknown or not-yet-implemented gates are errors, never PASS.
-    foreach ($bad in 'L99', 'L08', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L00') {
+    foreach ($bad in 'L99', 'L09', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'l08', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L08;whoami', 'L00') {
         $global:LASTEXITCODE = -999
         $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
         if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }

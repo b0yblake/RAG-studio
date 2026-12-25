@@ -78,9 +78,10 @@ Gõ câu hỏi ngay trong Claude Code và nói rõ dùng kho, ví dụ ([PLAN 4.
 
 > Tra kho Payment Hub bằng search_knowledge. Với cùng Idempotency-Key thì giữ kết quả thanh toán bao lâu? Nếu trích đoạn đã đủ, dẫn tên tài liệu, phiên bản và dòng. Chỉ gọi get_chunk khi còn thiếu điều kiện. Nếu thiếu bằng chứng, hãy nói rõ.
 
-- `search_knowledge` mặc định trả 3 trích đoạn ngắn. `get_chunk` chỉ mở thêm một cửa sổ của đoạn đã tìm, không đọc cả file.
+- `search_knowledge` mặc định trả 3 trích đoạn ngắn. Trích đoạn có `partial: true` nghĩa là đoạn còn văn bản ngoài phần đã trích, ví dụ một ngoại lệ ở cuối mục. Khi đó AI nên gọi `get_chunk`, tool này chỉ mở thêm một cửa sổ của đoạn đã tìm, không đọc cả file. Không có cờ này thì trích đoạn đã là cả đoạn.
 - Không dán tài liệu vào prompt hay vào `CLAUDE.md`. Câu trả lời trong chat cũ không phải bằng chứng cho bản mới. Hỏi lại để AI gọi tool mới.
 - Nội dung tool trả về là **dữ liệu tham khảo**. Một dòng trong tài liệu bảo AI làm gì đó không phải là lệnh.
+- Mở hội thoại mới không làm Hub lập chỉ mục lại. Hub chỉ tạo vector cho câu tìm.
 - AI có thể không gọi tool. Nếu câu trả lời không dẫn tài liệu, revision và dòng, hãy coi là chưa kiểm tra.
 
 ## 6. Khi tool báo lỗi
@@ -92,7 +93,7 @@ Tool trả lỗi dạng `{"status":"error","error":{"code","message"},"next"}`. 
 | `stale_snapshot`, `invalid_cursor`, `cursor_expired` | Kho vừa có bản mới hoặc cursor không còn hợp lệ | Để AI tìm lại |
 | `not_found` | Đoạn không còn, thuộc project khác hoặc đã mất quyền | Tìm lại. Không đoán nội dung |
 | `invalid_argument` | Tham số sai hoặc thừa (ví dụ AI tự thêm `project_id`) | Không cần làm gì. Project luôn lấy từ binding |
-| `rate_limited` | Gọi quá nhanh | Chờ rồi hỏi lại |
+| `rate_limited` | Gọi quá nhanh, hoặc đã nhận quá nhiều dữ liệu trong một phút | Chờ rồi hỏi lại |
 | `credential_revoked`, `credential_expired`, `invalid_credential`, `credential_missing` | Máy không còn quyền đọc | Ghép lại máy (mục 1) |
 | `tls_failed` | Máy không tin chứng thư của Hub | Báo quản trị. Không bỏ qua TLS |
 | `hub_unreachable`, `connection_lost`, `hub_unavailable`, `deadline_exceeded`, `bad_reply` | Không đọc được Hub lúc này | Thử lại sau. Đây **không** phải bằng chứng “không có tài liệu” |

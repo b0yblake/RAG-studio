@@ -227,6 +227,10 @@ try {
         $info.RedirectStandardInput = $true
         $info.RedirectStandardOutput = $true
         $info.RedirectStandardError = $true
+        # The bridge speaks UTF-8 whatever the code page of this console.
+        $info.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false)
+        $info.StandardOutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        $info.StandardErrorEncoding = [System.Text.UTF8Encoding]::new($false)
         $info.Environment['RAG_BRIDGE_HOME'] = $BridgeHome
         foreach ($key in @($info.Environment.Keys | Where-Object { $_ -like 'RAG_BRIDGE_TEST_*' })) { $null = $info.Environment.Remove($key) }
         $process = [System.Diagnostics.Process]::Start($info)
