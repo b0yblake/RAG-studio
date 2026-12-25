@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | **Đề xuất** (Claude Code, S005, L07-T04). Người dùng đã đồng ý đưa reranker int8 vào Hub (D22 trong sổ); chi tiết bên dưới áp dụng cho tới khi có ADR mới thay. |
+| Trạng thái | **Đã duyệt** bởi người dùng 2026-12-25T20:09+07:00 ([STATUS D25](../implementation/STATUS.md#blockers)). Soạn bởi Claude Code (S005, L07-T04) sau khi người dùng đồng ý đưa reranker int8 vào Hub (D22). Không sửa ngược; đổi quyết định bằng ADR mới. |
 | Ngày | 2026-12-25 (S005) |
 | Nguồn | [PLAN.md L07](../../PLAN.md#l07), [L13-T03](../../PLAN.md#l13), [K05](../../PLAN.md#k05), mục 7 (p95 hybrid ≤ 2,5 giây), [CS329Z L13](../../CS329Z-PHASES.md#l13), [bge-reranker-v2-m3](https://huggingface.co/BAAI/bge-reranker-v2-m3) |
 | Liên quan | [ADR 0009](0009-embedding-models.md) (model embedding, RRF) · [báo cáo K05](../quality/reports/l07-t04-k05.md) · [báo cáo đo thử](../quality/reports/l07-t04-reranker-trial.md) |

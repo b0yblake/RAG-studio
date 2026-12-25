@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | **Đề xuất** (Claude Code, S005, L07-T01). Áp dụng từ L07 cho tới khi người dùng duyệt hoặc thay bằng ADR mới. Không sửa ngược; đổi quyết định bằng ADR mới. |
+| Trạng thái | **Đã duyệt** bởi người dùng 2026-12-25T20:09+07:00 ([STATUS D25](../implementation/STATUS.md#blockers)). Soạn bởi Claude Code (S005, L07-T01), áp dụng từ L07. Không sửa ngược; đổi quyết định bằng ADR mới. |
 | Ngày | 2026-12-24 (S005) |
 | Nguồn | [PLAN.md L07](../../PLAN.md#l07), 4.2 (`mode`, `mode_used`), 7.3 (model lỗi vẫn tìm từ khóa), [K05](../../PLAN.md#k05), [CS329Z L07](../../CS329Z-PHASES.md#l07), [fastembed 8.1.1](https://docs.rs/fastembed/8.1.1), [ort 2.0.0-rc.15](https://docs.rs/ort/2.0.0-rc.15), [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small) |
 | Liên quan | [ADR 0004](0004-hub-windows-layout.md) (data root) · [ADR 0005](0005-documents-and-search.md) (chunk, search) · [STATUS L07](../implementation/STATUS.md#tasks-l07) · D18 trong sổ (được phép tải model về DEV) |
