@@ -231,7 +231,8 @@ impl Hub {
             worker_stop_rx.clone(),
             crate::jobs::fail_point_from_env(),
         );
-        let embedder = crate::embed_jobs::spawn(state.clone(), worker_stop_rx);
+        let embedder = crate::embed_jobs::spawn(state.clone(), worker_stop_rx.clone());
+        let cleaner = crate::cleanup::spawn(state.clone(), worker_stop_rx);
         let task_state = state.clone();
         let task = tokio::spawn(async move {
             serve(listener, app, filter, acceptor, stop_rx, task_state.clone()).await;
@@ -245,6 +246,7 @@ impl Hub {
             let _ = worker_stop.send(true);
             let _ = worker.await;
             let _ = embedder.await;
+            let _ = cleaner.await;
             // No request is left: end the reranking thread, so that no
             // inference runs while the process exits.
             let closing = task_state.clone();

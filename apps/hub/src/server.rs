@@ -51,6 +51,12 @@ struct Inner {
     redeem_limiter: LoginLimiter,
     refresh_limiter: LoginLimiter,
     device_limiter: Limiter<String>,
+    /// Reads per signed-in person, and bytes of what each identity reads
+    /// per channel and project (L08, K06).
+    person_limiter: Limiter<String>,
+    byte_limiter: Limiter<crate::usage::Reading>,
+    /// What reading cost since the Hub started.
+    usage: crate::usage::Usage,
     slot: RwLock<StoreSlot>,
     shutting_down: AtomicBool,
     /// Wakes the publish worker when a job is accepted.
@@ -84,6 +90,9 @@ impl AppState {
                 redeem_limiter: Limiter::new(limiter::REDEEMS_PER_MINUTE, MINUTE),
                 refresh_limiter: Limiter::new(limiter::REFRESHES_PER_MINUTE, MINUTE),
                 device_limiter: Limiter::new(limiter::DEVICE_READS_PER_MINUTE, MINUTE),
+                person_limiter: Limiter::new(limiter::PERSON_READS_PER_MINUTE, MINUTE),
+                byte_limiter: Limiter::new(limiter::READ_BYTES_PER_MINUTE, MINUTE),
+                usage: crate::usage::Usage::default(),
                 slot: RwLock::new(StoreSlot::Starting),
                 shutting_down: AtomicBool::new(false),
                 worker_wake: tokio::sync::Notify::new(),
@@ -153,6 +162,28 @@ impl AppState {
 
     pub(crate) fn device_limiter(&self) -> &Limiter<String> {
         &self.inner.device_limiter
+    }
+
+    pub(crate) fn person_limiter(&self) -> &Limiter<String> {
+        &self.inner.person_limiter
+    }
+
+    pub(crate) fn byte_limiter(&self) -> &Limiter<crate::usage::Reading> {
+        &self.inner.byte_limiter
+    }
+
+    /// What reading cost since the Hub started.
+    pub fn usage(&self) -> &crate::usage::Usage {
+        &self.inner.usage
+    }
+
+    /// Changes the read budgets: requests per person and minute, bytes per
+    /// identity, channel, project and minute. For tests of debug builds; no
+    /// route reaches it.
+    #[cfg(debug_assertions)]
+    pub fn set_read_budgets(&self, requests: u64, bytes: u64) {
+        self.inner.person_limiter.set_budget(requests);
+        self.inner.byte_limiter.set_budget(bytes);
     }
 
     fn slot(&self) -> StoreSlot {

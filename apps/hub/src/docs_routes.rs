@@ -565,16 +565,22 @@ pub(crate) struct PublishBody {
     base_revision_id: Option<String>,
 }
 
-fn idempotency_key(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn idempotency_key(headers: &HeaderMap) -> Option<String> {
     headers
         .get(api::IDEMPOTENCY_KEY_HEADER)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned)
 }
 
-/// 202 with the job and where to follow it.
-fn accepted(project_id: &str, job: JobView, replayed: bool) -> Response {
-    let location = api::JOB_PATH
+/// 202 with the job and where to follow it: `path` is the route that
+/// shows it.
+pub(crate) fn accepted(
+    path: &'static str,
+    project_id: &str,
+    job: JobView,
+    replayed: bool,
+) -> Response {
+    let location = path
         .replace("{project_id}", project_id)
         .replace("{job_id}", &job.id);
     let mut response = (
@@ -623,6 +629,7 @@ pub(crate) async fn publish(
         .await??;
         state.wake_worker();
         Ok(accepted(
+            api::JOB_PATH,
             &project_id,
             accepted_job.job,
             accepted_job.replayed,
@@ -658,7 +665,7 @@ pub(crate) async fn get_job(
 }
 
 /// Read denials are audited outside the read; writes audit their own.
-async fn denied(
+pub(crate) async fn denied(
     state: &AppState,
     ctx: &Ctx,
     session: &rag_auth::sessions::ActiveSession,

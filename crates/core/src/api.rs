@@ -43,6 +43,11 @@ pub const STATUS_PATH: &str = "/api/v1/projects/{project_id}/status";
 pub const CHUNK_PATH: &str =
     "/api/v1/projects/{project_id}/snapshots/{snapshot_id}/chunks/{chunk_id}";
 
+/// Index runs of a project, and a request to sync (project admins only,
+/// L08-T01, PLAN 4.2). A run of a job has the job's id.
+pub const INDEX_RUNS_PATH: &str = "/api/v1/projects/{project_id}/index-runs";
+pub const INDEX_RUN_PATH: &str = "/api/v1/projects/{project_id}/index-runs/{job_id}";
+
 // Device pairing and read-only AI credentials (L05, ADR 0007).
 /// A signed-in person asks for a one-time pairing code.
 pub const PAIRINGS_PATH: &str = "/api/v1/pairings";
@@ -108,6 +113,8 @@ pub const REGISTERED_ROUTES: &[&str] = &[
     SEARCH_PATH,
     STATUS_PATH,
     CHUNK_PATH,
+    INDEX_RUNS_PATH,
+    INDEX_RUN_PATH,
     PAIRINGS_PATH,
     PAIRING_PATH,
     PAIRING_CONFIRM_PATH,
@@ -123,6 +130,8 @@ pub const REGISTERED_ROUTES: &[&str] = &[
     ADMIN_MODELS_PATH,
     ADMIN_MODEL_PUBLISH_PATH,
     ADMIN_MODEL_RETIRE_PATH,
+    ADMIN_RERANKER_PUBLISH_PATH,
+    ADMIN_RERANKER_RETIRE_PATH,
 ];
 
 /// Studio has no chat and generates no answers (PLAN 4.6). No route may

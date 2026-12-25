@@ -43,6 +43,11 @@ pub(crate) fn api_routes(state: AppState) -> Router<AppState> {
         .route(api::SEARCH_PATH, post(crate::search_routes::search))
         .route(api::STATUS_PATH, get(crate::search_routes::status))
         .route(api::CHUNK_PATH, get(crate::search_routes::get_chunk))
+        .route(
+            api::INDEX_RUNS_PATH,
+            get(crate::index_routes::list_runs).post(crate::index_routes::sync),
+        )
+        .route(api::INDEX_RUN_PATH, get(crate::index_routes::get_run))
         .route(api::ADMIN_MODELS_PATH, get(crate::models::list_models))
         .route(
             api::ADMIN_MODEL_PUBLISH_PATH,

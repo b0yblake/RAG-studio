@@ -5,10 +5,12 @@
 //! go through the same router and state.
 
 pub mod admin;
+pub mod cleanup;
 pub mod config;
 mod device_routes;
 mod docs_routes;
 pub mod embed_jobs;
+mod index_routes;
 pub mod jobs;
 pub mod limiter;
 pub mod logging;
@@ -23,6 +25,7 @@ pub mod server;
 pub mod service;
 pub mod site;
 pub mod tls;
+pub mod usage;
 
 pub use runtime::{Hub, HubConfig, HubError, RunningHub};
 

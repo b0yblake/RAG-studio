@@ -7,7 +7,8 @@
 //!
 //! The query travels in the body, never in the URL, and is neither logged
 //! nor audited; chunk text is never logged. Only denials are audited,
-//! without the query or the chunk.
+//! without the query or the chunk. Every reply is counted in bytes, per
+//! identity against its budget and per project ([`crate::usage`]).
 
 use std::time::Instant;
 
@@ -28,8 +29,9 @@ use crate::device_routes::Reader;
 use crate::models::ModelSlot;
 use crate::rerank::NoScores;
 use crate::rerankers::RerankSlot;
-use crate::routes::{ApiJson, Fail, clock, denial_reason, read, respond};
+use crate::routes::{ApiJson, Fail, clock, denial_reason, read};
 use crate::server::{AppState, Ctx};
+use crate::usage::{admit, finish};
 
 /// The warning while the published reranker is loading or broken.
 const RERANKER_UNAVAILABLE: &str = "reranker_unavailable";
@@ -155,12 +157,15 @@ pub(crate) async fn search(
     Path(project_id): Path<String>,
     ApiJson(body): ApiJson<SearchBody>,
 ) -> Response {
+    let mut query_embeddings = 0;
     let result = async {
         reader
             .check_project(&state, &ctx, "search", &project_id)
             .await?;
+        admit(&state, &reader, &project_id)?;
         let deadline = Instant::now() + state.models().rerankers().budget();
         let embedded = embed_query(&state, &body).await?;
+        query_embeddings = u64::from(matches!(embedded, QueryEmbedding::Ready { .. }));
         let (credential, hub) = (reader.credential(), state.clone());
         let (actor, channel) = (reader.principal().clone(), reader.channel());
         let project = project_id.clone();
@@ -218,7 +223,16 @@ pub(crate) async fn search(
         }
     }
     .await;
-    respond(&ctx, result)
+    finish(
+        &state,
+        &ctx,
+        &reader,
+        &project_id,
+        "search",
+        query_embeddings,
+        result,
+    )
+    .await
 }
 
 pub(crate) async fn status(
@@ -231,6 +245,7 @@ pub(crate) async fn status(
         reader
             .check_project(&state, &ctx, "status", &project_id)
             .await?;
+        admit(&state, &reader, &project_id)?;
         let (actor, channel) = (reader.principal().clone(), reader.channel());
         let project = project_id.clone();
         let base_url = state.site().base_url().to_owned();
@@ -262,7 +277,7 @@ pub(crate) async fn status(
         }
     }
     .await;
-    respond(&ctx, result)
+    finish(&state, &ctx, &reader, &project_id, "status", 0, result).await
 }
 
 /// The only query parameter is `cursor`, at most once; anything else is
@@ -294,6 +309,7 @@ pub(crate) async fn get_chunk(
         reader
             .check_project(&state, &ctx, "get_chunk", &project_id)
             .await?;
+        admit(&state, &reader, &project_id)?;
         let cursor = cursor_param(query.as_deref())?;
         let key = state.cursor_key().ok_or(Fail::NotReady)?.clone();
         let (actor, channel) = (reader.principal().clone(), reader.channel());
@@ -326,5 +342,5 @@ pub(crate) async fn get_chunk(
         }
     }
     .await;
-    respond(&ctx, result)
+    finish(&state, &ctx, &reader, &project_id, "get_chunk", 0, result).await
 }

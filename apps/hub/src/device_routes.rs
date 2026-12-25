@@ -31,6 +31,7 @@ use crate::routes::{
     ApiJson, Auth, Fail, clock, cookie, rate_limited, read, record_denial, respond, write,
 };
 use crate::server::{AppState, Ctx};
+use crate::usage::Reading;
 
 /// How long a waiting device should pause before asking again.
 const REDEEM_POLL_SECS: u64 = 2;
@@ -195,6 +196,20 @@ impl Reader {
         }
     }
 
+    /// Whose budget a read of `project_id` spends: the person, the channel
+    /// and the project (PLAN 4.3). Two machines of one person on one
+    /// channel share it.
+    pub(crate) fn reading(&self, project_id: &str) -> Reading {
+        Reading {
+            user_id: self.principal().user_id.clone(),
+            channel: match self {
+                Self::Person(_) => crate::usage::WEB,
+                Self::Device(_) => self.channel().as_str(),
+            },
+            project_id: project_id.to_owned(),
+        }
+    }
+
     /// The credential of this request, to ask about again later.
     pub(crate) fn credential(&self) -> Credential {
         match self {
@@ -272,9 +287,12 @@ impl FromRequestParts<AppState> for Reader {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
         let Some(token) = bearer(&parts.headers) else {
-            return Auth::from_request_parts(parts, state)
-                .await
-                .map(|Auth(session)| Self::Person(session));
+            let Auth(session) = Auth::from_request_parts(parts, state).await?;
+            let person = session.principal.user_id.clone();
+            if let Err(retry_after_secs) = state.person_limiter().check(person) {
+                return Err(rate_limited(&Ctx::from_parts(parts), retry_after_secs));
+            }
+            return Ok(Self::Person(session));
         };
         let ctx = Ctx::from_parts(parts);
         if cookie(&parts.headers, state.site().session_cookie()).is_some() {
