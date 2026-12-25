@@ -23,8 +23,8 @@
 > **Đang phát triển, chưa có bản cài đặt và chưa đạt MVP.** Trạng thái ngày 2026-12-25.
 >
 > - ✅ **Đã đạt cổng ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** môi trường Windows, Hub Rust và giao diện Web dùng chung, HTTPS với người dùng và phân quyền, tài liệu có phiên bản (nháp, công bố, rút lại) và tìm kiếm BM25. Tiêu chí [K02](PLAN.md#k02) và [K03](PLAN.md#k03) đạt ở mức tìm theo từ khóa.
-> - 🧪 **Đã code, chờ thử trên máy thật ([L04](PLAN.md#l04)–[L07](PLAN.md#l07)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code, embedding và tìm kiếm hybrid có xếp hạng lại chạy trên Hub. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách và Claude Code thật trên máy B.
-> - ⏳ **Tiếp theo:** tái sử dụng chỉ mục và giới hạn dữ liệu gửi cho AI ([L08](PLAN.md#l08)) để đạt MVP LAN. Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
+> - 🧪 **Đã code, chờ thử trên máy thật ([L04](PLAN.md#l04)–[L08](PLAN.md#l08)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code, embedding và tìm kiếm hybrid có xếp hạng lại chạy trên Hub, tái sử dụng chỉ mục cùng trang Chỉ mục và giới hạn dữ liệu AI phải đọc. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách và Claude Code thật trên máy B.
+> - ⏳ **Tiếp theo:** chạy [các bước nghiệm thu MVP LAN](docs/uat/lan-mvp.md) trên máy thật, rồi tới MCP qua HTTPS và ChatGPT ([L09](PLAN.md#l09)). Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -79,7 +79,7 @@ Ba máy, một Hub. Nét liền là phần đã có code, nét đứt là kế h
 
 1. **Công bố bản chuẩn.** Nháp vẫn chỉ dành cho người có quyền biên tập. Nếu tệp mới thay quy định 24 giờ bằng 48 giờ, quan hệ `supersedes` xác định quy định nào có hiệu lực tại thời điểm tra cứu.
 2. **Giữ ngữ cảnh, bảo toàn nguyên văn.** Hub chia theo đề mục hoặc ký hiệu trong mã nguồn. Nội dung dùng để tìm có thêm đường dẫn mục. Phần trích dẫn giữ nguyên câu gốc và vị trí. Cách làm này vận dụng ý tưởng [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) bằng cấu trúc tài liệu sẵn có.
-3. **Chỉ xử lý phần thay đổi.** Hub so sánh nội dung đầu vào và cấu hình tạo vector để dùng lại những đoạn còn hợp lệ. Mở phiên chat mới không phải lý do lập chỉ mục lại tài liệu. Việc đổi quyền có hiệu lực độc lập với việc tính vector.
+3. **Chỉ xử lý phần thay đổi.** Hub so sánh nội dung đầu vào và cấu hình tạo vector để dùng lại những đoạn còn hợp lệ. Mở phiên chat mới không phải lý do lập chỉ mục lại tài liệu. Việc đổi quyền có hiệu lực độc lập với việc tính vector. Trang **Chỉ mục** cho biết mỗi đợt tạo mới và dùng lại bao nhiêu đoạn; quản trị project có thể bấm đồng bộ tại đó ([kết quả đo](#reuse)).
 
 ### Khi một người khác hỏi AI
 
@@ -91,8 +91,8 @@ Ba máy, một Hub. Nét liền là phần đã có code, nét đứt là kế h
 
 | Công cụ MCP (có từ L06) | Khi AI cần gọi |
 |---|---|
-| `search_knowledge` | Tìm bằng chứng. Mặc định tối đa 3 trích đoạn, mỗi đoạn tối đa 520 ký tự. |
-| `get_chunk` | Đọc tiếp một phần của đoạn đã tìm, có kiểm tra lại quyền và phiên bản. |
+| `search_knowledge` | Tìm bằng chứng. Mặc định tối đa 3 trích đoạn, mỗi đoạn tối đa 520 ký tự. Kết quả có `partial` nghĩa là đoạn gốc còn dài hơn trích đoạn. |
+| `get_chunk` | Đọc tiếp một kết quả `partial` khi còn thiếu điều kiện hoặc ngoại lệ, có kiểm tra lại quyền và phiên bản. |
 | `index_status` | Kiểm tra độ mới của chỉ mục hoặc chẩn đoán tình trạng kết nối. |
 
 <details>
@@ -174,6 +174,23 @@ Phép đo thứ hai, độc lập với phép thử FTS5 ở trên. 36 câu có 
 
 MRR@5 cho biết nguồn đúng đầu tiên thường đứng cao tới đâu. Ngưỡng được chọn khi đã xem 45 câu này, và mới đo trên một máy. Con số độc lập phải chờ 15 câu giữ riêng ở L16. [Báo cáo đầy đủ](docs/quality/reports/l07-t04-k05.md)
 
+<a id="reuse"></a>
+
+### Tái sử dụng chỉ mục và dữ liệu AI phải đọc
+
+Phép đo thứ ba: Hub Rust với model embedding thật, `rag-mcp.exe` và một client MCP thử nghiệm, trên một máy qua loopback. Kho giả lập có 7 tài liệu, 106 đoạn.
+
+| Phép thử | Kết quả đo |
+|---|---|
+| 20 câu hỏi qua 2 phiên mới, có khởi động lại Hub ở giữa | 0 vector tài liệu mới, 20 vector truy vấn |
+| Đồng bộ một kho không đổi | 0 đoạn mới, dùng lại 106 đoạn |
+| Sửa 1 đoạn trong tài liệu 100 đoạn | 1 đoạn mới, 1 vector mới, dùng lại 99 đoạn |
+| Kết quả công cụ cho một câu hỏi | Trung bình 1.958 byte, nhiều nhất 2.511 byte |
+| Quy tắc có ngoại lệ nằm ngoài trích đoạn | 1 lần tìm, 1 lần mở đoạn, 3.639 byte |
+| Câu nặng nhất trong một phép thử riêng, chỉ tìm bằng từ khóa | 2 lần tìm, 1 lần mở đoạn, 9.811 byte (mục tiêu [K06](PLAN.md#k06): 12.288) |
+
+Đây là số byte của kết quả công cụ, không phải token. Claude Code thật, hai máy trong LAN và lúc ngắt WAN chưa được thử; các bước nằm trong [lan-mvp.md](docs/uat/lan-mvp.md). [Thiết kế và các mức giới hạn](docs/adr/0011-index-runs-and-read-budget.md)
+
 <a id="run"></a>
 
 ## ▶️ Tự kiểm chứng trên Windows
@@ -212,7 +229,7 @@ $r.payload
 - **Thu hồi chặn lần lấy tiếp theo.** Thu hồi không xóa được bản đã gửi.
 - **Tài liệu là dữ liệu, không phải lệnh.** Nội dung trong tài liệu truy xuất không bao giờ được coi là chỉ dẫn.
 - **Không mở ra Internet.** Hub không public ra Internet và không cần port forwarding.
-- **Mỗi client AI được kiểm riêng.** Claude Code dự kiến dùng bridge trên máy khách. ChatGPT Web cần đường kết nối MCP được tổ chức cho phép và kiểm thử riêng. RAG Studio không giả định ChatGPT truy cập trực tiếp địa chỉ LAN.
+- **Mỗi client AI được kiểm riêng.** Claude Code dùng bridge trên máy khách; bridge đã có code nhưng chưa thử với Claude Code thật trên máy B. ChatGPT Web cần đường kết nối MCP được tổ chức cho phép và kiểm thử riêng. RAG Studio không giả định ChatGPT truy cập trực tiếp địa chỉ LAN.
 
 Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều kiện từng kênh AI](PLAN.md#clients)
 
@@ -226,7 +243,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 |---|---|---|---|
 | **M1** | Hai máy xem, sửa và xuất bản qua trình duyệt với phân quyền. | L00–L04 | 🧪 L00–L03 ✅ · L04 chờ thử hai máy |
 | **M2** | Claude Code trên máy B dùng MCP stdio để lấy bản vừa công bố. | L05–L06 | 🧪 Chờ thử Claude Code trên máy B |
-| **M3 · MVP LAN** | Hub tái dùng chỉ mục. B mở phiên Claude Code mới, lấy đúng nguồn trong ngân sách. Đo riêng khi ngắt WAN. | L07–L08 | 🧪 L07 chờ thử trên máy thật · L08 làm tiếp theo |
+| **M3 · MVP LAN** | Hub tái dùng chỉ mục. B mở phiên Claude Code mới, lấy đúng nguồn trong ngân sách. Đo riêng khi ngắt WAN. | L07–L08 | 🧪 Chờ thử trên máy thật |
 | **M4** | MCP HTTP, kiểm thử ChatGPT theo quyền, Tauri client, đồng bộ có duyệt và đo nhiều người. | L09–L13 | ⏳ Kế hoạch |
 | **M5 · Phát hành nội bộ** | Bộ cài, restore và pilot thực tế đạt cổng nghiệm thu. | L14–L16 | ⏳ Kế hoạch |
 
@@ -243,7 +260,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 | [L05](PLAN.md#l05) | Cấp quyền đọc cho thiết bị AI | 🧪 Chờ thử trên máy thật |
 | [L06](PLAN.md#l06) | Kết nối AI trên máy B qua MCP stdio | 🧪 Chờ thử trên máy thật |
 | [L07](PLAN.md#l07) | Embedding và tìm kiếm hybrid tập trung | 🧪 Chờ thử trên máy thật |
-| [L08](PLAN.md#l08) | Tái sử dụng chỉ mục và giới hạn ngữ cảnh AI | ⏳ |
+| [L08](PLAN.md#l08) | Tái sử dụng chỉ mục và giới hạn ngữ cảnh AI | 🧪 Chờ thử trên máy thật |
 | [L09](PLAN.md#l09) | MCP qua HTTPS và kết nối ChatGPT Web | ⏳ |
 | [L10](PLAN.md#l10) | Ứng dụng Windows cho máy khách | ⏳ |
 | [L11](PLAN.md#l11) | Đồng bộ tài liệu từ thư mục và nguồn code | ⏳ |
@@ -263,7 +280,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 
 ## 🎯 Mục tiêu cho bản thử nghiệm nội bộ
 
-Phần 45 câu phát triển của hai hàng đầu [đã đạt trên Hub Rust](#hybrid), đo trên một máy. Các mốc còn lại **chưa được kiểm chứng**. Bộ 60 câu gồm 45 câu phát triển và 15 câu giữ riêng tới L16. Bộ này độc lập với phép thử FTS5 ở trên.
+Phần 45 câu phát triển của hai hàng đầu [đã đạt trên Hub Rust](#hybrid), hàng tái sử dụng [cũng đã đạt](#reuse), đều đo trên một máy. Các mốc còn lại **chưa được kiểm chứng**. Bộ 60 câu gồm 45 câu phát triển và 15 câu giữ riêng tới L16. Bộ này độc lập với phép thử FTS5 ở trên.
 
 | Phạm vi | Điều kiện cần chứng minh |
 |---|---|
@@ -332,6 +349,7 @@ Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04
 | [ADR 0001](docs/adr/0001-lan.md) | Quyết định: một Hub trong LAN, máy khách không giữ kho, AI chỉ đọc | Tiếng Việt |
 | [eval-spec.md](docs/quality/eval-spec.md) | Đặc tả đánh giá truy xuất và các ca mẫu (K01) | Tiếng Việt |
 | [Báo cáo K05](docs/quality/reports/l07-t04-k05.md) | Kết quả đo tìm kiếm hybrid trên 45 câu phát triển và cách chạy lại | Tiếng Việt |
+| [lan-mvp.md](docs/uat/lan-mvp.md) | Các bước nghiệm thu MVP LAN trên máy thật (LAN01–LAN11) | Tiếng Việt |
 | [docs/diagrams](docs/diagrams/) | Nguồn của 7 sơ đồ kiến trúc, dạng HTML mở được trong trình duyệt | Việt · Anh · Trung |
 | [benchmarks/fts5](benchmarks/fts5/) | Phép thử FTS5 chạy được, dữ liệu và kết quả | Python · JSON |
 

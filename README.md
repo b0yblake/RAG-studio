@@ -23,8 +23,8 @@
 > **Early development. Nothing to install yet, and not at MVP.** Status as of 2026-12-25.
 >
 > - ✅ **Gates passed ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** the Windows environment, the Rust Hub and shared web UI, HTTPS with users and permissions, versioned documents (draft, publish, withdraw) and BM25 search. Criteria [K02](PLAN.md#k02) and [K03](PLAN.md#k03) pass at the keyword-search level.
-> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L07](PLAN.md#l07)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio, and embeddings with reranked hybrid search on the Hub. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
-> - ⏳ **Next:** index reuse and limits on the data sent to the AI ([L08](PLAN.md#l08)) to reach the LAN MVP. See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
+> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L08](PLAN.md#l08)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio, embeddings with reranked hybrid search on the Hub, and index reuse with an index page and limits on what the AI reads. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
+> - ⏳ **Next:** the [LAN MVP checks](docs/uat/lan-mvp.md) on real machines, then MCP over HTTPS and ChatGPT ([L09](PLAN.md#l09)). See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -79,7 +79,7 @@ Three machines, one Hub. Solid lines are built. Dashed lines are planned: ChatGP
 
 1. **Publish an approved version.** Drafts stay visible to editors only. If a new file replaces a 24-hour rule with 48 hours, a `supersedes` relation decides which rule is in force at lookup time.
 2. **Keep the context, preserve the wording.** The Hub splits documents by heading, or by symbol in source code, and adds the section path to the text used for search. The quoted excerpt keeps the original sentence and its position. This applies the idea behind [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) using the document's own structure.
-3. **Process only what changed.** The Hub compares input content and embedding settings, so chunks that are still valid get reused. Opening a new chat is never a reason to re-index. Permission changes take effect independently of vector computation.
+3. **Process only what changed.** The Hub compares input content and embedding settings, so chunks that are still valid get reused. Opening a new chat is never a reason to re-index. Permission changes take effect independently of vector computation. The **Index** page shows how many chunks each run created and reused, and a project admin can start a sync there ([measured results](#reuse)).
 
 ### When someone else asks the AI
 
@@ -91,8 +91,8 @@ Three machines, one Hub. Solid lines are built. Dashed lines are planned: ChatGP
 
 | MCP tool (built in L06) | When the AI calls it |
 |---|---|
-| `search_knowledge` | To find evidence. By default at most 3 excerpts of up to 520 characters each. |
-| `get_chunk` | To read more of a chunk it already found. Permission and version are re-checked. |
+| `search_knowledge` | To find evidence. By default at most 3 excerpts of up to 520 characters each. A hit marked `partial` goes on beyond its excerpt. |
+| `get_chunk` | To read on in a `partial` hit when a condition or exception is missing. Permission and version are re-checked. |
 | `index_status` | To check index freshness or diagnose the connection. |
 
 <details>
@@ -174,6 +174,23 @@ A second measurement, separate from the FTS5 experiment above: 36 answerable que
 
 MRR@5 shows how high the first correct source usually ranks. The thresholds were chosen after seeing these 45 questions, on one machine. An independent figure has to wait for the 15 held-out questions at L16. [Full report (Vietnamese)](docs/quality/reports/l07-t04-k05.md)
 
+<a id="reuse"></a>
+
+### Index reuse and what the AI reads
+
+A third measurement: the Rust Hub with a real embedding model, `rag-mcp.exe` and a test MCP client, on one machine over loopback. The synthetic library has 7 documents and 106 chunks.
+
+| Check | Measured |
+|---|---|
+| 20 questions over 2 new sessions, with a Hub restart in between | 0 new document vectors, 20 query vectors |
+| A sync of an unchanged library | 0 new chunks, 106 reused |
+| Editing 1 chunk of a 100-chunk document | 1 new chunk and 1 new vector, 99 reused |
+| Tool result for one question | 1,958 bytes on average, 2,511 at most |
+| A rule whose exception lies outside the excerpt | 1 search and 1 opened chunk, 3,639 bytes |
+| The heaviest question of a separate keyword-only test | 2 searches and 1 opened chunk, 9,811 bytes ([K06](PLAN.md#k06) target: 12,288) |
+
+These are bytes of tool results, not tokens. Claude Code itself, two machines on a LAN and a disconnected WAN have not been tested yet; [lan-mvp.md](docs/uat/lan-mvp.md) lists the steps. [Design and limits (Vietnamese)](docs/adr/0011-index-runs-and-read-budget.md)
+
 <a id="run"></a>
 
 ## ▶️ Try it yourself (Windows)
@@ -212,7 +229,7 @@ $r.payload
 - **Revocation blocks the next call.** It cannot take back what was already sent.
 - **Documents are data, not instructions.** Text inside retrieved documents is never treated as a command.
 - **No public exposure.** The Hub is not opened to the Internet and needs no port forwarding.
-- **Each AI client is verified on its own.** Claude Code is planned to use a bridge on the client machine. ChatGPT Web needs an MCP path your organization approves and is tested separately. RAG Studio does not assume ChatGPT can reach a LAN address directly.
+- **Each AI client is verified on its own.** Claude Code uses a bridge on the client machine; the bridge is built but not yet tried with a real Claude Code on machine B. ChatGPT Web needs an MCP path your organization approves and is tested separately. RAG Studio does not assume ChatGPT can reach a LAN address directly.
 
 Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI client](PLAN.md#clients)
 
@@ -226,7 +243,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 |---|---|---|---|
 | **M1** | Two machines view, edit and publish through the browser, with permissions. | L00–L04 | 🧪 L00–L03 ✅ · L04 awaits two machines |
 | **M2** | Claude Code on machine B fetches the just-published version over MCP stdio. | L05–L06 | 🧪 Awaits Claude Code on machine B |
-| **M3 · LAN MVP** | The Hub reuses its index. A new Claude Code session gets the right sources within budget. Measured separately with the WAN disconnected. | L07–L08 | 🧪 L07 awaits real machines · L08 next |
+| **M3 · LAN MVP** | The Hub reuses its index. A new Claude Code session gets the right sources within budget. Measured separately with the WAN disconnected. | L07–L08 | 🧪 Awaits real machines |
 | **M4** | MCP over HTTPS, ChatGPT tested under org permissions, Tauri client, reviewed sync and multi-user load. | L09–L13 | ⏳ Planned |
 | **M5 · Internal release** | Installer, restore and a real pilot pass the acceptance gates. | L14–L16 | ⏳ Planned |
 
@@ -243,7 +260,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 | [L05](PLAN.md#l05) | Read access for AI devices | 🧪 Awaits real machines |
 | [L06](PLAN.md#l06) | AI on machine B over MCP stdio | 🧪 Awaits real machines |
 | [L07](PLAN.md#l07) | Embeddings and central hybrid search | 🧪 Awaits real machines |
-| [L08](PLAN.md#l08) | Index reuse and AI context limits | ⏳ |
+| [L08](PLAN.md#l08) | Index reuse and AI context limits | 🧪 Awaits real machines |
 | [L09](PLAN.md#l09) | MCP over HTTPS and ChatGPT Web | ⏳ |
 | [L10](PLAN.md#l10) | Windows client app | ⏳ |
 | [L11](PLAN.md#l11) | Sync documents from folders and source code | ⏳ |
@@ -263,7 +280,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 
 ## 🎯 Targets for the internal pilot
 
-The development part of the first two rows [passes on the Rust Hub](#hybrid), measured on one machine. The other targets **have not been verified yet**. The 60-question set has 45 development questions and 15 held out until L16. It is separate from the FTS5 experiment above.
+The development part of the first two rows [passes on the Rust Hub](#hybrid), and so does [the reuse row](#reuse), each measured on one machine. The other targets **have not been verified yet**. The 60-question set has 45 development questions and 15 held out until L16. It is separate from the FTS5 experiment above.
 
 | Area | What must be proven |
 |---|---|
@@ -335,6 +352,7 @@ The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A
 | [ADR 0001](docs/adr/0001-lan.md) | Decision record: one Hub in the LAN, clients keep no store, AI is read-only | Vietnamese |
 | [eval-spec.md](docs/quality/eval-spec.md) | Retrieval evaluation spec and seed cases (K01) | Vietnamese |
 | [K05 report](docs/quality/reports/l07-t04-k05.md) | Hybrid search results on the 45 development questions and how to rerun them | Vietnamese |
+| [lan-mvp.md](docs/uat/lan-mvp.md) | Acceptance steps of the LAN MVP on real machines (LAN01–LAN11) | Vietnamese |
 | [docs/diagrams](docs/diagrams/) | Source of the 7 architecture diagrams, as HTML you can open in a browser | Vietnamese · English · Chinese |
 | [benchmarks/fts5](benchmarks/fts5/) | The runnable FTS5 experiment, its data and results | Python · JSON |
 
