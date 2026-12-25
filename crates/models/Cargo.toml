@@ -1,0 +1,29 @@
+[package]
+name = "rag-models"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Embedding models of the RAG Studio Hub: offline import, verification and CPU inference (L07)."
+
+[lints]
+workspace = true
+
+[dependencies]
+# No hf-hub (no download code at all) and no build-time binary download:
+# ONNX Runtime is a DLL the Hub loads from a verified file. `fancy-regex`
+# (pure Rust) runs the regex pre-tokenizer of XLM-R tokenizers such as E5.
+fastembed = { version = "=8.1.1", default-features = false, features = ["onnx", "ort-load-dynamic", "fancy-regex"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic", "std", "api-24"] }
+rag-store = { version = "0.1.0", path = "../store" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tokenizers = { version = "=1.0.0", default-features = false }
+thiserror = "2.0.21"
+unicode-normalization = "0.1.25"
+
+[dev-dependencies]
+rag-core = { version = "0.1.0", path = "../core" }
+tempfile = "3.27.0"

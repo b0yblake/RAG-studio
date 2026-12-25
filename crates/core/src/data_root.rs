@@ -134,6 +134,12 @@ impl DataRoot {
     pub fn logs_dir(&self) -> PathBuf {
         self.path.join("logs")
     }
+
+    /// Verified embedding models and their ONNX Runtime, one folder per
+    /// model id. Created on first import, not by `prepare`.
+    pub fn models_dir(&self) -> PathBuf {
+        self.path.join("models")
+    }
 }
 
 /// OneDrive folders of the current account, from the environment.

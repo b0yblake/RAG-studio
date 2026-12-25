@@ -1,0 +1,37 @@
+{
+  "schema": "rag-studio/reranker@1",
+  "name": "bge-reranker-v2-m3-int8",
+  "source": "https://huggingface.co/onnx-community/bge-reranker-v2-m3-ONNX",
+  "base_model": "https://huggingface.co/BAAI/bge-reranker-v2-m3",
+  "revision": "6f5ff65298512715a1e669753bc754d2bc8f367b",
+  "license": "Apache-2.0",
+  "max_tokens": 512,
+  "min_best": -2.5,
+  "min_each": -7,
+  "graph": "onnx/model_int8.onnx",
+  "reference_tolerance": 1,
+  "reference": [
+    {
+      "query": "query",
+      "passage": "passage",
+      "score": -5.65234375
+    },
+    {
+      "query": "what is panda?",
+      "passage": "hi",
+      "score": -8.1875
+    },
+    {
+      "query": "what is panda?",
+      "passage": "The giant panda (Ailuropoda melanoleuca), sometimes called a panda bear or simply panda, is a bear species endemic to China.",
+      "score": 5.26171875
+    }
+  ],
+  "files": {
+    "config.json": "122e922dcfed6503c8721e6fe1daf090340c3d95ca7f3aa3a72730b321a51cfd",
+    "onnx/model_int8.onnx": "912fc1215c2dbff6499700534bd8d31253af01573861abbfc43afd1fab6cce5d",
+    "special_tokens_map.json": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835",
+    "tokenizer.json": "8bf8afbfd11306bd872018c53bfdf2e160a56f8edbcf49933324404791c148d3",
+    "tokenizer_config.json": "b87c8703482b0300d3da30e201519aa641f6a450f5eb5bf1e624afbf70c74d80"
+  }
+}

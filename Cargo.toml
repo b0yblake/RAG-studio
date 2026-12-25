@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/bridge", "apps/hub", "apps/mcp", "crates/auth", "crates/core", "crates/documents", "crates/eval", "crates/index", "crates/mcp-tools", "crates/search", "crates/store"]
+members = ["apps/bridge", "apps/hub", "apps/mcp", "crates/auth", "crates/core", "crates/documents", "crates/eval", "crates/index", "crates/mcp-tools", "crates/models", "crates/search", "crates/store"]
 
 [workspace.package]
 version = "0.1.0"
@@ -24,4 +24,9 @@ debug = "line-tables-only"
 opt-level = 3
 
 [profile.dev.package.blake2]
+opt-level = 3
+
+# Model files are hundreds of megabytes and every load hashes them: without
+# optimisation a debug Hub spends most of its start in SHA-256.
+[profile.dev.package.sha2]
 opt-level = 3

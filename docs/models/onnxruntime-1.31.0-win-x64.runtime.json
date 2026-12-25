@@ -1,0 +1,10 @@
+{
+  "schema": "rag-studio/runtime@1",
+  "name": "onnxruntime",
+  "version": "1.31.0",
+  "platform": "win-x64",
+  "license": "MIT",
+  "files": {
+    "onnxruntime.dll": "0c42dc4e278f0968fdf9ebf1b1e54a74c657a9942e70803e453c91993451cf4c"
+  }
+}
