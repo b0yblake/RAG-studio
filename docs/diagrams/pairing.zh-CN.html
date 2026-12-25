@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>设备配对与撤销</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;family=Noto+Serif&amp;family=Noto+Sans+SC:wght@400;500;600&amp;family=Noto+Serif+SC&amp;display=swap" rel="stylesheet">
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: 'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif; background: #f5f5f5; color: #2d3142; padding: 3rem 2rem; }
+.frame { max-width: 1200px; margin: 0 auto; }
+.diagram-container { width: 100%; overflow-x: auto; }
+.eyebrow { font-family: 'Geist Mono', 'Noto Sans SC', ui-monospace, monospace; font-size: 0.7rem; color: #4f5d75; margin-bottom: 0.5rem; }
+h1 { font-family: 'Noto Serif SC', serif; font-size: 2rem; font-weight: 400; line-height: 1.2; margin-bottom: 1.5rem; }
+svg { width: 100%; min-width: 960px; display: block; }
+@media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+</style>
+</head>
+<body>
+<div class="frame">
+<p class="eyebrow">RAG Studio LAN</p>
+<h1>设备配对与撤销</h1>
+<div class="diagram-container">
+<svg viewBox="0 0 960 664" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="pairing-zh-cn-title pairing-zh-cn-desc">
+<title id="pairing-zh-cn-title">设备配对与撤销</title>
+<desc id="pairing-zh-cn-desc">用户申请配对码，机器 B 领取，用户确认，机器 B 换取只读令牌。撤销后，下一次调用即被拒绝。</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker><marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker><marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<line x1="116" y1="80" x2="116" y2="612" stroke="rgba(45,49,66,0.28)" stroke-dasharray="3,3"/>
+<line x1="356" y1="80" x2="356" y2="612" stroke="rgba(45,49,66,0.28)" stroke-dasharray="3,3"/>
+<line x1="604" y1="80" x2="604" y2="612" stroke="rgba(45,49,66,0.28)" stroke-dasharray="3,3"/>
+<line x1="844" y1="80" x2="844" y2="612" stroke="rgba(45,49,66,0.28)" stroke-dasharray="3,3"/>
+<path d="M 116,120 L 352,120" fill="none" stroke="#2e5aa8" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+<path d="M 356,162 L 120,162" fill="none" stroke="#4f5d75" stroke-width="1.3" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+<path d="M 116,204 L 600,204" fill="none" stroke="#4f5d75" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M 604,246 L 360,246" fill="none" stroke="#2e5aa8" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+<path d="M 116,288 L 352,288" fill="none" stroke="#2e5aa8" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+<path d="M 604,330 L 360,330" fill="none" stroke="#2e5aa8" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+<path d="M 356,372 L 600,372" fill="none" stroke="#bf4520" stroke-width="1.3" stroke-dasharray="5,4" marker-end="url(#arrow-accent)"/>
+<path d="M 604,414 L 840,414" fill="none" stroke="#4f5d75" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M 844,456 L 360,456" fill="none" stroke="#2e5aa8" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+<path d="M 356,498 L 840,498" fill="none" stroke="#4f5d75" stroke-width="1.3" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+<path d="M 116,540 L 352,540" fill="none" stroke="#2e5aa8" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+<path d="M 356,582 L 840,582" fill="none" stroke="#bf4520" stroke-width="1.3" stroke-dasharray="5,4" marker-end="url(#arrow-accent)"/>
+<rect x="171.5" y="96" width="129" height="16" rx="2" fill="#f5f5f5"/><text x="236.0" y="108" fill="#2d3142" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">申请配对码：项目、渠道</text>
+<rect x="176.0" y="138" width="120" height="16" rx="2" fill="#f5f5f5"/><text x="236.0" y="150" fill="#2d3142" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">一次性配对码，5 分钟</text>
+<rect x="296.5" y="180" width="127" height="16" rx="2" fill="#f5f5f5"/><text x="360.0" y="192" fill="#2d3142" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">在机器 B 上输入配对码</text>
+<rect x="398.0" y="222" width="164" height="16" rx="2" fill="#f5f5f5"/><text x="480.0" y="234" fill="#2d3142" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">claim：配对码 + challenge</text>
+<rect x="199.0" y="264" width="74" height="16" rx="2" fill="#f5f5f5"/><text x="236.0" y="276" fill="#2d3142" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">确认设备无误</text>
+<rect x="413.5" y="306" width="133" height="16" rx="2" fill="#f5f5f5"/><text x="480.0" y="318" fill="#2d3142" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">redeem：机器 B 的密钥</text>
+<rect x="409.0" y="348" width="142" height="16" rx="2" fill="#f5f5f5"/><text x="480.0" y="360" fill="#bf4520" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">只读令牌，由 DPAPI 保存</text>
+<rect x="667.0" y="390" width="114" height="16" rx="2" fill="#f5f5f5"/><text x="724.0" y="402" fill="#2d3142" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">connect：注册 MCP</text>
+<rect x="511.0" y="432" width="178" height="16" rx="2" fill="#f5f5f5"/><text x="600.0" y="444" fill="#2d3142" font-size="11" font-weight="400" font-family="'Geist Mono', 'Noto Sans SC', ui-monospace, monospace" text-anchor="middle">search_knowledge + Bearer</text>
+<rect x="535.5" y="474" width="129" height="16" rx="2" fill="#f5f5f5"/><text x="600.0" y="486" fill="#2d3142" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">仅限该项目与渠道的摘录</text>
+<rect x="210.0" y="516" width="52" height="16" rx="2" fill="#f5f5f5"/><text x="236.0" y="528" fill="#2d3142" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">撤销设备</text>
+<rect x="490.5" y="558" width="219" height="16" rx="2" fill="#f5f5f5"/><text x="600.0" y="570" fill="#bf4520" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">下一次调用：401 credential_revoked</text>
+<rect x="24" y="24" width="184" height="56" rx="6" fill="#e4e6e9" stroke="#5a6580"/><text x="116.0" y="48.0" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">用户</text><text x="116.0" y="65.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">AI 连接页面</text>
+<rect x="264" y="24" width="184" height="56" rx="6" fill="#f1e7e4" stroke="#bf4520"/><text x="356.0" y="48.0" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">Hub</text><text x="356.0" y="65.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">机器 H</text>
+<rect x="512" y="24" width="184" height="56" rx="6" fill="#ffffff" stroke="#2d3142"/><text x="604.0" y="48.0" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">rag-bridge</text><text x="604.0" y="65.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">机器 B · pair、connect</text>
+<rect x="752" y="24" width="184" height="56" rx="6" fill="#ffffff" stroke="#2d3142"/><text x="844.0" y="48.0" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">Claude Code</text><text x="844.0" y="65.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">机器 B · 经 rag-mcp</text>
+<line x1="24" y1="616" x2="936" y2="616" stroke="rgba(45,49,66,0.12)"/><line x1="24" y1="636" x2="48" y2="636" stroke="#2e5aa8" stroke-width="1.3"/><text x="56" y="640" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">经 HTTPS 调用 Hub</text><line x1="182" y1="636" x2="206" y2="636" stroke="#4f5d75" stroke-width="1.3"/><text x="214" y="640" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">机器 B 上的操作</text><line x1="320" y1="636" x2="344" y2="636" stroke="#4f5d75" stroke-width="1.3" stroke-dasharray="5,4"/><text x="352" y="640" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">响应</text><line x1="394" y1="636" x2="418" y2="636" stroke="#bf4520" stroke-width="1.3" stroke-dasharray="5,4"/><text x="426" y="640" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">授予与撤销权限</text>
+</svg>
+</div>
+</div>
+</body>
+</html>
