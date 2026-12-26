@@ -73,5 +73,5 @@ Nếu kho đã có `.codegraph` và máy đã cài lệnh `codegraph`, người 
 - Chưa thử trên hai máy thật và chưa chạy lệnh `codegraph` thật ([UAT](../uat/folder-sync.md)).
 - Phép nhận khóa và token dựa trên hình dạng. Mật khẩu viết như câu văn không bị phát hiện. Bước xem trước và danh sách chọn file là lớp chính.
 - Editor khác trong project thấy tên của tài liệu mới trước khi nó được công bố, như với nháp tạo trên Web. Họ không đọc được nội dung.
-- Chỉ Hub có quyền thu hồi tài liệu, và trang Web chưa có nút đó (L12).
+- Chỉ Hub có quyền thu hồi tài liệu. Trang Web có nút đó từ L12 ([ADR 0014](0014-knowledge-profiles.md)).
 - Watcher chỉ chạy khi ứng dụng đang mở hoặc ở khay hệ thống.

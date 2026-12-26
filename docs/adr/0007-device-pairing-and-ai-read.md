@@ -82,7 +82,7 @@ PLAN 4.2 ghi `POST /bindings`. L05 tách việc ghép thành bốn bước, đ�
   - tài liệu được chia sẻ riêng cho kênh đó (`PUT P/documents/{id}/channels`).
 
   Thiếu một trong hai thì phạm vi rỗng, search trả `no_match`. Mặc định vẫn là `internal_only` (D06).
-- Ở L05, chia sẻ tài liệu theo kênh chỉ có qua REST. Web chưa có nút chia sẻ. Giao diện duyệt thuộc L12.
+- Ở L05, chia sẻ tài liệu theo kênh chỉ có qua REST. Từ L12, quản trị project chia sẻ từng tài liệu trên Web ([ADR 0014](0014-knowledge-profiles.md)).
 - K03 áp trên tập thiết bị được thấy:
   - **Bản thay thế:** quan hệ `supersedes` tính theo mọi bản đã publish, không phụ thuộc kênh. Nếu bản thay thế không được chia sẻ cho kênh cloud, thiết bị cloud không nhận bản cũ và không biết bản mới tồn tại.
   - **Ngoại lệ bắt buộc:** quy tắc thiếu ngoại lệ trong tập thấy được bị ẩn cả nhóm. Phản hồi có cùng dạng với `no_match`, kể cả `truncated` và `warnings`, nên thiết bị không đoán được phần bị ẩn.

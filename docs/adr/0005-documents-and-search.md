@@ -42,7 +42,7 @@ Tất cả chạy trong tiến trình Hub, dùng chung transaction của `rag-st
 - Pilot nhận Markdown và TXT UTF-8. Mỗi file tối đa 512 KiB, body REST tối đa 2 MiB.
 - Đường dẫn logic phải nằm trong project: không `..`, không ổ đĩa, không `\`, không tên thiết bị, không ký tự bidi. Tối đa 240 byte, 8 cấp.
 - HTML thực thi bị từ chối, kể cả khi nằm trong code fence. Mẫu `<script>` phải viết dạng `&lt;script>`. Khóa riêng, kể cả khóa giả, cũng bị từ chối. Đây là lựa chọn chặt có chủ ý: Web hiển thị Markdown, và một ngoại lệ cho code fence là một đường vượt qua.
-- Trùng đường dẫn (không phân biệt hoa thường) trả `409 path_exists` cho người có quyền ghi, **kể cả khi tài liệu kia bị hạn chế hoặc đã thu hồi**. Editor vì vậy biết một đường dẫn đã bị chiếm. Đây là rò rỉ tên đường dẫn đã chấp nhận ở pilot. Giao diện quản trị ở L12 xem lại điểm này.
+- Trùng đường dẫn (không phân biệt hoa thường) trả `409 path_exists` cho người có quyền ghi, **kể cả khi tài liệu kia bị hạn chế hoặc đã thu hồi**. Editor vì vậy biết một đường dẫn đã bị chiếm. Đây là rò rỉ tên đường dẫn đã chấp nhận ở pilot. Đã xem lại ở L12 và giữ nguyên ([ADR 0014](0014-knowledge-profiles.md)).
 
 ### 3. Ghi có điều kiện và chống lặp
 
@@ -57,7 +57,7 @@ Tất cả chạy trong tiến trình Hub, dùng chung transaction của `rag-st
 - `POST …/publish` tạo job và outbox trong một transaction, rồi trả 202 kèm `Location`.
 - Worker trong Hub chạy từng bước, mỗi bước một transaction: `queued → indexing → validating → published | conflict | cancelled`. Worker được đánh thức khi có job, poll mỗi 2 s và tiếp tục job dở sau khi khởi động lại.
 - Kích hoạt nguyên tử theo project. Trong cùng một transaction: revision mới, đầu tài liệu, snapshot mới (chép từ snapshot active rồi thay mục của tài liệu), outbox và audit. Hai file công bố đồng thời đều có mặt trong snapshot cuối.
-- Rollback tạo một revision mới (`source = rollback`) dùng lại chunk set cũ. Hiện chỉ có ở service; route REST thuộc L12.
+- Rollback tạo một revision mới (`source = rollback`) dùng lại chunk set cũ. Chỉ có ở service. Trên Web, khôi phục đi qua một nháp ([ADR 0014](0014-knowledge-profiles.md)).
 - Thu hồi chặn đọc ngay, huỷ job đang chờ và tạo job dọn snapshot. Tài liệu đã thu hồi không bao giờ hồi sinh: không tạo nháp mới, không rollback.
 - **Điểm dừng thử (fail point)**: chỉ bản debug đọc `RAG_HUB_FAILPOINT` (`after_claim`, `after_index`, `during_activation`) và thoát với mã 86. Bản release bỏ qua biến này. Test và `smoke-revisions.ps1` dùng nó để chứng minh không bao giờ phục vụ snapshot dở.
 - **Đồng hồ thử**: chỉ bản debug có `AppState::set_test_clock`. Không route nào chạm tới hàm này. Bản release luôn dùng đồng hồ hệ thống.
@@ -81,7 +81,7 @@ Tất cả chạy trong tiến trình Hub, dùng chung transaction của `rag-st
 
 ### 7. Hiệu lực quy định
 
-- Quan hệ `supersedes` và `requires` do admin duyệt qua fixture quản trị (`rules::approve`). Giao diện duyệt thuộc L12-T01. Mỗi quan hệ có khóa quy tắc, phạm vi, khoảng thời gian UTC `[from, to)` và nguồn (`approved` hoặc `migrated`).
+- Quan hệ `supersedes` và `requires` do admin duyệt qua fixture quản trị (`rules::approve`). Từ L12, người dùng khai và duyệt chúng bằng hồ sơ tài liệu ([ADR 0014](0014-knowledge-profiles.md)). Mỗi quan hệ có khóa quy tắc, phạm vi, khoảng thời gian UTC `[from, to)` và nguồn (`approved` hoặc `migrated`).
 - Hub từ chối các trường hợp sau: vòng `requires`, đích ở project khác, ngoại lệ chưa công bố, chồng khoảng thời gian mà không có `supersedes`. Xung đột đã biết bị chặn khi duyệt và khi kích hoạt.
 - **Quan hệ gắn ở mức tài liệu**, tức là đầu đang công bố. Chưa gắn với vùng dòng hay revision cụ thể. Đủ cho pilot vì mỗi file mang một quy định; tách mức vùng nếu L12 cần.
 - Search chọn bản còn hiệu lực trước khi xếp hạng:
@@ -135,4 +135,4 @@ Tất cả chạy trong tiến trình Hub, dùng chung transaction của `rag-st
 
 - LAN thật giữa A, B và H (L04, [V04](../implementation/STATUS.md#blockers)). Kênh cloud thật và MCP (L05, L06, L09). Ở L03 kênh cloud chỉ giả lập ở service.
 - Cache truy vấn: chưa có. Khi thêm cache ở L08 phải giữ nguyên các bất biến của mục 6–8.
-- Hiệu năng BM25F trên kho lớn (L13, E02). Route REST cho rollback và duyệt quan hệ (L12).
+- Hiệu năng BM25F trên kho lớn (L13, E02).
