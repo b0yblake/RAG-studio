@@ -5,7 +5,7 @@ import type { Outcome } from './api.ts';
 import type { IndexClient, IndexOverview, IndexRun, IndexStatus } from './indexApi.ts';
 import { IndexPage } from './IndexPage.tsx';
 import type { ProjectSummary } from './session.ts';
-import { deferred, err, network, ok, setVisibility } from './testFakes.ts';
+import { deferred, err, job, network, ok, setVisibility } from './testFakes.ts';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -75,6 +75,7 @@ function fake(over: Partial<IndexClient> = {}) {
     status: vi.fn<IndexClient['status']>(over.status ?? (() => Promise.resolve(ok(status())))),
     overview: vi.fn<IndexClient['overview']>(over.overview ?? (() => Promise.resolve(ok(overview())))),
     sync: vi.fn<IndexClient['sync']>(over.sync ?? (() => Promise.resolve(network()))),
+    cancel: vi.fn<IndexClient['cancel']>(over.cancel ?? (() => Promise.resolve(network()))),
   };
 }
 
@@ -217,8 +218,8 @@ describe('index page', () => {
     expect(client.sync.mock.calls).toEqual([['p1', 'key-1']]);
     expect(button().disabled).toBe(true);
 
-    const job = run({ id: 'j7', kind: 'sync', state: 'indexing', path: null });
-    now = overview({ jobs_pending: 1, sync_job_id: 'j7' }, [job]);
+    const syncing = run({ id: 'j7', kind: 'sync', state: 'indexing', path: null });
+    now = overview({ jobs_pending: 1, sync_job_id: 'j7' }, [syncing]);
     reply.resolve(ok({ jobId: 'j7' }));
     await settle();
     expect(text('sync-note')).toBe('Đang đồng bộ…');
@@ -226,10 +227,62 @@ describe('index page', () => {
     fireEvent.click(button());
     expect(client.sync).toHaveBeenCalledTimes(1);
 
-    now = overview({}, [{ ...job, state: 'published', chunks: { total: 1107, new: 0, reused: 1107, removed: 0 } }]);
+    now = overview({}, [{ ...syncing, state: 'published', chunks: { total: 1107, new: 0, reused: 1107, removed: 0 } }]);
     await pass(100);
     expect(text('sync-note')).toBe('Đồng bộ xong: 0 đoạn mới, 1.107 đoạn dùng lại.');
     expect(button().disabled).toBe(false);
+  });
+
+  it('cancels a run that is still going, once, and only runs that can be', async () => {
+    const pending = [
+      run({ id: 'j7', kind: 'sync', state: 'indexing', path: null }),
+      run({ id: 'j6', kind: 'publish', state: 'queued' }),
+      run({ id: 'j5', kind: 'withdraw', state: 'queued' }),
+      run({ id: 'j4', kind: 'model', state: 'indexing', path: null }),
+      run({ id: 'j3' }),
+    ];
+    let now = overview({ jobs_pending: 3, sync_job_id: 'j7' }, pending);
+    const reply = deferred<Awaited<ReturnType<IndexClient['cancel']>>>();
+    const client = fake({ overview: () => Promise.resolve(ok(now)), cancel: () => reply.promise });
+    await show(client);
+    const row = (id: string) => {
+      const found = screen.getAllByTestId('run').find((item) => item.dataset['run'] === id);
+      if (found === undefined) throw new Error(`no run ${id}`);
+      return within(found);
+    };
+    const offered = ['j7', 'j6', 'j5', 'j4', 'j3'].filter((id) => row(id).queryByTestId('run-cancel') !== null);
+    expect(offered).toEqual(['j7', 'j6']);
+    fireEvent.click(row('j7').getByTestId('run-cancel'));
+    fireEvent.click(row('j7').getByTestId('run-cancel'));
+    expect(client.cancel.mock.calls).toEqual([['p1', 'j7']]);
+    expect(row('j6').getByTestId<HTMLButtonElement>('run-cancel').disabled).toBe(true);
+
+    const [first, ...others] = pending;
+    if (first === undefined) throw new Error('no run');
+    now = overview({ jobs_pending: 2 }, [{ ...first, state: 'cancelled', error_code: 'cancelled_on_request' }, ...others]);
+    reply.resolve(ok(job({ id: 'j7', state: 'cancelled' })));
+    await settle();
+    expect(row('j7').queryByTestId('run-cancel')).toBeNull();
+    expect(screen.getAllByTestId('run')[0]?.textContent).toContain('Đã hủy');
+    expect(row('j6').getByTestId<HTMLButtonElement>('run-cancel').disabled).toBe(false);
+    expect(screen.queryByTestId('cancel-note')).toBeNull();
+  });
+
+  it('says when a run finished before it could be cancelled', async () => {
+    const pending = overview({ jobs_pending: 1 }, [run({ id: 'j6', state: 'validating' })]);
+    let now = pending;
+    const client = fake({
+      overview: () => Promise.resolve(ok(now)),
+      cancel: () => {
+        now = overview();
+        return Promise.resolve(err(409, 'job_finished'));
+      },
+    });
+    await show(client);
+    fireEvent.click(screen.getByTestId('run-cancel'));
+    await settle();
+    expect(text('cancel-note')).toContain('đã kết thúc trước khi kịp hủy');
+    expect(screen.queryByTestId('run-cancel')).toBeNull();
   });
 
   it('locks the button when someone else started the sync', async () => {

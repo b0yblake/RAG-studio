@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Library, fold, statusOf } from './Library.tsx';
 import type { LibraryData, ListResult } from './libraryApi.ts';
 import type { ProjectSummary } from './session.ts';
-import { deferred, draft, fakeClient, fakeKnowledge, job, lib, ok, report, revision, row, setVisibility } from './testFakes.ts';
+import { deferred, draft, err, fakeClient, fakeKnowledge, job, lib, ok, report, revision, row, setVisibility } from './testFakes.ts';
 
 const P1: ProjectSummary = { id: 'p1', name: 'Thanh toán', role: 'reader' };
 const P2: ProjectSummary = { id: 'p2', name: 'Thanh toán', role: 'editor' };
@@ -183,6 +183,23 @@ describe('Library', () => {
     expect(notes.map((note) => note.textContent)).toEqual([
       'Xếp hạng lại quá lâu nên kết quả giữ thứ tự ban đầu. Có thể tìm lại sau ít giây.',
     ]);
+  });
+
+  it.each([
+    [503, 'search_busy', 'Hub đang bận trả lời nhiều người nên chưa tìm được. Hãy tìm lại sau ít giây.'],
+    [504, 'search_timeout', 'Lượt tìm này quá lâu nên Hub đã dừng. Hãy tìm lại, hoặc dùng câu ngắn hơn.'],
+    [429, 'rate_limited', 'Bạn tìm quá nhanh hoặc còn nhiều lượt tìm chưa xong. Hãy chờ ít giây rồi tìm lại.'],
+    [500, 'constructor', 'Không tìm được (constructor).'],
+  ])('a search answered %i %s is an error, never an empty library', async (status, code, text) => {
+    const state = { library: lib('p1', [row({ id: 'd1', path: 'a.md' })]), version: 1 };
+    const search = () => Promise.resolve(err<never>(status, code));
+    const client = fakeClient({ list: servedBy(state).list, search });
+    render(<Library client={client} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} onProjectLost={vi.fn()} />);
+    await screen.findByTestId('document-table');
+    fireEvent.change(screen.getByLabelText('Tìm trong nội dung thư viện'), { target: { value: 'ALPHA731' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(text);
+    expect(screen.queryByTestId('search-empty')).toBeNull();
   });
 
   it('stops polling while the tab is hidden and asks again when it shows', async () => {

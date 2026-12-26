@@ -78,6 +78,13 @@ function syncErrorText(status: number, code: string): string {
   return SYNC_ERRORS[code] ?? `Hub chưa nhận yêu cầu đồng bộ (${code}).`;
 }
 
+const CANCEL_ERRORS: Readonly<Record<string, string>> = {
+  job_finished: 'Đợt này đã kết thúc trước khi kịp hủy.',
+  network: 'Chưa rõ Hub đã nhận yêu cầu hủy hay chưa. Xem trạng thái của đợt trong bảng.',
+};
+
+const cancelErrorText = (code: string) => CANCEL_ERRORS[code] ?? `Hub chưa hủy được đợt này (${code}).`;
+
 const number = new Intl.NumberFormat('vi-VN');
 const shown = (value: number) => number.format(value);
 
@@ -179,7 +186,10 @@ function TotalsView({ overview }: { overview: IndexOverview }) {
   );
 }
 
-function RunsTable({ runs }: { runs: IndexRun[] }) {
+/** Runs that can be cancelled: a withdrawal only tidies up, a model's vectors are not a job. */
+const CANCELLABLE: readonly RunKind[] = ['publish', 'rollback', 'sync'];
+
+function RunsTable({ runs, stopping, onCancel }: { runs: IndexRun[]; stopping: string | null; onCancel: (id: string) => void }) {
   if (runs.length === 0) return <p data-testid="runs-empty">Chưa có đợt lập chỉ mục nào.</p>;
   return (
     <table className="documents" data-testid="runs">
@@ -205,7 +215,24 @@ function RunsTable({ runs }: { runs: IndexRun[] }) {
               <span className="muted">{when(run.created_at)}</span>
             </td>
             <td data-cell="scope">{run.path ?? (run.kind === 'sync' || run.kind === 'model' ? 'Cả project' : '—')}</td>
-            <td data-cell="state">{STATE_LABELS[run.state]}</td>
+            <td data-cell="state">
+              {STATE_LABELS[run.state]}
+              {inProgress(run.state) && CANCELLABLE.includes(run.kind) && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    data-testid="run-cancel"
+                    disabled={stopping !== null}
+                    onClick={() => {
+                      onCancel(run.id);
+                    }}
+                  >
+                    {stopping === run.id ? 'Đang hủy…' : 'Hủy'}
+                  </button>
+                </>
+              )}
+            </td>
             <td data-cell="chunks-new">{shown(run.chunks.new)}</td>
             <td data-cell="chunks-reused">{shown(run.chunks.reused)}</td>
             <td data-cell="chunks-removed">{shown(run.chunks.removed)}</td>
@@ -286,6 +313,9 @@ function ProjectIndex({ client, projectId, admin, pollMs, newKey, onSessionLost,
   const [view, setView] = useState<View>({ kind: 'loading' });
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState<{ jobId: string } | { error: string } | null>(null);
+  /** The run being cancelled, and what to say when it could not be. */
+  const [stopping, setStopping] = useState<string | null>(null);
+  const [cancelNote, setCancelNote] = useState<string | null>(null);
   /** The latest read asked for; replies to earlier ones are dropped. */
   const latest = useRef(0);
   const reading = useRef(false);
@@ -373,6 +403,15 @@ function ProjectIndex({ client, projectId, admin, pollMs, newKey, onSessionLost,
     setSending(false);
   };
 
+  const onCancel = async (runId: string) => {
+    setStopping(runId);
+    setCancelNote(null);
+    const outcome = await client.cancel(projectId, runId);
+    if (!outcome.ok) setCancelNote(cancelErrorText(outcome.code));
+    show(await read());
+    setStopping(null);
+  };
+
   if (view.kind === 'loading') return <p role="status">Đang tải chỉ mục…</p>;
   if (view.kind === 'gone') return <p data-testid="index-gone">Không còn quyền xem phần này.</p>;
   if (view.kind === 'failed') {
@@ -414,7 +453,12 @@ function ProjectIndex({ client, projectId, admin, pollMs, newKey, onSessionLost,
             <p className="muted">
               Mỗi hàng chỉ đếm phần tài liệu của đợt đó, không phải tổng của kho. Tối đa 50 đợt gần nhất.
             </p>
-            <RunsTable runs={overview.runs} />
+            <RunsTable runs={overview.runs} stopping={stopping} onCancel={(id) => void onCancel(id)} />
+            {cancelNote !== null && (
+              <p role="status" data-testid="cancel-note">
+                {cancelNote}
+              </p>
+            )}
           </section>
           <UsageView usage={overview.usage} />
         </>

@@ -58,6 +58,13 @@ const SEARCH_NOTES: Readonly<Record<string, string>> = {
   rerank_failed: 'Model xếp hạng lại gặp lỗi nên kết quả giữ thứ tự ban đầu.',
 };
 
+/** Why a search got no answer. None of these says the library has nothing. */
+const SEARCH_ERRORS: Readonly<Record<string, string>> = {
+  search_busy: 'Hub đang bận trả lời nhiều người nên chưa tìm được. Hãy tìm lại sau ít giây.',
+  search_timeout: 'Lượt tìm này quá lâu nên Hub đã dừng. Hãy tìm lại, hoặc dùng câu ngắn hơn.',
+  rate_limited: 'Bạn tìm quá nhanh hoặc còn nhiều lượt tìm chưa xong. Hãy chờ ít giây rồi tìm lại.',
+};
+
 type ListState =
   | { kind: 'loading' }
   | { kind: 'ready'; library: LibraryData; etag: string | null }
@@ -369,7 +376,9 @@ function ProjectLibrary({ client, knowledge, projectId, pollMs, onSessionLost, o
               {searching && <p role="status">Đang tìm…</p>}
               {!searching && results !== null && !results.outcome.ok && (
                 <p role="alert" className="offline">
-                  Không tìm được ({results.outcome.code}).
+                  {Object.hasOwn(SEARCH_ERRORS, results.outcome.code)
+                    ? SEARCH_ERRORS[results.outcome.code]
+                    : `Không tìm được (${results.outcome.code}).`}
                 </p>
               )}
               {!searching &&

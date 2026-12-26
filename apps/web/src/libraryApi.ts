@@ -336,6 +336,14 @@ export interface LibraryClient {
     request: { documentEtag: string; draftId: string; baseRevisionId: string | null; key: string },
   ): Promise<Outcome<{ job: JobInfo; replayed: boolean }>>;
   job(projectId: string, jobId: string): Promise<Outcome<JobInfo>>;
+  /** Cancels a job that has not finished; 409 `job_finished` when it has. */
+  cancelJob(projectId: string, jobId: string): Promise<Outcome<JobInfo>>;
+}
+
+/** Shared by the pages that follow jobs. */
+export async function cancelJob(api: Api, projectId: string, jobId: string): Promise<Outcome<JobInfo>> {
+  const reply = await api.call('POST', `${projectPath(projectId)}/jobs/${enc(jobId)}/cancel`);
+  return parsed(reply, 200, (body) => parseJob(field(body, 'job')));
 }
 
 export const enc = encodeURIComponent;
@@ -427,6 +435,8 @@ export function createLibraryClient(api: Api = createApi()): LibraryClient {
       const reply = await api.call('GET', `${projectPath(projectId)}/jobs/${enc(jobId)}`);
       return parsed(reply, 200, (body) => parseJob(field(body, 'job')));
     },
+
+    cancelJob: (projectId, jobId) => cancelJob(api, projectId, jobId),
   };
 }
 

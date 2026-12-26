@@ -74,6 +74,7 @@ const ERRORS: Readonly<Record<string, string>> = {
   document_withdrawn: 'Tài liệu đã bị thu hồi.',
   failed: 'Lập chỉ mục thất bại. Nội dung của bạn vẫn còn; hãy thử công bố lại.',
   cancelled: 'Lượt công bố đã bị hủy.',
+  cancelled_on_request: 'Đã hủy lượt công bố. Bản đang công bố không đổi, nháp vẫn còn để sửa và công bố lại.',
 };
 
 const errorText = (code: string) => ERRORS[code] ?? `Hub từ chối yêu cầu (${code}).`;
@@ -108,6 +109,7 @@ export function Editor({
   /** The kind of knowledge a new document is started as; `''`: none. */
   const [kind, setKind] = useState('');
   const [phase, setPhase] = useState<Phase>(target.kind === 'new' ? { kind: 'idle' } : { kind: 'loading' });
+  const [cancelling, setCancelling] = useState(false);
   const alive = useRef(true);
   const inFlight = useRef(false);
   const publishKey = useRef<string | null>(null);
@@ -354,6 +356,19 @@ export function Editor({
     }
   };
 
+  /**
+   * Asks the Hub to stop the job. What became of it is seen by following
+   * the job as before: it may have finished a moment earlier.
+   */
+  const onCancel = async (job: JobInfo) => {
+    if (cancelling) return;
+    setCancelling(true);
+    const result = await client.cancelJob(projectId, job.id);
+    if (gone()) return;
+    setCancelling(false);
+    if (!result.ok && result.code === 'unauthenticated') onSessionLost();
+  };
+
   /** Carries the user's text onto the newest head as a new draft. */
   const onRebase = async () => {
     if (documentId === null || inFlight.current) return;
@@ -567,6 +582,11 @@ export function Editor({
         >
           Công bố
         </button>
+        {phase.kind === 'indexing' && PENDING_JOB_STATES.includes(phase.job.state) && (
+          <button type="button" data-testid="editor-cancel" onClick={() => void onCancel(phase.job)} disabled={cancelling}>
+            Hủy công bố
+          </button>
+        )}
         <button type="button" data-testid="editor-close" onClick={onClose} disabled={phase.kind === 'publishing'}>
           {dirty ? 'Đóng và bỏ thay đổi chưa lưu' : 'Đóng'}
         </button>

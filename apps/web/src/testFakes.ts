@@ -63,6 +63,7 @@ export function fakeClient(over: Partial<LibraryClient> = {}): LibraryClient {
     saveDraft: () => Promise.resolve(network()),
     publish: () => Promise.resolve(network()),
     job: () => Promise.resolve(network()),
+    cancelJob: () => Promise.resolve(network()),
     ...over,
   };
 }

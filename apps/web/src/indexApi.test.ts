@@ -126,4 +126,14 @@ describe('index API client', () => {
     expect(parseOverview({ ...OVERVIEW, index: { ...OVERVIEW.index, vectors_pending: undefined } })).toBeNull();
     expect(parseOverview({ ...OVERVIEW, usage: { counted_seconds: 1 } })).toBeNull();
   });
+
+  it('cancels one run and reads back its job', async () => {
+    const cancelled = { id: 'j1', state: 'cancelled', error_code: 'cancelled_on_request', revision_id: null };
+    const { client, calls } = hub([json(200, { job: cancelled, replayed: false }), json(409, { error: { code: 'job_finished' } })]);
+    expect(await client.cancel('p1', 'j/1')).toEqual({ ok: true, value: cancelled });
+    expect(calls[0]?.path).toBe('/api/v1/projects/p1/jobs/j%2F1/cancel');
+    expect(calls[0]?.init?.method).toBe('POST');
+    expect(new Headers(calls[0]?.init?.headers).get('X-CSRF-Token')).toBe(CSRF);
+    expect(await client.cancel('p1', 'j1')).toMatchObject({ ok: false, status: 409, code: 'job_finished' });
+  });
 });

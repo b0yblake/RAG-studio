@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { Connections } from './Connections.tsx';
 import { createConnectionsClient, type ConnectionsClient } from './connectionsApi.ts';
+import { EvaluationPage } from './evaluation/EvaluationPage.tsx';
+import { createMeasurementsClient, type MeasurementsClient } from './evaluation/measurementsApi.ts';
 import { fetchHubStatus, type HubStatus } from './hub.ts';
 import { createIndexClient, type IndexClient } from './indexApi.ts';
 import { IndexPage } from './IndexPage.tsx';
@@ -22,6 +24,7 @@ export interface AppProps {
   index?: IndexClient;
   connections?: ConnectionsClient;
   models?: ModelsClient;
+  measurements?: MeasurementsClient;
   pollMs?: number;
 }
 
@@ -30,17 +33,19 @@ const defaultLibrary = createLibraryClient();
 const defaultIndex = createIndexClient();
 const defaultConnections = createConnectionsClient();
 const defaultModels = createModelsClient();
+const defaultMeasurements = createMeasurementsClient();
 
-type Tab = 'library' | 'index' | 'connections' | 'models';
+type Tab = 'library' | 'index' | 'connections' | 'evaluation' | 'models';
 
-const TABS: readonly { id: Tab; label: string; operatorOnly?: boolean }[] = [
+const TABS: readonly { id: Tab; label: string; only?: 'project_admin' | 'operator' }[] = [
   { id: 'library', label: 'Thư viện' },
   { id: 'index', label: 'Chỉ mục' },
   { id: 'connections', label: 'Kết nối AI' },
-  { id: 'models', label: 'Model', operatorOnly: true },
+  { id: 'evaluation', label: 'Đo lường', only: 'project_admin' },
+  { id: 'models', label: 'Model', only: 'operator' },
 ];
 
-/** What a signed-in person works with: the library, its index, AI connections and, for Hub operators, models. */
+/** What a signed-in person works with: the library, its index, AI connections; for project admins how reads are doing and, for Hub operators, models. */
 function Workspace({
   projects,
   reload,
@@ -49,6 +54,7 @@ function Workspace({
   index,
   connections,
   models,
+  measurements,
   pollMs,
 }: {
   projects: ProjectSummary[];
@@ -58,13 +64,16 @@ function Workspace({
   index: IndexClient;
   connections: ConnectionsClient;
   models: ModelsClient;
+  measurements: MeasurementsClient;
   pollMs: number | undefined;
 }) {
   const [tab, setTab] = useState<Tab>('library');
+  const managed = projects.filter((project) => project.role === 'project_admin');
+  const shown = { project_admin: managed.length > 0, operator };
   return (
     <>
       <nav className="tabs" role="tablist" aria-label="Khu vực làm việc">
-        {TABS.filter((item) => operator || item.operatorOnly !== true).map((item) => (
+        {TABS.filter((item) => item.only === undefined || shown[item.only]).map((item) => (
           <button
             key={item.id}
             type="button"
@@ -97,6 +106,15 @@ function Workspace({
         />
       )}
       {tab === 'connections' && <Connections client={connections} projects={projects} onSessionLost={reload} />}
+      {tab === 'evaluation' && shown.project_admin && (
+        <EvaluationPage
+          client={measurements}
+          projects={managed}
+          {...(pollMs === undefined ? {} : { pollMs })}
+          onSessionLost={reload}
+          onProjectLost={reload}
+        />
+      )}
       {tab === 'models' && operator && <Models client={models} onSessionLost={reload} />}
     </>
   );
@@ -109,6 +127,7 @@ export function App({
   index = defaultIndex,
   connections = defaultConnections,
   models = defaultModels,
+  measurements = defaultMeasurements,
   pollMs,
 }: AppProps) {
   const [state, setState] = useState<ViewState>({ kind: 'loading' });
@@ -152,6 +171,7 @@ export function App({
             index={index}
             connections={connections}
             models={models}
+            measurements={measurements}
             pollMs={pollMs}
           />
         )}

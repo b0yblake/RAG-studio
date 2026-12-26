@@ -142,6 +142,38 @@ describe('App', () => {
     expect((await screen.findByTestId('model-empty')).textContent).toBe('Chưa nhập model nào.');
   });
 
+  it('shows how reads are doing to project admins only, for the projects they manage', async () => {
+    const admin = stubSession({
+      kind: 'signed_in',
+      user: { id: 'u1', login: 'admina', display_name: 'A', hub_operator: false },
+      projects: [
+        { id: 'p1', name: 'Kho vận', role: 'editor' },
+        { id: 'p2', name: 'Thanh toán', role: 'project_admin' },
+      ],
+    });
+    const asked: string[] = [];
+    render(
+      <App
+        session={admin}
+        load={() => Promise.resolve<HubStatus>({ kind: 'online', build: BUILD, readiness: { status: 'ready' } })}
+        library={fakeClient()}
+        measurements={{
+          read: (id) => {
+            asked.push(id);
+            return Promise.resolve(network());
+          },
+        }}
+      />,
+    );
+    const tabs = await screen.findAllByRole('tab');
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Thư viện', 'Chỉ mục', 'Kết nối AI', 'Đo lường']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Đo lường' }));
+    await screen.findByTestId('measure-failed');
+    const options = screen.getByTestId('measure-project').querySelectorAll('option');
+    expect([...options].map((option) => option.textContent)).toEqual(['Thanh toán']);
+    expect(asked).toEqual(['p2']);
+  });
+
   it('has no chat input and no ask button (PLAN 4.6)', async () => {
     render(<App session={SIGNED_OUT} load={() => Promise.resolve<HubStatus>({ kind: 'online', build: BUILD, readiness: { status: 'ready' } })} />);
     await screen.findByTestId('hub-version');

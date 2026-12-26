@@ -7,7 +7,7 @@
 // is `bad_reply`, never a zero.
 
 import { type Api, createApi, failure, isRecord, type Outcome, type Reply } from './api.ts';
-import { JOB_STATES, type JobState } from './libraryApi.ts';
+import { cancelJob, JOB_STATES, type JobInfo, type JobState } from './libraryApi.ts';
 
 export type RunKind = 'publish' | 'rollback' | 'withdraw' | 'sync' | 'model';
 
@@ -67,6 +67,8 @@ export interface IndexClient {
   overview(projectId: string): Promise<Outcome<IndexOverview>>;
   /** Syncs what is already published. `key` stays the same for a retry of one request. */
   sync(projectId: string, key: string): Promise<Outcome<{ jobId: string }>>;
+  /** Cancels a run that has not finished; 409 `job_finished` when it has. */
+  cancel(projectId: string, runId: string): Promise<Outcome<JobInfo>>;
 }
 
 const RUN_KINDS: readonly RunKind[] = ['publish', 'rollback', 'withdraw', 'sync', 'model'];
@@ -193,5 +195,7 @@ export function createIndexClient(api: Api = createApi()): IndexClient {
         return isRecord(job) && str(job['id']) ? { jobId: job['id'] } : null;
       });
     },
+
+    cancel: (projectId, runId) => cancelJob(api, projectId, runId),
   };
 }

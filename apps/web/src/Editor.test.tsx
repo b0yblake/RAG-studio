@@ -127,6 +127,48 @@ describe('Editor', () => {
     expect(screen.getByTestId('diff-empty')).toBeTruthy();
   });
 
+  it('cancels a publish that is still being indexed and keeps the draft to publish again', async () => {
+    let current = job({ id: 'j1', state: 'indexing' });
+    const publish = vi.fn<LibraryClient['publish']>(() => Promise.resolve(ok({ job: current, replayed: false })));
+    const cancelJob = vi.fn<LibraryClient['cancelJob']>(() => {
+      current = job({ id: 'j1', state: 'cancelled', error_code: 'cancelled_on_request' });
+      return Promise.resolve(ok(current));
+    });
+    const client = fakeClient({
+      open: () => Promise.resolve(ok({ document: doc(), content: V1 })),
+      openDraft: () => Promise.resolve(ok({ draft: draft({ id: 'dr1' }), content: V2 })),
+      publish,
+      job: () => Promise.resolve(ok(current)),
+      cancelJob,
+    });
+    const keys = vi.fn().mockReturnValueOnce('web-key-0001').mockReturnValueOnce('web-key-0002');
+    setup(client, row({ id: 'd1', path: 'business/payment.md', can_write: true, my_draft: { draft: draft({ id: 'dr1' }), job: null } }), {
+      newKey: keys,
+    });
+    await waitFor(() => {
+      expect(textarea().value).toBe(V2);
+    });
+    expect(screen.queryByTestId('editor-cancel')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Công bố' }));
+    const cancel = await screen.findByTestId('editor-cancel');
+    fireEvent.click(cancel);
+    fireEvent.click(cancel);
+    await waitFor(() => {
+      expect(state()).toContain('Đã hủy lượt công bố');
+    });
+    expect(cancelJob).toHaveBeenCalledTimes(1);
+    expect(cancelJob).toHaveBeenCalledWith('p1', 'j1');
+    expect(textarea().value).toBe(V2);
+    expect(screen.queryByTestId('editor-cancel')).toBeNull();
+    // Publishing again is a new request, not a retry of the cancelled one.
+    current = job({ id: 'j2', state: 'published', revision_id: 'rev-2' });
+    fireEvent.click(screen.getByRole('button', { name: 'Công bố' }));
+    await waitFor(() => {
+      expect(state()).toContain('Đã công bố');
+    });
+    expect(publish.mock.calls.map((call) => call[2].key)).toEqual(['web-key-0001', 'web-key-0002']);
+  });
+
   it('keeps the text through a network error and retries with the same key', async () => {
     const publish = vi
       .fn<LibraryClient['publish']>()
