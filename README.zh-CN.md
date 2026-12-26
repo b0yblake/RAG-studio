@@ -23,9 +23,9 @@
 > **早期开发阶段，暂无可安装版本，尚未达到 MVP。** 状态截至 2026-12-26。
 >
 > - ✅ **已通过关口（[L00](PLAN.md#l00)–[L03](PLAN.md#l03)）：** Windows 环境、Rust Hub 与共享 Web 界面、带用户与权限的 HTTPS、带版本的文档（草稿、发布、撤回）以及 BM25 检索。标准 [K02](PLAN.md#k02) 和 [K03](PLAN.md#k03) 在关键词检索层面通过。
-> - 🧪 **已实现，待真实机器验证（[L04](PLAN.md#l04)–[L12](PLAN.md#l12)）：** 两台机器通过 Web 读取和编辑、AI 设备配对与只读 REST API，以及 `rag-mcp`：通过 MCP stdio 为 Claude Code 提供 3 个只读工具；还有在 Hub 上运行的嵌入与带重排序的混合检索，索引复用、索引页面和对 AI 读取量的限制，通过 HTTPS 提供的同样 3 个工具（用 OAuth 登录），一个可选的 Windows 应用，用于配对机器并把文件夹连接到 Claude Code，从文件夹发送草稿（包括 TypeScript 和 JavaScript 源代码），以及带有经审批生效日期的规定、版本历史记录与恢复。自动化测试已在单台机器的回环地址（loopback）上通过。这些关口需等到有 Hub 机器、客户端机器以及机器 B 上真实的 Claude Code 后再验收。
+> - 🧪 **已实现，待真实机器验证（[L04](PLAN.md#l04)–[L13](PLAN.md#l13)）：** 两台机器通过 Web 读取和编辑、AI 设备配对与只读 REST API，以及 `rag-mcp`：通过 MCP stdio 为 Claude Code 提供 3 个只读工具；还有在 Hub 上运行的嵌入与带重排序的混合检索，索引复用、索引页面和对 AI 读取量的限制，通过 HTTPS 提供的同样 3 个工具（用 OAuth 登录），一个可选的 Windows 应用，用于配对机器并把文件夹连接到 Claude Code，从文件夹发送草稿（包括 TypeScript 和 JavaScript 源代码），带有经审批生效日期的规定、版本历史记录与恢复，以及多人同时提问时公平分配 Hub 的排队与时限。自动化测试已在单台机器的回环地址（loopback）上通过。这些关口需等到有 Hub 机器、客户端机器以及机器 B 上真实的 Claude Code 后再验收。
 > - 🎯 **首个版本仅支持 Claude Code。** Hub 端的 ChatGPT 接入已实现，默认关闭。它尚未用真实的 ChatGPT 试过，不属于首个版本。
-> - ⏳ **下一步：** 在真实机器上验收[局域网 MVP](docs/uat/lan-mvp.md)、[Windows 应用](docs/uat/desktop.md)、[文件夹草稿](docs/uat/folder-sync.md)以及[规定与历史记录](docs/uat/knowledge.md)，然后是检索质量与多机负载（[L13](PLAN.md#l13)）。参见[路线图](#roadmap)和[实时进度](docs/implementation/STATUS.md)。
+> - ⏳ **下一步：** 在真实机器上验收[局域网 MVP](docs/uat/lan-mvp.md)、[Windows 应用](docs/uat/desktop.md)、[文件夹草稿](docs/uat/folder-sync.md)、[规定与历史记录](docs/uat/knowledge.md)以及[多人同时使用](docs/uat/load.md)，然后是备份、恢复与权限检查（[L14](PLAN.md#l14)）。参见[路线图](#roadmap)和[实时进度](docs/implementation/STATUS.md)。
 
 <a id="overview"></a>
 
@@ -76,9 +76,9 @@ RAG Studio 将团队的文档和检索索引集中在**局域网内的一台 Win
 
 ### 有人编辑文档时
 
-![草稿成为任务，依次经过 queued、indexing、validating、published。validating 之后也可能以 conflict、cancelled 或 failed 结束；conflict 会重新打开草稿。](docs/assets/diagrams/publish.zh-CN.png)
+![草稿成为任务，依次经过 queued、indexing、validating、published。validating 之后也可能以 conflict、cancelled 或 failed 结束。请求者和项目管理员可以在 published 之前的任何步骤取消。conflict 和取消都会重新打开草稿。](docs/assets/diagrams/publish.zh-CN.png)
 
-1. **发布审核后的版本。** 草稿只对有编辑权限的人可见。如果新文件把 24 小时的规定改为 48 小时，`supersedes` 关系会决定查询时哪条规定生效。
+1. **发布审核后的版本。** 草稿只对有编辑权限的人可见。如果新文件把 24 小时的规定改为 48 小时，`supersedes` 关系会决定查询时哪条规定生效。尚未完成的发布可以取消：已发布的版本不变，草稿重新打开。
 2. **保留上下文，保持原文。** Hub 按标题（源代码则按符号）切分文档，并在用于检索的文本中加入章节路径；引用的摘录保留原句和位置。这是借助文档自身结构来实践 [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) 的思路。
 3. **只处理变更部分。** Hub 比较输入内容和嵌入配置，复用仍然有效的文本块。打开新对话绝不是重新索引的理由。权限变更的生效与向量计算相互独立。**索引**页面显示每个批次新建和复用了多少文本块，项目管理员可以在那里启动同步（[测量结果](#reuse)）。
 
@@ -127,6 +127,17 @@ Hub 无法判断内容是否与来源一致，这由审批人负责核对。
 **两条入口，同一套工具。** Claude Code 通过 `rag-mcp` 以 stdio 调用这些工具。使用 OAuth 登录的 AI 应用（例如 ChatGPT）则通过 HTTPS 调用 Hub。在运维人员配置好登录服务之前，HTTPS 入口保持关闭。运维人员还要把每个人的登录身份与其 Hub 账户关联，而每个人要在 **AI 连接**页面上逐个项目允许该 AI 应用读取。该许可有效期为 30 天，可随时在同一页面撤销。[设计（越南语）](docs/adr/0003-oauth.md)
 
 **可选的 Windows 应用。** `rag-studio.exe` 用于在客户端机器上设置连接：检查 Hub 的证书、配对机器、把文件夹连接到 Claude Code，以及撤销权限。没有该应用时，用 Web 页面和 `rag-bridge.exe` 也能完成这项工作。对于编辑者，它还能从文件夹发送草稿。把 AI 连接到文件夹不会发送其中的任何文件。该应用不编辑也不保存文档。AI 不经过它读取知识库，因此关闭应用后 Claude Code 仍可读取。[使用指南（越南语）](docs/user/desktop.md) · [设计（越南语）](docs/adr/0012-desktop-app.md)
+
+### 多人同时提问时
+
+![Hub 先检查权限，然后让每人最多 2 个问题运行、6 个等待。等待超过 3 秒或运行超过 10 秒的问题会得到专门的错误代码，与找不到文档不同。Hub 会先估算重排序的时间；来不及的问题按 RRF 顺序返回，并附警告。](docs/assets/diagrams/load.zh-CN.png)
+
+1. **按人排队，而不是按机器。** 每人最多 2 个问题运行、6 个等待。一个人同时提出很多问题，只会占用自己的名额，不会占用别人的。
+2. **Hub 繁忙时会明确说明。** 等待超过 3 秒或运行超过 10 秒的问题会得到专门的错误代码，绝不会显示为“没有文档”。客户端离开后，Hub 停止处理它的问题。
+3. **来得及才重排序。** Hub 会先估算重排序的时间。来不及的问题立即按 RRF 顺序返回，并附警告。
+4. **管理员能看到时间花在哪里。** **测量**页面显示每一步的耗时、哪些检索退回关键词以及哪些失败。统计中不含问题或人名。
+
+[使用指南（越南语）](docs/user/measurements.md) · [设计（越南语）](docs/adr/0015-load-and-limits.md)
 
 <details>
 <summary><b>详细图：设备配对、Rust crate、数据模型</b></summary>
@@ -298,6 +309,34 @@ MRR@5 反映第一个正确来源通常排在多靠前的位置。阈值是在�
 
 尚未在多台真实机器上或用真实的 Claude Code 试过，也还没有真人试用过这些页面：测量由脚本操作浏览器完成。步骤见 [knowledge.md](docs/uat/knowledge.md)。
 
+<a id="load"></a>
+
+### 十个客户端同时使用
+
+第八项测量：在一台笔记本电脑（4 核、16 GB 内存、不使用 GPU）上通过回环地址进行，使用 release 版 Hub、两个模型以及含 10,113 个文本块的模拟知识库。每位读者都有自己的账户、已配对设备和 `rag-mcp.exe`，得到回答后立即提出下一个问题。同时，管理员每 3 秒发布一份 50 KiB 的文档。18 项检查全部通过。响应时间为 p95，在客户端测量：
+
+| 负载 | 关键词 | 混合 |
+|---|---:|---:|
+| 1 个客户端 | 61 毫秒 | 2,220 毫秒 |
+| 2 个客户端 | 181 毫秒 | 1,848 毫秒 |
+| 10 个客户端 | 321 毫秒 | 1,811 毫秒 |
+| 2 个客户端，旁边另有一个始终同时提 6 个问题的客户端 | 321 毫秒 | 2,117 毫秒 |
+| 目标 | ≤ 500 毫秒 | ≤ 2,500 毫秒 |
+
+各次运行的数值会有波动。对同一代码的第二次运行也达到了两个目标：最高分别为 356 毫秒和 2,178 毫秒。
+
+| 测试 | 测量结果 |
+|---|---|
+| 出错或没有得到回答的问题 | 0/606 |
+| 包含受限文档或其他项目内容的回答 | 0/652 |
+| 引用的版本早于已发布版本的回答 | 0/108 |
+| 在此负载下保存并发布 50 KiB | 270 毫秒（p95） |
+| 在排名、排队、取消和页面逻辑中故意植入 18 处错误 | 测试全部发现 |
+
+**这个速度部分来自跳过重排序。** 10 个客户端不间断提问时，100 个混合检索问题中有 76 个来不及重排序，按 RRF 顺序返回并附警告。这种顺序找到的正确来源较少：[26/36，而不是 34/36](#hybrid)。
+
+尚未在真实局域网的十台机器上试过，也未试过两小时的持续负载和真实的 Claude Code。步骤见 [load.md](docs/uat/load.md)。[完整报告（越南语）](docs/quality/reports/l13-load.md)
+
 <a id="run"></a>
 
 ## ▶️ 自行验证（Windows）
@@ -352,7 +391,7 @@ $r.payload
 | **M1** | 两台机器通过浏览器查看、编辑和发布，并有权限控制。 | L00–L04 | 🧪 L00–L03 ✅ · L04 待两台机器验证 |
 | **M2** | 机器 B 上的 Claude Code 通过 MCP stdio 获取刚发布的版本。 | L05–L06 | 🧪 待在机器 B 上用 Claude Code 验证 |
 | **M3 · 局域网 MVP** | Hub 复用索引。新的 Claude Code 会话在预算内取得正确来源。断开外网（WAN）时单独测量。 | L07–L08 | 🧪 待真实机器验证 |
-| **M4** | 基于 HTTPS 的 MCP、可选的 Windows 应用、经审核的同步、带历史记录的审批规定以及多用户负载。ChatGPT 不属于首个版本。 | L09–L13 | 🧪 L09–L12 待真实机器验证 · L13 ⏳ |
+| **M4** | 基于 HTTPS 的 MCP、可选的 Windows 应用、经审核的同步、带历史记录的审批规定以及多用户负载。ChatGPT 不属于首个版本。 | L09–L13 | 🧪 待真实机器验证 |
 | **M5 · 内部发布** | 安装包、恢复流程和真实试点通过验收关口。 | L14–L16 | ⏳ 计划中 |
 
 <details>
@@ -373,7 +412,7 @@ $r.payload
 | [L10](PLAN.md#l10) | Windows 客户端应用 | 🧪 待真实机器验证 |
 | [L11](PLAN.md#l11) | 从文件夹和源代码同步文档 | 🧪 待真实机器验证 |
 | [L12](PLAN.md#l12) | 知识治理、历史记录与版本恢复 | 🧪 待真实机器验证 |
-| [L13](PLAN.md#l13) | 质量与多机负载 | ⏳ |
+| [L13](PLAN.md#l13) | 质量与多机负载 | 🧪 待真实机器验证 |
 | [L14](PLAN.md#l14) | 备份、恢复与权限检查 | ⏳ |
 | [L15](PLAN.md#l15) | 打包 Hub 与 Windows 客户端 | ⏳ |
 | [L16](PLAN.md#l16) | 多机验收与内部试点 | ⏳ |
@@ -388,7 +427,7 @@ $r.payload
 
 ## 🎯 内部试点目标
 
-前两行中 45 道开发题的部分[已在 Rust Hub 上达标](#hybrid)，复用一行[也已达标](#reuse)，均只在一台机器上测量。其余目标**尚未验证**。60 题测试集包含 45 道开发题和 15 道保留题（留到 L16 才使用），与上面的 FTS5 实验相互独立。
+前两行中 45 道开发题的部分[已在 Rust Hub 上达标](#hybrid)，复用一行[也已达标](#reuse)，延迟数值[同样达标](#load)，均只在一台机器上测量。真实局域网上的延迟和其余目标**尚未验证**。60 题测试集包含 45 道开发题和 15 道保留题（留到 L16 才使用），与上面的 FTS5 实验相互独立。
 
 | 范围 | 需要证明的条件 |
 |---|---|
@@ -442,7 +481,7 @@ RAG Studio 是一个独立项目，参考了斯坦福大学公开的课程资料
 - [STATUS.md](docs/implementation/STATUS.md) 记录当前位置、证据和下一步。
 - [PLAN.md](PLAN.md#roadmap) 规定工作顺序和完成标准。
 
-第一个向用户证明价值的检查点是 [L04](PLAN.md#l04)：机器 A 发布，机器 B 读到正确版本。[L06](PLAN.md#l06) 把来源接入 Claude Code，[L08](PLAN.md#l08) 检查跨会话的索引复用，[L10](PLAN.md#l10) 让用户通过 Windows 应用设置连接，[L11](PLAN.md#l11) 让编辑者从文件夹发送草稿，[L12](PLAN.md#l12) 增加经审批的规定、历史记录与恢复。
+第一个向用户证明价值的检查点是 [L04](PLAN.md#l04)：机器 A 发布，机器 B 读到正确版本。[L06](PLAN.md#l06) 把来源接入 Claude Code，[L08](PLAN.md#l08) 检查跨会话的索引复用，[L10](PLAN.md#l10) 让用户通过 Windows 应用设置连接，[L11](PLAN.md#l11) 让编辑者从文件夹发送草稿，[L12](PLAN.md#l12) 增加经审批的规定、历史记录与恢复，[L13](PLAN.md#l13) 测量十个客户端同时使用，并在众人之间分配 Hub。
 
 > [!NOTE]
 > 规划文档使用越南语编写，且 `CLAUDE.md` 要求 Claude Code 使用越南语工作。
@@ -462,17 +501,21 @@ RAG Studio 是一个独立项目，参考了斯坦福大学公开的课程资料
 | [ADR 0012](docs/adr/0012-desktop-app.md) | 架构决策：可选的 Windows 应用、它可以做什么以及在客户端保存什么 | 越南语 |
 | [ADR 0013](docs/adr/0013-folder-sync.md) | 架构决策：从文件夹发送草稿、哪些内容可以离开机器以及发送凭据的权限 | 越南语 |
 | [ADR 0014](docs/adr/0014-knowledge-profiles.md) | 架构决策：规定的档案、由谁审批、历史记录与恢复 | 越南语 |
+| [ADR 0015](docs/adr/0015-load-and-limits.md) | 架构决策：多人提问时的排队与限制、测量哪些内容以及为何保留重排序模型 | 越南语 |
 | [eval-spec.md](docs/quality/eval-spec.md) | 检索评估规范与种子用例（K01） | 越南语 |
 | [K05 报告](docs/quality/reports/l07-t04-k05.md) | 45 道开发题上的混合检索结果与复现方法 | 越南语 |
+| [负载报告](docs/quality/reports/l13-load.md) | 一台机器上的十个客户端：响应时间、错误、权限以及有多少回答经过重排序 | 越南语 |
 | [Windows 应用指南](docs/user/desktop.md) | 如何添加 Hub、配对机器、连接文件夹和撤销权限 | 越南语 |
 | [文件夹草稿指南](docs/user/folder-sync.md) | 如何选择文件、查看状态、配合 Git 分支使用以及停止发送 | 越南语 |
 | [规定与历史记录指南](docs/user/knowledge.md) | 如何提议和审批规定、查看状态、恢复旧文本、记录缺陷、共享与撤回 | 越南语 |
+| [测量页面指南](docs/user/measurements.md) | 如何阅读测量页面、Hub 变慢时该做什么以及如何取消发布 | 越南语 |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | 在真实机器上验收局域网 MVP 的步骤（LAN01–LAN11） | 越南语 |
 | [desktop.md](docs/uat/desktop.md) | Windows 应用的验收步骤：单台机器（W1–W7）与两台机器（X1–X8） | 越南语 |
 | [folder-sync.md](docs/uat/folder-sync.md) | 文件夹草稿的验收步骤：单台机器（F1–F7）、CodeGraph（G1–G2）与两台机器（Y1–Y6） | 越南语 |
 | [knowledge.md](docs/uat/knowledge.md) | 规定、历史记录与缺陷处理流程的验收步骤：单台机器（Q1–Q6）与多台机器（Z1–Z7） | 越南语 |
+| [load.md](docs/uat/load.md) | 多人同时使用的验收步骤：单台机器（M1–M3）、局域网内十个客户端（N1–N7）以及真实的 Claude Code（O1–O2） | 越南语 |
 | [chatgpt.md](docs/uat/chatgpt.md) | ChatGPT Web 的条件与验收步骤（G1–G14），以及已试过的 AI 客户端清单 | 越南语 |
-| [docs/diagrams](docs/diagrams/) | 9 张架构图的源文件，可在浏览器中打开的 HTML | 越南语 · 英语 · 中文 |
+| [docs/diagrams](docs/diagrams/) | 10 张架构图的源文件，可在浏览器中打开的 HTML | 越南语 · 英语 · 中文 |
 | [benchmarks/fts5](benchmarks/fts5/) | 可运行的 FTS5 实验及其数据和结果 | Python · JSON |
 
 ---

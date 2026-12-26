@@ -23,9 +23,9 @@
 > **Đang phát triển, chưa có bản cài đặt và chưa đạt MVP.** Trạng thái ngày 2026-12-26.
 >
 > - ✅ **Đã đạt cổng ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** môi trường Windows, Hub Rust và giao diện Web dùng chung, HTTPS với người dùng và phân quyền, tài liệu có phiên bản (nháp, công bố, rút lại) và tìm kiếm BM25. Tiêu chí [K02](PLAN.md#k02) và [K03](PLAN.md#k03) đạt ở mức tìm theo từ khóa.
-> - 🧪 **Đã code, chờ thử trên máy thật ([L04](PLAN.md#l04)–[L12](PLAN.md#l12)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code, embedding và tìm kiếm hybrid có xếp hạng lại chạy trên Hub, tái sử dụng chỉ mục cùng trang Chỉ mục và giới hạn dữ liệu AI phải đọc, chính 3 công cụ đó qua HTTPS với đăng nhập OAuth, ứng dụng Windows tùy chọn để ghép máy và nối thư mục với Claude Code, gửi nháp từ thư mục, gồm cả mã nguồn TypeScript và JavaScript, và quy định có ngày hiệu lực được duyệt, cùng lịch sử và khôi phục phiên bản. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách và Claude Code thật trên máy B.
+> - 🧪 **Đã code, chờ thử trên máy thật ([L04](PLAN.md#l04)–[L13](PLAN.md#l13)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code, embedding và tìm kiếm hybrid có xếp hạng lại chạy trên Hub, tái sử dụng chỉ mục cùng trang Chỉ mục và giới hạn dữ liệu AI phải đọc, chính 3 công cụ đó qua HTTPS với đăng nhập OAuth, ứng dụng Windows tùy chọn để ghép máy và nối thư mục với Claude Code, gửi nháp từ thư mục, gồm cả mã nguồn TypeScript và JavaScript, quy định có ngày hiệu lực được duyệt, cùng lịch sử và khôi phục phiên bản, và cách chia lượt, giới hạn thời gian khi nhiều người hỏi cùng lúc. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách và Claude Code thật trên máy B.
 > - 🎯 **Bản đầu chỉ hỗ trợ Claude Code.** Phần Hub dành cho ChatGPT đã có code và tắt theo mặc định. Phần này chưa thử với ChatGPT thật và không thuộc bản đầu.
-> - ⏳ **Tiếp theo:** thử trên máy thật [MVP LAN](docs/uat/lan-mvp.md), [ứng dụng Windows](docs/uat/desktop.md), [nháp từ thư mục](docs/uat/folder-sync.md) và [quy định, lịch sử](docs/uat/knowledge.md), rồi tới chất lượng tìm kiếm và tải nhiều máy ([L13](PLAN.md#l13)). Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
+> - ⏳ **Tiếp theo:** thử trên máy thật [MVP LAN](docs/uat/lan-mvp.md), [ứng dụng Windows](docs/uat/desktop.md), [nháp từ thư mục](docs/uat/folder-sync.md), [quy định, lịch sử](docs/uat/knowledge.md) và [nhiều người cùng lúc](docs/uat/load.md), rồi tới sao lưu, khôi phục và kiểm tra quyền ([L14](PLAN.md#l14)). Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -76,9 +76,9 @@ Ba máy, một Hub. Nét liền là phần đã có code. Nét đứt là đư�
 
 ### Khi một người sửa tài liệu
 
-![Nháp thành job queued, indexing, validating rồi published. Từ validating, job có thể kết thúc ở conflict, cancelled hoặc failed; conflict mở lại nháp.](docs/assets/diagrams/publish.vi.png)
+![Nháp thành job queued, indexing, validating rồi published. Từ validating, job có thể kết thúc ở conflict, cancelled hoặc failed. Người yêu cầu và quản trị project hủy được job ở mọi bước trước published. Conflict và hủy đều mở lại nháp.](docs/assets/diagrams/publish.vi.png)
 
-1. **Công bố bản chuẩn.** Nháp vẫn chỉ dành cho người có quyền biên tập. Nếu tệp mới thay quy định 24 giờ bằng 48 giờ, quan hệ `supersedes` xác định quy định nào có hiệu lực tại thời điểm tra cứu.
+1. **Công bố bản chuẩn.** Nháp vẫn chỉ dành cho người có quyền biên tập. Nếu tệp mới thay quy định 24 giờ bằng 48 giờ, quan hệ `supersedes` xác định quy định nào có hiệu lực tại thời điểm tra cứu. Lượt công bố chưa xong thì hủy được: bản đang công bố giữ nguyên và nháp mở lại.
 2. **Giữ ngữ cảnh, bảo toàn nguyên văn.** Hub chia theo đề mục hoặc ký hiệu trong mã nguồn. Nội dung dùng để tìm có thêm đường dẫn mục. Phần trích dẫn giữ nguyên câu gốc và vị trí. Cách làm này vận dụng ý tưởng [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) bằng cấu trúc tài liệu sẵn có.
 3. **Chỉ xử lý phần thay đổi.** Hub so sánh nội dung đầu vào và cấu hình tạo vector để dùng lại những đoạn còn hợp lệ. Mở phiên chat mới không phải lý do lập chỉ mục lại tài liệu. Việc đổi quyền có hiệu lực độc lập với việc tính vector. Trang **Chỉ mục** cho biết mỗi đợt tạo mới và dùng lại bao nhiêu đoạn; quản trị project có thể bấm đồng bộ tại đó ([kết quả đo](#reuse)).
 
@@ -127,6 +127,17 @@ Editor có thể tiếp tục viết bằng trình soạn thảo quen thuộc v�
 **Hai đường vào, một bộ công cụ.** Claude Code gọi công cụ qua `rag-mcp` bằng stdio. Ứng dụng AI đăng nhập bằng OAuth, chẳng hạn ChatGPT, gọi MCP của Hub qua HTTPS. Đường HTTPS tắt cho tới khi người vận hành cấu hình máy chủ đăng nhập. Người vận hành cũng liên kết danh tính đăng nhập của từng người với tài khoản trên Hub, còn mỗi người tự cho phép ứng dụng AI đọc từng project ở trang **Kết nối AI**. Quyền này có hạn 30 ngày và thu hồi được bất cứ lúc nào tại đó. [Thiết kế](docs/adr/0003-oauth.md)
 
 **Ứng dụng Windows tùy chọn.** `rag-studio.exe` giúp cài đặt kết nối trên máy khách: kiểm tra chứng chỉ của Hub, ghép máy, nối một thư mục với Claude Code và thu hồi quyền. Trang Web và `rag-bridge.exe` làm được việc này khi không có ứng dụng. Với Editor, ứng dụng còn gửi nháp từ thư mục. Nối AI với một thư mục không làm file nào trong đó được gửi đi. Ứng dụng không sửa và không lưu tài liệu. AI không đọc kho qua ứng dụng, nên đóng ứng dụng thì Claude Code vẫn đọc được. [Hướng dẫn](docs/user/desktop.md) · [Thiết kế](docs/adr/0012-desktop-app.md)
+
+### Khi nhiều người hỏi cùng lúc
+
+![Hub kiểm quyền, rồi cho mỗi người 2 câu chạy và 6 câu chờ. Câu chờ quá 3 giây hoặc chạy quá 10 giây nhận mã lỗi riêng, khác với không có tài liệu. Hub ước tính trước thời gian xếp hạng lại; câu không kịp được trả theo thứ tự RRF kèm cảnh báo.](docs/assets/diagrams/load.vi.png)
+
+1. **Chia lượt theo người, không theo máy.** Mỗi người có 2 câu chạy và 6 câu chờ. Ai mở nhiều câu cùng lúc thì chỉ chiếm chỗ của chính mình, không chiếm chỗ của người khác.
+2. **Hub bận thì nói rõ là bận.** Câu chờ quá 3 giây hoặc chạy quá 10 giây nhận mã lỗi riêng, không bao giờ là “không có tài liệu”. Client rời đi thì Hub dừng việc đang làm cho câu đó.
+3. **Chỉ xếp hạng lại khi còn kịp.** Hub ước tính trước thời gian xếp hạng lại. Câu không kịp được trả ngay theo thứ tự RRF, kèm cảnh báo.
+4. **Quản trị thấy thời gian đi vào đâu.** Trang **Đo lường** cho biết mỗi bước mất bao lâu, lượt nào lùi về từ khóa và lượt nào lỗi. Số liệu không chứa câu hỏi hay tên người.
+
+[Hướng dẫn](docs/user/measurements.md) · [Thiết kế](docs/adr/0015-load-and-limits.md)
 
 <details>
 <summary><b>Sơ đồ chi tiết: ghép thiết bị, crate Rust, mô hình dữ liệu</b></summary>
@@ -298,6 +309,34 @@ Phép đo thứ bảy, trên một máy qua loopback: Hub HTTPS, hai cửa sổ 
 
 Chưa thử nhiều máy thật và Claude Code thật. Cũng chưa có người thật dùng thử các màn hình này: phép đo điều khiển trình duyệt bằng script. Các bước nằm trong [knowledge.md](docs/uat/knowledge.md).
 
+<a id="load"></a>
+
+### Mười máy khách cùng lúc
+
+Phép đo thứ tám, trên một laptop (4 nhân, 16 GB RAM, không dùng GPU) qua loopback: Hub bản release với cả hai model và kho giả lập 10.113 đoạn. Mỗi người đọc có tài khoản, thiết bị đã ghép và `rag-mcp.exe` riêng, và hỏi câu tiếp theo ngay khi có câu trả lời. Trong lúc đó, quản trị công bố một tài liệu 50 KiB cứ 3 giây một lần. Đạt cả 18 kiểm tra. Thời gian trả lời là p95, đo tại máy khách:
+
+| Tải | Từ khóa | Hybrid |
+|---|---:|---:|
+| 1 máy khách | 61 ms | 2.220 ms |
+| 2 máy khách | 181 ms | 1.848 ms |
+| 10 máy khách | 321 ms | 1.811 ms |
+| 2 máy khách cạnh một máy luôn mở 6 câu | 321 ms | 2.117 ms |
+| Mục tiêu | ≤ 500 ms | ≤ 2.500 ms |
+
+Số đo dao động giữa các lần chạy. Lần chạy thứ hai trên cùng mã cũng đạt cả hai mục tiêu: cao nhất 356 ms và 2.178 ms.
+
+| Phép thử | Kết quả đo |
+|---|---|
+| Câu hỏi bị lỗi hoặc không có câu trả lời | 0/606 |
+| Câu trả lời chứa nội dung của tài liệu hạn chế hoặc project khác | 0/652 |
+| Câu trả lời dẫn bản cũ hơn bản đã công bố | 0/108 |
+| Lưu và công bố 50 KiB trong lúc tải | 270 ms (p95) |
+| Cố ý làm sai 18 chỗ trong phần xếp hạng, chia lượt, hủy và trang Web | Test phát hiện cả 18 |
+
+**Tốc độ này một phần đến từ việc bỏ bước xếp hạng lại.** Khi 10 máy khách hỏi không nghỉ, 76 trên 100 câu hybrid không kịp xếp hạng lại và được trả theo thứ tự RRF kèm cảnh báo. Thứ tự đó tìm được ít nguồn đúng hơn: [26/36 thay vì 34/36](#hybrid).
+
+Chưa thử mười máy trong LAN thật, tải liên tục hai giờ và Claude Code thật. Các bước nằm trong [load.md](docs/uat/load.md). [Báo cáo đầy đủ](docs/quality/reports/l13-load.md)
+
 <a id="run"></a>
 
 ## ▶️ Tự kiểm chứng trên Windows
@@ -352,7 +391,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 | **M1** | Hai máy xem, sửa và xuất bản qua trình duyệt với phân quyền. | L00–L04 | 🧪 L00–L03 ✅ · L04 chờ thử hai máy |
 | **M2** | Claude Code trên máy B dùng MCP stdio để lấy bản vừa công bố. | L05–L06 | 🧪 Chờ thử Claude Code trên máy B |
 | **M3 · MVP LAN** | Hub tái dùng chỉ mục. B mở phiên Claude Code mới, lấy đúng nguồn trong ngân sách. Đo riêng khi ngắt WAN. | L07–L08 | 🧪 Chờ thử trên máy thật |
-| **M4** | MCP qua HTTPS, ứng dụng Windows tùy chọn, đồng bộ có duyệt, quy định được duyệt kèm lịch sử và đo nhiều người. ChatGPT không thuộc bản đầu. | L09–L13 | 🧪 L09–L12 chờ thử trên máy thật · L13 ⏳ |
+| **M4** | MCP qua HTTPS, ứng dụng Windows tùy chọn, đồng bộ có duyệt, quy định được duyệt kèm lịch sử và đo nhiều người. ChatGPT không thuộc bản đầu. | L09–L13 | 🧪 Chờ thử trên máy thật |
 | **M5 · Phát hành nội bộ** | Bộ cài, restore và pilot thực tế đạt cổng nghiệm thu. | L14–L16 | ⏳ Kế hoạch |
 
 <details>
@@ -373,7 +412,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 | [L10](PLAN.md#l10) | Ứng dụng Windows cho máy khách | 🧪 Chờ thử trên máy thật |
 | [L11](PLAN.md#l11) | Đồng bộ tài liệu từ thư mục và nguồn code | 🧪 Chờ thử trên máy thật |
 | [L12](PLAN.md#l12) | Quản trị tri thức, lịch sử và khôi phục phiên bản | 🧪 Chờ thử trên máy thật |
-| [L13](PLAN.md#l13) | Chất lượng và tải nhiều máy | ⏳ |
+| [L13](PLAN.md#l13) | Chất lượng và tải nhiều máy | 🧪 Chờ thử trên máy thật |
 | [L14](PLAN.md#l14) | Backup, phục hồi và kiểm tra quyền | ⏳ |
 | [L15](PLAN.md#l15) | Đóng gói Hub và Client Windows | ⏳ |
 | [L16](PLAN.md#l16) | Nghiệm thu nhiều máy và pilot nội bộ | ⏳ |
@@ -388,7 +427,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 
 ## 🎯 Mục tiêu cho bản thử nghiệm nội bộ
 
-Phần 45 câu phát triển của hai hàng đầu [đã đạt trên Hub Rust](#hybrid), hàng tái sử dụng [cũng đã đạt](#reuse), đều đo trên một máy. Các mốc còn lại **chưa được kiểm chứng**. Bộ 60 câu gồm 45 câu phát triển và 15 câu giữ riêng tới L16. Bộ này độc lập với phép thử FTS5 ở trên.
+Phần 45 câu phát triển của hai hàng đầu [đã đạt trên Hub Rust](#hybrid), hàng tái sử dụng [cũng đã đạt](#reuse), các con số về độ trễ [cũng vậy](#load), đều đo trên một máy. Độ trễ qua LAN thật và các mốc còn lại **chưa được kiểm chứng**. Bộ 60 câu gồm 45 câu phát triển và 15 câu giữ riêng tới L16. Bộ này độc lập với phép thử FTS5 ở trên.
 
 | Phạm vi | Điều kiện cần chứng minh |
 |---|---|
@@ -442,7 +481,7 @@ Cập nhật sổ sau từng task và dừng ở cổng nghiệm thu của phase
 - [STATUS.md](docs/implementation/STATUS.md) giữ vị trí đọc, bằng chứng và việc tiếp theo.
 - [PLAN.md](PLAN.md#roadmap) quy định thứ tự và tiêu chí hoàn tất.
 
-Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04](PLAN.md#l04), khi máy A công bố và máy B đọc đúng bản. [L06](PLAN.md#l06) đưa nguồn vào Claude Code. [L08](PLAN.md#l08) kiểm tra tái sử dụng chỉ mục giữa các phiên. [L10](PLAN.md#l10) cho phép cài đặt kết nối bằng ứng dụng Windows. [L11](PLAN.md#l11) cho Editor gửi nháp từ thư mục. [L12](PLAN.md#l12) thêm quy định được duyệt, lịch sử và khôi phục.
+Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04](PLAN.md#l04), khi máy A công bố và máy B đọc đúng bản. [L06](PLAN.md#l06) đưa nguồn vào Claude Code. [L08](PLAN.md#l08) kiểm tra tái sử dụng chỉ mục giữa các phiên. [L10](PLAN.md#l10) cho phép cài đặt kết nối bằng ứng dụng Windows. [L11](PLAN.md#l11) cho Editor gửi nháp từ thư mục. [L12](PLAN.md#l12) thêm quy định được duyệt, lịch sử và khôi phục. [L13](PLAN.md#l13) đo mười máy khách cùng lúc và chia lượt dùng Hub giữa mọi người.
 
 <a id="docs"></a>
 
@@ -459,17 +498,21 @@ Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04
 | [ADR 0012](docs/adr/0012-desktop-app.md) | Quyết định: ứng dụng Windows tùy chọn, việc nó được làm và dữ liệu nó lưu trên máy khách | Tiếng Việt |
 | [ADR 0013](docs/adr/0013-folder-sync.md) | Quyết định kiến trúc: nháp từ thư mục, những gì được rời máy và quyền gửi làm được gì | Tiếng Việt |
 | [ADR 0014](docs/adr/0014-knowledge-profiles.md) | Quyết định kiến trúc: hồ sơ của quy định, ai duyệt, lịch sử và khôi phục | Tiếng Việt |
+| [ADR 0015](docs/adr/0015-load-and-limits.md) | Quyết định kiến trúc: chia lượt và giới hạn khi nhiều người hỏi, những gì được đo và lý do giữ reranker | Tiếng Việt |
 | [eval-spec.md](docs/quality/eval-spec.md) | Đặc tả đánh giá truy xuất và các ca mẫu (K01) | Tiếng Việt |
 | [Báo cáo K05](docs/quality/reports/l07-t04-k05.md) | Kết quả đo tìm kiếm hybrid trên 45 câu phát triển và cách chạy lại | Tiếng Việt |
+| [Báo cáo tải](docs/quality/reports/l13-load.md) | Mười máy khách trên một máy: thời gian trả lời, lỗi, quyền và số câu được xếp hạng lại | Tiếng Việt |
 | [Hướng dẫn ứng dụng Windows](docs/user/desktop.md) | Cách thêm Hub, ghép máy, nối thư mục và thu hồi quyền | Tiếng Việt |
 | [Hướng dẫn gửi nháp từ thư mục](docs/user/folder-sync.md) | Cách chọn file, đọc trạng thái, dùng cùng nhánh Git và dừng gửi | Tiếng Việt |
 | [Hướng dẫn quy định và lịch sử](docs/user/knowledge.md) | Cách đề xuất và duyệt quy định, đọc trạng thái, lấy lại bản cũ, ghi lỗi, chia sẻ và thu hồi | Tiếng Việt |
+| [Hướng dẫn trang Đo lường](docs/user/measurements.md) | Cách đọc trang Đo lường, việc nên làm khi Hub chậm và cách hủy một lượt công bố | Tiếng Việt |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | Các bước nghiệm thu MVP LAN trên máy thật (LAN01–LAN11) | Tiếng Việt |
 | [desktop.md](docs/uat/desktop.md) | Các bước nghiệm thu ứng dụng Windows: một máy (W1–W7) và hai máy (X1–X8) | Tiếng Việt |
 | [folder-sync.md](docs/uat/folder-sync.md) | Các bước nghiệm thu nháp từ thư mục: một máy (F1–F7), CodeGraph (G1–G2) và hai máy (Y1–Y6) | Tiếng Việt |
 | [knowledge.md](docs/uat/knowledge.md) | Các bước nghiệm thu quy định, lịch sử và vòng xử lý lỗi: một máy (Q1–Q6) và nhiều máy (Z1–Z7) | Tiếng Việt |
+| [load.md](docs/uat/load.md) | Các bước nghiệm thu khi nhiều người dùng cùng lúc: một máy (M1–M3), mười máy khách trong LAN (N1–N7) và Claude Code thật (O1–O2) | Tiếng Việt |
 | [chatgpt.md](docs/uat/chatgpt.md) | Điều kiện và các bước nghiệm thu ChatGPT Web (G1–G14), cùng danh sách client AI đã thử | Tiếng Việt |
-| [docs/diagrams](docs/diagrams/) | Nguồn của 9 sơ đồ kiến trúc, dạng HTML mở được trong trình duyệt | Việt · Anh · Trung |
+| [docs/diagrams](docs/diagrams/) | Nguồn của 10 sơ đồ kiến trúc, dạng HTML mở được trong trình duyệt | Việt · Anh · Trung |
 | [benchmarks/fts5](benchmarks/fts5/) | Phép thử FTS5 chạy được, dữ liệu và kết quả | Python · JSON |
 
 ---

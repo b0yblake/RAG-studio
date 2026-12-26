@@ -23,9 +23,9 @@
 > **Early development. Nothing to install yet, and not at MVP.** Status as of 2026-12-26.
 >
 > - ✅ **Gates passed ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** the Windows environment, the Rust Hub and shared web UI, HTTPS with users and permissions, versioned documents (draft, publish, withdraw) and BM25 search. Criteria [K02](PLAN.md#k02) and [K03](PLAN.md#k03) pass at the keyword-search level.
-> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L12](PLAN.md#l12)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio, embeddings with reranked hybrid search on the Hub, index reuse with an index page and limits on what the AI reads, the same 3 tools over HTTPS with OAuth sign-in, an optional Windows app that pairs a machine and connects folders to Claude Code, drafts sent from a folder, including TypeScript and JavaScript source, and rules with an approved effective date, version history and restore. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
+> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L13](PLAN.md#l13)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio, embeddings with reranked hybrid search on the Hub, index reuse with an index page and limits on what the AI reads, the same 3 tools over HTTPS with OAuth sign-in, an optional Windows app that pairs a machine and connects folders to Claude Code, drafts sent from a folder, including TypeScript and JavaScript source, rules with an approved effective date, version history and restore, and turns and time limits that share the Hub fairly when many people ask at once. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
 > - 🎯 **The first release supports Claude Code only.** The Hub's side of the ChatGPT connection is built and off by default. It has not been tried with a real ChatGPT and is not part of the first release.
-> - ⏳ **Next:** the checks on real machines for the [LAN MVP](docs/uat/lan-mvp.md), the [Windows app](docs/uat/desktop.md), [drafts from a folder](docs/uat/folder-sync.md) and [rules and history](docs/uat/knowledge.md), then search quality and load with several machines ([L13](PLAN.md#l13)). See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
+> - ⏳ **Next:** the checks on real machines for the [LAN MVP](docs/uat/lan-mvp.md), the [Windows app](docs/uat/desktop.md), [drafts from a folder](docs/uat/folder-sync.md), [rules and history](docs/uat/knowledge.md) and [many people at once](docs/uat/load.md), then backup, recovery and permission checks ([L14](PLAN.md#l14)). See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -76,9 +76,9 @@ Three machines, one Hub. Solid lines are built. The dashed path is for ChatGPT (
 
 ### When someone edits a document
 
-![A draft becomes a job that goes through queued, indexing, validating and published. From validating it may end in conflict, cancelled or failed; a conflict reopens the draft.](docs/assets/diagrams/publish.en.png)
+![A draft becomes a job that goes through queued, indexing, validating and published. From validating it may end in conflict, cancelled or failed. The person who asked and project admins can cancel it at any step before published. A conflict and a cancellation both reopen the draft.](docs/assets/diagrams/publish.en.png)
 
-1. **Publish an approved version.** Drafts stay visible to editors only. If a new file replaces a 24-hour rule with 48 hours, a `supersedes` relation decides which rule is in force at lookup time.
+1. **Publish an approved version.** Drafts stay visible to editors only. If a new file replaces a 24-hour rule with 48 hours, a `supersedes` relation decides which rule is in force at lookup time. A publish that has not finished can be cancelled: the published version stays, and the draft opens again.
 2. **Keep the context, preserve the wording.** The Hub splits documents by heading, or by symbol in source code, and adds the section path to the text used for search. The quoted excerpt keeps the original sentence and its position. This applies the idea behind [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) using the document's own structure.
 3. **Process only what changed.** The Hub compares input content and embedding settings, so chunks that are still valid get reused. Opening a new chat is never a reason to re-index. Permission changes take effect independently of vector computation. The **Index** page shows how many chunks each run created and reused, and a project admin can start a sync there ([measured results](#reuse)).
 
@@ -127,6 +127,17 @@ An Editor can keep writing in their usual text editor and let the optional Windo
 **Two ways in, one set of tools.** Claude Code reaches the tools through `rag-mcp` over stdio. An AI app that signs in with OAuth, such as ChatGPT, calls the Hub over HTTPS. The HTTPS way stays off until an operator configures a sign-in server. The operator also links each person's sign-in to their Hub account, and each person allows the AI app, one project at a time, on the **AI connections** page. That permission lasts 30 days and can be revoked there at any time. [Design (Vietnamese)](docs/adr/0003-oauth.md)
 
 **An optional Windows app.** `rag-studio.exe` sets up the connection on a client machine. It checks the Hub's certificate, pairs the machine, connects a folder to Claude Code and revokes access. The web UI and `rag-bridge.exe` can do that job without it. For an Editor, it also sends drafts from a folder. Connecting an AI to a folder sends none of its files. The app neither edits nor stores documents. The AI does not read through it, so Claude Code keeps working when the app is closed. [User guide (Vietnamese)](docs/user/desktop.md) · [Design (Vietnamese)](docs/adr/0012-desktop-app.md)
+
+### When many people ask at once
+
+![The Hub checks access, then lets each person have 2 questions running and 6 waiting. A question that waits over 3 seconds or runs over 10 gets an error of its own, which differs from finding no document. The Hub estimates the reranking time first; a question that would be late is answered in RRF order with a warning.](docs/assets/diagrams/load.en.png)
+
+1. **Turns go by person, not by machine.** Each person can have 2 questions running and 6 waiting. Someone who opens many questions at once fills their own places, not those of others.
+2. **A busy Hub says so.** A question that waits over 3 seconds or runs over 10 gets an error of its own, never "no such document". When a client leaves, the Hub stops working on its question.
+3. **Reranking only when there is time.** The Hub estimates the reranking time first. A question that would be late comes back at once in RRF order, with a warning.
+4. **Admins can see where the time goes.** The **Measurements** page shows how long each step takes, which searches fell back to keywords and which failed. The figures hold no question and no name.
+
+[User guide (Vietnamese)](docs/user/measurements.md) · [Design (Vietnamese)](docs/adr/0015-load-and-limits.md)
 
 <details>
 <summary><b>Detailed diagrams: device pairing, Rust crates, data model</b></summary>
@@ -298,6 +309,34 @@ A seventh measurement, on one machine over loopback: an HTTPS Hub, two Edge wind
 
 Several real machines and a real Claude Code have not been tried yet, and no person has tried the screens: a script drives the browser. [knowledge.md](docs/uat/knowledge.md) lists the steps.
 
+<a id="load"></a>
+
+### Ten clients at once
+
+An eighth measurement, on one laptop (4 cores, 16 GB of RAM, no GPU) over loopback: a release build of the Hub with both models and a synthetic library of 10,113 chunks. Each reader has their own account, paired device and `rag-mcp.exe`, and asks the next question as soon as an answer arrives. Meanwhile an admin publishes a 50 KiB document every 3 seconds. All 18 checks pass. Response times are p95, measured at the client:
+
+| Load | Keywords | Hybrid |
+|---|---:|---:|
+| 1 client | 61 ms | 2,220 ms |
+| 2 clients | 181 ms | 1,848 ms |
+| 10 clients | 321 ms | 1,811 ms |
+| 2 clients next to one that keeps 6 questions open | 321 ms | 2,117 ms |
+| Target | ≤ 500 ms | ≤ 2,500 ms |
+
+Figures vary between runs. A second run of the same code also met both targets: at most 356 ms and 2,178 ms.
+
+| Check | Measured |
+|---|---|
+| Questions that failed or got no answer | 0 of 606 |
+| Answers with text from a restricted document or another project | 0 of 652 |
+| Answers from an older version than the one already published | 0 of 108 |
+| Saving and publishing 50 KiB under this load | 270 ms (p95) |
+| 18 faults planted in the ranking, sharing, cancelling and page logic | The tests catch all 18 |
+
+**Part of this speed comes from skipping the reranker.** With 10 clients that never pause, 76 of 100 hybrid questions could not be reranked in time and came back in RRF order with a warning. That order finds fewer right sources: [26 of 36 instead of 34](#hybrid).
+
+Ten machines on a real LAN, two hours of load and a real Claude Code have not been tried yet. [load.md](docs/uat/load.md) lists the steps. [Full report (Vietnamese)](docs/quality/reports/l13-load.md)
+
 <a id="run"></a>
 
 ## ▶️ Try it yourself (Windows)
@@ -352,7 +391,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 | **M1** | Two machines view, edit and publish through the browser, with permissions. | L00–L04 | 🧪 L00–L03 ✅ · L04 awaits two machines |
 | **M2** | Claude Code on machine B fetches the just-published version over MCP stdio. | L05–L06 | 🧪 Awaits Claude Code on machine B |
 | **M3 · LAN MVP** | The Hub reuses its index. A new Claude Code session gets the right sources within budget. Measured separately with the WAN disconnected. | L07–L08 | 🧪 Awaits real machines |
-| **M4** | MCP over HTTPS, the optional Windows app, reviewed sync, approved rules with history, and multi-user load. ChatGPT is outside the first release. | L09–L13 | 🧪 L09–L12 await real machines · L13 ⏳ |
+| **M4** | MCP over HTTPS, the optional Windows app, reviewed sync, approved rules with history, and multi-user load. ChatGPT is outside the first release. | L09–L13 | 🧪 Awaits real machines |
 | **M5 · Internal release** | Installer, restore and a real pilot pass the acceptance gates. | L14–L16 | ⏳ Planned |
 
 <details>
@@ -373,7 +412,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 | [L10](PLAN.md#l10) | Windows client app | 🧪 Awaits real machines |
 | [L11](PLAN.md#l11) | Sync documents from folders and source code | 🧪 Awaits real machines |
 | [L12](PLAN.md#l12) | Knowledge governance, history and version restore | 🧪 Awaits real machines |
-| [L13](PLAN.md#l13) | Quality and multi-machine load | ⏳ |
+| [L13](PLAN.md#l13) | Quality and multi-machine load | 🧪 Awaits real machines |
 | [L14](PLAN.md#l14) | Backup, recovery and permission checks | ⏳ |
 | [L15](PLAN.md#l15) | Packaging the Hub and the Windows client | ⏳ |
 | [L16](PLAN.md#l16) | Multi-machine acceptance and internal pilot | ⏳ |
@@ -388,7 +427,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 
 ## 🎯 Targets for the internal pilot
 
-The development part of the first two rows [passes on the Rust Hub](#hybrid), and so does [the reuse row](#reuse), each measured on one machine. The other targets **have not been verified yet**. The 60-question set has 45 development questions and 15 held out until L16. It is separate from the FTS5 experiment above.
+The development part of the first two rows [passes on the Rust Hub](#hybrid), and so do [the reuse row](#reuse) and [the latency figures](#load), each measured on one machine. Latency over a real LAN and the other targets **have not been verified yet**. The 60-question set has 45 development questions and 15 held out until L16. It is separate from the FTS5 experiment above.
 
 | Area | What must be proven |
 |---|---|
@@ -442,7 +481,7 @@ Update the ledger after each task and stop at that phase's acceptance gate.
 - [STATUS.md](docs/implementation/STATUS.md) keeps the current position, the evidence and the next step.
 - [PLAN.md](PLAN.md#roadmap) sets the order of work and the definition of done.
 
-The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A publishes and machine B reads the right version. [L06](PLAN.md#l06) brings sources into Claude Code, [L08](PLAN.md#l08) checks index reuse across sessions, [L10](PLAN.md#l10) lets people set up the connection in a Windows app, [L11](PLAN.md#l11) lets an Editor send drafts from a folder, and [L12](PLAN.md#l12) adds approved rules, history and restore.
+The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A publishes and machine B reads the right version. [L06](PLAN.md#l06) brings sources into Claude Code, [L08](PLAN.md#l08) checks index reuse across sessions, [L10](PLAN.md#l10) lets people set up the connection in a Windows app, [L11](PLAN.md#l11) lets an Editor send drafts from a folder, [L12](PLAN.md#l12) adds approved rules, history and restore, and [L13](PLAN.md#l13) measures ten clients at once and shares the Hub between them.
 
 > [!NOTE]
 > The planning documents are written in Vietnamese, and `CLAUDE.md` asks Claude Code to work in Vietnamese.
@@ -462,17 +501,21 @@ The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A
 | [ADR 0012](docs/adr/0012-desktop-app.md) | Decision record: the optional Windows app, what it may do and what it keeps on the client | Vietnamese |
 | [ADR 0013](docs/adr/0013-folder-sync.md) | Decision record: drafts from a folder, what may leave the machine and what the sending credential can do | Vietnamese |
 | [ADR 0014](docs/adr/0014-knowledge-profiles.md) | Decision record: profiles of rules, who approves them, history and restore | Vietnamese |
+| [ADR 0015](docs/adr/0015-load-and-limits.md) | Decision record: turns and limits when many people ask, what is measured, and why the reranker stays | Vietnamese |
 | [eval-spec.md](docs/quality/eval-spec.md) | Retrieval evaluation spec and seed cases (K01) | Vietnamese |
 | [K05 report](docs/quality/reports/l07-t04-k05.md) | Hybrid search results on the 45 development questions and how to rerun them | Vietnamese |
+| [Load report](docs/quality/reports/l13-load.md) | Ten clients on one machine: response times, errors, access, and how many answers were reranked | Vietnamese |
 | [Windows app guide](docs/user/desktop.md) | How to add a Hub, pair a machine, connect a folder and revoke access | Vietnamese |
 | [Folder guide](docs/user/folder-sync.md) | How to choose files, read their state, work with Git branches and stop sending | Vietnamese |
 | [Rules and history guide](docs/user/knowledge.md) | How to propose and approve a rule, read its state, restore a text, record a bug, share and withdraw | Vietnamese |
+| [Measurements guide](docs/user/measurements.md) | How to read the Measurements page, what to do when the Hub is slow, and how to cancel a publish | Vietnamese |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | Acceptance steps of the LAN MVP on real machines (LAN01–LAN11) | Vietnamese |
 | [desktop.md](docs/uat/desktop.md) | Acceptance steps of the Windows app: one machine (W1–W7) and two machines (X1–X8) | Vietnamese |
 | [folder-sync.md](docs/uat/folder-sync.md) | Acceptance steps of drafts from a folder: one machine (F1–F7), CodeGraph (G1–G2) and two machines (Y1–Y6) | Vietnamese |
 | [knowledge.md](docs/uat/knowledge.md) | Acceptance steps of rules, history and the bug loop: one machine (Q1–Q6) and several machines (Z1–Z7) | Vietnamese |
+| [load.md](docs/uat/load.md) | Acceptance steps for many people at once: one machine (M1–M3), ten clients on a LAN (N1–N7) and a real Claude Code (O1–O2) | Vietnamese |
 | [chatgpt.md](docs/uat/chatgpt.md) | Conditions and acceptance steps for ChatGPT Web (G1–G14), and which AI clients have been tried | Vietnamese |
-| [docs/diagrams](docs/diagrams/) | Source of the 9 architecture diagrams, as HTML you can open in a browser | Vietnamese · English · Chinese |
+| [docs/diagrams](docs/diagrams/) | Source of the 10 architecture diagrams, as HTML you can open in a browser | Vietnamese · English · Chinese |
 | [benchmarks/fts5](benchmarks/fts5/) | The runnable FTS5 experiment, its data and results | Python · JSON |
 
 ---
