@@ -3,7 +3,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { Outcome } from './api.ts';
 import { Connections } from './Connections.tsx';
-import type { Binding, ChannelsInfo, ConnectionsClient, IssuedPairing, Pairing } from './connectionsApi.ts';
+import type {
+  AiClient,
+  AiClients,
+  Binding,
+  ChannelsInfo,
+  ConnectionsClient,
+  IssuedPairing,
+  Pairing,
+} from './connectionsApi.ts';
 import type { ProjectSummary } from './session.ts';
 import { err, network, ok } from './testFakes.ts';
 
@@ -40,6 +48,7 @@ function pairing(state: Pairing['state'], over: Partial<Pairing> = {}): Pairing 
 
 function binding(over: Partial<Binding> & { id: string }): Binding {
   return {
+    kind: 'device',
     project_id: 'p1',
     project_name: 'Thanh toán',
     channel: 'internal',
@@ -56,6 +65,29 @@ function binding(over: Partial<Binding> & { id: string }): Binding {
 
 const CLOSED: ChannelsInfo = { channels: [], available: ['claude_cloud', 'chatgpt'] };
 
+const OFF: AiClients = { enabled: false, mcp_url: null, identity_linked: false, clients: [] };
+const CHATGPT: AiClient = {
+  id: 'c-1',
+  label: 'ChatGPT',
+  channel: 'chatgpt',
+  channel_open: true,
+  permission: null,
+};
+
+/** A Hub with MCP over HTTPS on and ChatGPT registered. */
+function on(client: Partial<AiClient> = {}, over: Partial<AiClients> = {}): AiClients {
+  return {
+    enabled: true,
+    mcp_url: 'https://hub.lab.internal:8443/mcp/projects/p1',
+    identity_linked: true,
+    clients: [{ ...CHATGPT, ...client }],
+    ...over,
+  };
+}
+
+const chatgptBinding = (over: Partial<Binding> = {}) =>
+  binding({ id: 'c1', kind: 'client', channel: 'chatgpt', device_label: 'ChatGPT', device_name: null, ...over });
+
 function fake(over: Partial<ConnectionsClient> = {}): ConnectionsClient {
   return {
     issue: () => Promise.resolve(network()),
@@ -66,6 +98,8 @@ function fake(over: Partial<ConnectionsClient> = {}): ConnectionsClient {
     revoke: () => Promise.resolve(network()),
     channels: () => Promise.resolve(ok(CLOSED)),
     setChannels: () => Promise.resolve(network()),
+    aiClients: () => Promise.resolve(ok(OFF)),
+    allowClient: () => Promise.resolve(network()),
     ...over,
   };
 }
@@ -374,13 +408,91 @@ describe('Connections', () => {
     expect(setChannels).toHaveBeenCalledWith('p2', ['claude_cloud']);
   });
 
+  it('says when the Hub does not serve AI over HTTPS and offers nothing to allow', async () => {
+    render(<Connections client={fake()} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} />);
+    expect((await screen.findByTestId('ai-clients-off')).textContent).toContain('chưa bật');
+    expect(screen.queryByRole('button', { name: /Cho phép/ })).toBeNull();
+  });
+
+  it('allows ChatGPT without calling it connected, then revokes it with the devices', async () => {
+    let given: Binding | null = null;
+    const allowClient = vi.fn(() => {
+      given = chatgptBinding();
+      return Promise.resolve(ok(given));
+    });
+    const revoke = vi.fn(() => {
+      given = null;
+      return Promise.resolve(ok(chatgptBinding({ status: 'revoked' })));
+    });
+    const client = fake({
+      aiClients: () => Promise.resolve(ok(on({ permission: given }))),
+      bindings: () => Promise.resolve(ok(given === null ? [] : [given])),
+      allowClient,
+      revoke,
+    });
+    render(<Connections client={client} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} />);
+    const state = () => screen.getByTestId('ai-client-state').textContent;
+    fireEvent.click(await screen.findByRole('button', { name: 'Cho phép ChatGPT' }));
+    await screen.findByRole('button', { name: 'Gia hạn ChatGPT' });
+    expect(allowClient).toHaveBeenCalledWith('p1', 'c-1');
+    expect(screen.getByTestId('mcp-url').textContent).toBe('https://hub.lab.internal:8443/mcp/projects/p1');
+    expect(state()).toBe('Đã cho phép, Hub chưa nhận yêu cầu nào từ ChatGPT');
+    expect(screen.getByTestId('ai-clients').textContent).toContain('chưa có nghĩa là AI đã kết nối được');
+    const row = screen.getByTestId('device-row').textContent;
+    expect(row).toContain('đăng nhập qua HTTPS');
+    expect(row).toContain('Đã cho phép');
+    expect(document.body.textContent).not.toMatch(/Đang dùng|Đã kết nối/);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thu hồi' }));
+    await screen.findByRole('button', { name: 'Cho phép ChatGPT' });
+    expect(revoke).toHaveBeenCalledWith('c1');
+    expect(state()).toBe('Chưa cho phép');
+  });
+
+  it('tells apart a client the Hub has heard from and one whose time is over', async () => {
+    const states: [Partial<Binding>, string][] = [
+      [{ last_used_at: '2026-12-20T03:00:00Z' }, 'yêu cầu gần nhất'],
+      [{ status: 'expired' }, 'Quyền đã hết hạn'],
+    ];
+    for (const [over, text] of states) {
+      const client = fake({ aiClients: () => Promise.resolve(ok(on({ permission: chatgptBinding(over) }))) });
+      const page = render(<Connections client={client} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} />);
+      expect((await screen.findByTestId('ai-client-state')).textContent).toContain(text);
+      page.unmount();
+    }
+  });
+
+  it('cannot allow a client without a linked account or an open channel, and explains a refusal', async () => {
+    const button = () => screen.findByRole<HTMLButtonElement>('button', { name: 'Cho phép ChatGPT' });
+    for (const [info, note] of [
+      [on({}, { identity_linked: false }), 'identity-missing'],
+      [on({ channel_open: false }), null],
+    ] as const) {
+      const client = fake({ aiClients: () => Promise.resolve(ok(info)) });
+      const page = render(<Connections client={client} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} />);
+      expect((await button()).disabled).toBe(true);
+      expect(screen.queryByTestId('identity-missing') === null).toBe(note === null);
+      page.unmount();
+    }
+    const client = fake({
+      aiClients: () => Promise.resolve(ok(on())),
+      allowClient: () => Promise.resolve(err<Binding>(403, 'channel_not_enabled')),
+    });
+    render(<Connections client={client} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} />);
+    fireEvent.click(await button());
+    expect((await screen.findByTestId('ai-clients-error')).textContent).toContain('chưa mở kênh');
+  });
+
   it('has no chat input and no ask button (PLAN 4.6)', async () => {
-    render(<Connections client={fake()} projects={[P2]} pollMs={POLL} onSessionLost={vi.fn()} />);
+    const client = fake({ aiClients: () => Promise.resolve(ok(on())) });
+    render(<Connections client={client} projects={[P2]} pollMs={POLL} onSessionLost={vi.fn()} />);
     await screen.findByTestId('project-channels');
+    await screen.findByTestId('ai-client');
     expect(screen.getAllByRole('textbox')).toEqual([screen.getByTestId('pair-label')]);
     expect(document.querySelectorAll('textarea, [contenteditable]').length).toBe(0);
     for (const button of screen.getAllByRole('button')) {
-      expect(button.textContent).not.toMatch(/chat|ask|hỏi/i);
+      // The name of a product is not a chat box.
+      expect(button.textContent.replaceAll('ChatGPT', '')).not.toMatch(/chat|ask|hỏi/i);
     }
   });
 });

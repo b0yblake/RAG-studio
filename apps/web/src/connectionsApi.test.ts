@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { createApi } from './api.ts';
-import { createConnectionsClient, parseBinding, parseIssued, parsePairing } from './connectionsApi.ts';
+import {
+  createConnectionsClient,
+  parseAiClients,
+  parseBinding,
+  parseIssued,
+  parsePairing,
+} from './connectionsApi.ts';
 
 const CSRF = 'b'.repeat(64);
 
@@ -44,6 +50,7 @@ const ISSUED = {
 
 const BINDING = {
   id: 'b1',
+  kind: 'device',
   project_id: 'p1',
   project_name: 'Thanh toán',
   channel: 'internal',
@@ -53,6 +60,16 @@ const BINDING = {
   created_at: '2026-12-19T10:00:00Z',
   expires_at: '2027-01-18T10:00:00Z',
   last_used_at: null,
+};
+
+const CLIENTS = {
+  enabled: true,
+  mcp_url: 'https://hub.lab.internal:8443/mcp/projects/p1',
+  identity_linked: true,
+  clients: [
+    { id: 'c-1', label: 'ChatGPT', channel: 'chatgpt', channel_open: true, permission: { ...BINDING, kind: 'client' } },
+    { id: 'c-2', label: 'Claude', channel: 'claude_cloud', channel_open: false },
+  ],
 };
 
 describe('connections client', () => {
@@ -96,6 +113,26 @@ describe('connections client', () => {
     expect(sent(calls[3])).toEqual({ channels: [] });
   });
 
+  it('reads the AI clients of a project and allows one of them', async () => {
+    const { client, calls } = hub([
+      json(200, CLIENTS),
+      json(201, { binding: { ...BINDING, kind: 'client', channel: 'chatgpt' } }),
+      json(409, { error: { code: 'identity_not_linked', message: 'x' } }),
+    ]);
+    const read = await client.aiClients('p1');
+    expect(read.ok && read.value.clients.map((c) => [c.label, c.channel_open, c.permission?.id ?? null])).toEqual([
+      ['ChatGPT', true, 'b1'],
+      ['Claude', false, null],
+    ]);
+    expect(calls[0]?.path).toBe('/api/v1/projects/p1/mcp-clients');
+    const allowed = await client.allowClient('p1', 'c-1');
+    expect(allowed.ok && allowed.value.kind).toBe('client');
+    expect(calls[1]?.init?.method).toBe('POST');
+    expect(header(calls[1], 'X-CSRF-Token')).toBe(CSRF);
+    expect(sent(calls[1])).toEqual({ client: 'c-1' });
+    expect(await client.allowClient('p1', 'c-1')).toMatchObject({ ok: false, code: 'identity_not_linked' });
+  });
+
   it('reports the Hub error code, a network failure and an unreadable reply', async () => {
     const { client } = hub([
       json(429, { error: { code: 'rate_limited', message: 'x' } }),
@@ -115,6 +152,15 @@ describe('parsers', () => {
     expect(parsePairing({ ...ISSUED, device_name: 7 })).toBeNull();
     expect(parseBinding({ ...BINDING, status: 'unknown' })).toBeNull();
     expect(parseBinding({ ...BINDING, last_used_at: 5 })).toBeNull();
+    expect(parseBinding({ ...BINDING, kind: undefined })).toBeNull();
+    expect(parseAiClients({ ...CLIENTS, identity_linked: 'yes' })).toBeNull();
+    expect(parseAiClients({ ...CLIENTS, clients: [{ ...CLIENTS.clients[0], permission: { id: 'b1' } }] })).toBeNull();
+    expect(parseAiClients({ enabled: false, identity_linked: false, clients: [] })).toEqual({
+      enabled: false,
+      mcp_url: null,
+      identity_linked: false,
+      clients: [],
+    });
   });
 
   it('read optional fields that are absent as null', () => {

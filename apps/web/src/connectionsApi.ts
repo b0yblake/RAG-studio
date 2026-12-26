@@ -1,5 +1,6 @@
-// Pairing devices for AI and the cloud channels of a project, over the
-// Hub's REST API (L05-T01, ADR 0007). The Web only ever handles the
+// Pairing devices for AI, allowing AI clients that sign in with OAuth
+// (L09, ADR 0003) and the cloud channels of a project, over the Hub's REST
+// API (L05-T01, ADR 0007). The Web only ever handles the
 // one-time code it shows; the device's secrets and tokens never pass
 // through the browser. Every reply is checked before it is shown.
 
@@ -34,6 +35,8 @@ export interface Pairing {
 
 export interface Binding {
   id: string;
+  /** A device paired with a code, or an AI client that signs in with OAuth. */
+  kind: 'device' | 'client';
   project_id: string;
   /** `null` when the person can no longer see the project. */
   project_name: string | null;
@@ -52,6 +55,27 @@ export interface ChannelsInfo {
   channels: string[];
   /** Cloud channels a project admin may open. */
   available: string[];
+}
+
+/** An AI client the operator registered for MCP over HTTPS. */
+export interface AiClient {
+  id: string;
+  label: string;
+  channel: string;
+  /** The project opened this client's channel. */
+  channel_open: boolean;
+  /** What this person allowed it for the project; `null` when nothing. */
+  permission: Binding | null;
+}
+
+export interface AiClients {
+  /** MCP over HTTPS is configured on this Hub. */
+  enabled: boolean;
+  /** The project's address for an AI client. */
+  mcp_url: string | null;
+  /** The person's account is linked at the identity provider. */
+  identity_linked: boolean;
+  clients: AiClient[];
 }
 
 const PAIRING_STATES: readonly PairingState[] = ['issued', 'claimed', 'confirmed', 'completed', 'cancelled', 'expired'];
@@ -108,7 +132,7 @@ export function parsePairing(value: unknown): Pairing | null {
 
 export function parseBinding(value: unknown): Binding | null {
   if (!isRecord(value)) return null;
-  const { id, project_id: project, channel, device_label: label, status, created_at: created } = value;
+  const { id, kind, project_id: project, channel, device_label: label, status, created_at: created } = value;
   const optional = {
     project_name: optStr(value['project_name']),
     device_name: optStr(value['device_name']),
@@ -118,6 +142,7 @@ export function parseBinding(value: unknown): Binding | null {
   };
   if (
     !str(id) ||
+    (kind !== 'device' && kind !== 'client') ||
     !str(project) ||
     !str(channel) ||
     !str(label) ||
@@ -129,6 +154,7 @@ export function parseBinding(value: unknown): Binding | null {
   }
   return {
     id,
+    kind,
     project_id: project,
     channel,
     device_label: label,
@@ -149,6 +175,38 @@ export function parseChannels(value: unknown): ChannelsInfo | null {
   return channels === null || available === null ? null : { channels, available };
 }
 
+/** `parse` over every item, or `null` when one of them is unreadable. */
+function parseAll<T>(value: unknown, parse: (item: unknown) => T | null): T[] | null {
+  if (!Array.isArray(value)) return null;
+  const out: T[] = [];
+  for (const item of value as unknown[]) {
+    const one = parse(item);
+    if (one === null) return null;
+    out.push(one);
+  }
+  return out;
+}
+
+function parseAiClient(value: unknown): AiClient | null {
+  if (!isRecord(value)) return null;
+  const { id, label, channel, channel_open: open, permission: given } = value;
+  if (!str(id) || !str(label) || !str(channel) || typeof open !== 'boolean') return null;
+  const permission = given === undefined || given === null ? null : parseBinding(given);
+  if (permission === null && given !== undefined && given !== null) return null;
+  return { id, label, channel, channel_open: open, permission };
+}
+
+export function parseAiClients(value: unknown): AiClients | null {
+  if (!isRecord(value)) return null;
+  const { enabled, identity_linked: linked } = value;
+  const url = optStr(value['mcp_url']);
+  const clients = parseAll(value['clients'], parseAiClient);
+  if (typeof enabled !== 'boolean' || typeof linked !== 'boolean' || url === undefined || clients === null) {
+    return null;
+  }
+  return { enabled, mcp_url: url, identity_linked: linked, clients };
+}
+
 export interface ConnectionsClient {
   issue(projectId: string, channel: string, deviceLabel: string): Promise<Outcome<IssuedPairing>>;
   pairing(pairingId: string): Promise<Outcome<Pairing>>;
@@ -158,6 +216,9 @@ export interface ConnectionsClient {
   revoke(bindingId: string): Promise<Outcome<Binding>>;
   channels(projectId: string): Promise<Outcome<ChannelsInfo>>;
   setChannels(projectId: string, channels: string[]): Promise<Outcome<ChannelsInfo>>;
+  aiClients(projectId: string): Promise<Outcome<AiClients>>;
+  /** Lets one AI client read the project as the signed-in person. */
+  allowClient(projectId: string, clientId: string): Promise<Outcome<Binding>>;
 }
 
 const enc = encodeURIComponent;
@@ -197,17 +258,7 @@ export function createConnectionsClient(api: Api = createApi()): ConnectionsClie
 
     async bindings() {
       const reply = await api.call('GET', '/api/v1/bindings');
-      return parsed(reply, 200, (body) => {
-        const items = field(body, 'bindings');
-        if (!Array.isArray(items)) return null;
-        const out: Binding[] = [];
-        for (const item of items as unknown[]) {
-          const binding = parseBinding(item);
-          if (binding === null) return null;
-          out.push(binding);
-        }
-        return out;
-      });
+      return parsed(reply, 200, (body) => parseAll(field(body, 'bindings'), parseBinding));
     },
 
     async revoke(bindingId) {
@@ -225,6 +276,18 @@ export function createConnectionsClient(api: Api = createApi()): ConnectionsClie
         body: { channels },
       });
       return parsed(reply, 200, parseChannels);
+    },
+
+    async aiClients(projectId) {
+      const reply = await api.call('GET', `/api/v1/projects/${enc(projectId)}/mcp-clients`);
+      return parsed(reply, 200, parseAiClients);
+    },
+
+    async allowClient(projectId, clientId) {
+      const reply = await api.call('POST', `/api/v1/projects/${enc(projectId)}/mcp-clients`, {
+        body: { client: clientId },
+      });
+      return parsed(reply, 201, (body) => parseBinding(field(body, 'binding')));
     },
   };
 }

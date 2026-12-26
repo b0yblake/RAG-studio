@@ -1,6 +1,8 @@
 // AI connections (L05-T01, ADR 0007): pair a device for one project and one
 // channel, confirm the device that claimed the code, see and revoke one's
 // devices. A project admin opens or closes cloud channels for the project.
+// AI clients that sign in with OAuth (L09, ADR 0003) are allowed here one by
+// one; the page says what the Hub knows, never that such an AI works.
 //
 // The code is shown once, kept only in this page's state and dropped as
 // soon as the pairing ends. The device's secret and tokens never reach the
@@ -14,7 +16,15 @@
 import { type SyntheticEvent, useCallback, useEffect, useState } from 'react';
 
 import type { Outcome } from './api.ts';
-import type { Binding, ChannelsInfo, ConnectionsClient, IssuedPairing, Pairing } from './connectionsApi.ts';
+import type {
+  AiClient,
+  AiClients,
+  Binding,
+  ChannelsInfo,
+  ConnectionsClient,
+  IssuedPairing,
+  Pairing,
+} from './connectionsApi.ts';
 import { ROLE_LABELS, when } from './labels.ts';
 import type { ProjectSummary } from './session.ts';
 
@@ -34,6 +44,12 @@ const STATUS_LABELS: Readonly<Record<string, string>> = {
   expired: 'Hết hạn',
 };
 
+/** An AI client that is allowed is not yet one that works. */
+function statusLabel({ kind, status }: Binding): string {
+  if (kind === 'client' && status === 'active') return 'Đã cho phép';
+  return STATUS_LABELS[status] ?? status;
+}
+
 const ERRORS: Readonly<Record<string, string>> = {
   rate_limited: 'Đã tạo quá nhiều mã. Hãy đóng mã đang mở hoặc thử lại sau ít phút.',
   channel_not_enabled: 'Project chưa mở kênh này. Quản trị project phải mở kênh trước.',
@@ -43,6 +59,9 @@ const ERRORS: Readonly<Record<string, string>> = {
   pairing_closed: 'Mã đã hết hạn hoặc đã bị hủy. Hãy tạo mã mới.',
   pairing_not_claimed: 'Chưa có thiết bị nào nhập mã.',
   role_required: 'Chỉ quản trị project làm được việc này.',
+  identity_not_linked: 'Tài khoản của bạn chưa được liên kết với máy chủ đăng nhập của tổ chức.',
+  invalid_client: 'Hub không còn đăng ký AI này.',
+  mcp_off: 'Hub chưa bật MCP qua HTTPS.',
   not_found: 'Không tìm thấy, hoặc bạn không còn quyền.',
   network: 'Không kết nối được Hub.',
 };
@@ -332,19 +351,137 @@ function PairingView({
   );
 }
 
+// ---------------------------------------------------------- AI clients ----
+
+/** What the Hub itself has seen of a client. It cannot tell whether the AI answers well. */
+function clientState({ label, permission }: AiClient): string {
+  if (permission === null) return 'Chưa cho phép';
+  if (permission.status === 'expired') return 'Quyền đã hết hạn';
+  if (permission.last_used_at === null) return `Đã cho phép, Hub chưa nhận yêu cầu nào từ ${label}`;
+  return `Đã cho phép, yêu cầu gần nhất ${when(permission.last_used_at)}`;
+}
+
+function AllowClients({
+  client,
+  projectId,
+  version,
+  onSessionLost,
+  onChanged,
+}: {
+  client: ConnectionsClient;
+  projectId: string;
+  version: number;
+  onSessionLost: () => void;
+  onChanged: () => void;
+}) {
+  const [info, setInfo] = useState<AiClients | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    void client.aiClients(projectId).then((outcome) => {
+      if (!live) return;
+      if (outcome.ok) setInfo(outcome.value);
+      else if (outcome.status === 401) onSessionLost();
+    });
+    return () => {
+      live = false;
+    };
+  }, [client, projectId, version, onSessionLost]);
+
+  if (info === null) return null;
+
+  const onAllow = async (id: string) => {
+    setBusy(true);
+    setError(null);
+    const outcome = await client.allowClient(projectId, id);
+    setBusy(false);
+    if (!outcome.ok) {
+      if (outcome.status === 401) onSessionLost();
+      setError(message(outcome));
+    }
+    onChanged();
+  };
+
+  return (
+    <div data-testid="ai-clients">
+      <h3>AI đăng nhập qua HTTPS</h3>
+      {!info.enabled ? (
+        <p className="muted" data-testid="ai-clients-off">
+          Hub chưa bật MCP qua HTTPS, nên ChatGPT chưa dùng được kho này. Claude Code vẫn dùng thiết bị ghép ở trên.
+        </p>
+      ) : (
+        <>
+          <p className="muted">
+            Dành cho AI chạy trên cloud, như ChatGPT. AI đọc với đúng quyền của bạn và chỉ thấy tài liệu được chia sẻ cho
+            kênh của nó. Nội dung nó đọc sẽ rời mạng LAN. Cho phép ở đây chưa có nghĩa là AI đã kết nối được: hãy hỏi thử
+            trong AI và kiểm tra nguồn nó dẫn.
+          </p>
+          <p>
+            Địa chỉ MCP của project: <code data-testid="mcp-url">{info.mcp_url ?? '—'}</code>
+          </p>
+          {!info.identity_linked && (
+            <p role="status" className="offline" data-testid="identity-missing">
+              Tài khoản của bạn chưa được liên kết với máy chủ đăng nhập của tổ chức. Hãy nhờ người vận hành Hub liên kết
+              trước khi cho phép AI.
+            </p>
+          )}
+          <table className="documents">
+            <thead>
+              <tr>
+                <th>AI</th>
+                <th>Kênh của project</th>
+                <th>Trạng thái trên Hub</th>
+                <th>Hết hạn</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {info.clients.map((ai) => (
+                <tr key={ai.id} data-testid="ai-client" data-channel={ai.channel}>
+                  <td>{ai.label}</td>
+                  <td>{ai.channel_open ? 'Đang mở' : 'Chưa mở'}</td>
+                  <td data-testid="ai-client-state">{clientState(ai)}</td>
+                  <td>{when(ai.permission?.expires_at ?? null)}</td>
+                  <td className="row-actions">
+                    <button
+                      type="button"
+                      disabled={busy || !ai.channel_open || !info.identity_linked}
+                      onClick={() => void onAllow(ai.id)}
+                    >
+                      {ai.permission === null ? `Cho phép ${ai.label}` : `Gia hạn ${ai.label}`}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      {error !== null && (
+        <p role="alert" className="offline" data-testid="ai-clients-error">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ------------------------------------------------------------- devices ----
 
 function DeviceList({
   client,
   version,
   onSessionLost,
+  onRevoked,
 }: {
   client: ConnectionsClient;
   version: number;
   onSessionLost: () => void;
+  onRevoked: () => void;
 }) {
   const [list, setList] = useState<Outcome<Binding[]> | null>(null);
-  const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -358,7 +495,7 @@ function DeviceList({
     return () => {
       live = false;
     };
-  }, [client, version, reload, onSessionLost]);
+  }, [client, version, onSessionLost]);
 
   const onRevoke = async (id: string) => {
     setBusy(id);
@@ -369,24 +506,24 @@ function DeviceList({
       if (outcome.status === 401) onSessionLost();
       setError(message(outcome));
     }
-    setReload((n) => n + 1);
+    onRevoked();
   };
 
   return (
     <div data-testid="device-list">
-      <h3>Thiết bị của bạn</h3>
+      <h3>Thiết bị và AI đã cấp quyền</h3>
       {list === null && <p role="status">Đang tải…</p>}
       {list !== null && !list.ok && (
         <p role="alert" className="offline">
           {message(list)}
         </p>
       )}
-      {list?.ok === true && list.value.length === 0 && <p data-testid="device-empty">Chưa có thiết bị nào.</p>}
+      {list?.ok === true && list.value.length === 0 && <p data-testid="device-empty">Chưa có thiết bị hay AI nào.</p>}
       {list?.ok === true && list.value.length > 0 && (
         <table className="documents">
           <thead>
             <tr>
-              <th>Thiết bị</th>
+              <th>Thiết bị hoặc AI</th>
               <th>Project</th>
               <th>Kênh</th>
               <th>Trạng thái</th>
@@ -400,13 +537,14 @@ function DeviceList({
               <tr key={binding.id} data-testid="device-row" data-status={binding.status}>
                 <td>
                   {binding.device_label}
+                  {binding.kind === 'client' && <span className="muted"> · đăng nhập qua HTTPS</span>}
                   {binding.device_name !== null && binding.device_name !== binding.device_label && (
                     <span className="muted"> · {binding.device_name}</span>
                   )}
                 </td>
                 <td>{binding.project_name ?? <span className="muted">(không còn quyền)</span>}</td>
                 <td>{CHANNEL_LABELS[binding.channel] ?? binding.channel}</td>
-                <td>{STATUS_LABELS[binding.status] ?? binding.status}</td>
+                <td>{statusLabel(binding)}</td>
                 <td>{when(binding.last_used_at)}</td>
                 <td>{when(binding.expires_at)}</td>
                 <td className="row-actions">
@@ -436,10 +574,12 @@ function ProjectChannels({
   client,
   projectId,
   onSessionLost,
+  onSaved,
 }: {
   client: ConnectionsClient;
   projectId: string;
   onSessionLost: () => void;
+  onSaved: () => void;
 }) {
   const [info, setInfo] = useState<ChannelsInfo | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
@@ -474,6 +614,7 @@ function ProjectChannels({
       setInfo(outcome.value);
       setPicked(outcome.value.channels);
       setNote('Đã lưu.');
+      onSaved();
     } else {
       if (outcome.status === 401) onSessionLost();
       setNote(message(outcome));
@@ -567,17 +708,26 @@ export function Connections({ client, projects, pollMs = PAIRING_POLL_MS, onSess
             onSessionLost={onSessionLost}
             onChanged={changed}
           />
+          <AllowClients
+            key={`clients-${project.id}`}
+            client={client}
+            projectId={project.id}
+            version={version}
+            onSessionLost={onSessionLost}
+            onChanged={changed}
+          />
           {project.role === 'project_admin' && (
             <ProjectChannels
               key={`channels-${project.id}`}
               client={client}
               projectId={project.id}
               onSessionLost={onSessionLost}
+              onSaved={changed}
             />
           )}
         </>
       )}
-      <DeviceList client={client} version={version} onSessionLost={onSessionLost} />
+      <DeviceList client={client} version={version} onSessionLost={onSessionLost} onRevoked={changed} />
     </section>
   );
 }

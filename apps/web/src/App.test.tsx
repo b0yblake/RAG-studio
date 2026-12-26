@@ -84,6 +84,8 @@ describe('App', () => {
           revoke: () => Promise.resolve(network()),
           channels: () => Promise.resolve(network()),
           setChannels: () => Promise.resolve(network()),
+          aiClients: () => Promise.resolve(network()),
+          allowClient: () => Promise.resolve(network()),
         }}
       />,
     );
