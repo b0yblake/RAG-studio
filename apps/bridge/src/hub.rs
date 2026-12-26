@@ -45,7 +45,8 @@ pub struct Failure {
     pub exit: i32,
     /// The Hub's error code, when it gave one; for a failure without a
     /// reply ([`EXIT_NETWORK`]), the bridge's own: `hub_unreachable`,
-    /// `connection_lost`, `tls_failed` or `bad_reply`.
+    /// `connection_lost`, `tls_failed` or `bad_reply`; for what the bridge
+    /// refuses itself, the code given to [`Failure::coded`], if any.
     pub code: Option<String>,
     pub message: String,
 }
@@ -67,6 +68,15 @@ impl Failure {
         }
     }
 
+    /// A refusal of the bridge itself that a caller may tell apart.
+    pub fn coded(code: &str, message: impl Into<String>) -> Self {
+        Self {
+            exit: EXIT_REFUSED,
+            code: Some(code.to_owned()),
+            message: message.into(),
+        }
+    }
+
     pub fn pair_again(code: Option<String>, message: impl Into<String>) -> Self {
         Self {
             exit: EXIT_PAIR_AGAIN,
@@ -77,7 +87,7 @@ impl Failure {
 
     /// No usable reply. The code is the bridge's own, so a caller can tell
     /// an unreachable Hub from an untrusted certificate.
-    fn network(error: &HttpError) -> Self {
+    pub fn network(error: &HttpError) -> Self {
         let code = match error {
             HttpError::Connect(_) => "hub_unreachable",
             HttpError::Io(_) => "connection_lost",
@@ -217,6 +227,8 @@ pub fn client_for(
 struct Issued {
     binding_id: String,
     project_id: String,
+    /// Absent in the reply of a Hub older than L10.
+    project_name: Option<String>,
     channel: String,
     device_label: String,
     access_expires_at: String,
@@ -247,6 +259,7 @@ fn parse_issued(reply: &Response) -> Result<Issued, Failure> {
     let issued = Issued {
         binding_id: text("binding_id").ok_or_else(bad)?,
         project_id: text("project_id").ok_or_else(bad)?,
+        project_name: text("project_name").filter(|name| !name.trim().is_empty()),
         channel: text("channel").ok_or_else(bad)?,
         device_label: text("device_label").ok_or_else(bad)?,
         access_expires_at: text("access_expires_at").ok_or_else(bad)?,
@@ -272,11 +285,20 @@ pub struct PairRequest<'a> {
     pub resolve: Option<&'a str>,
     /// The code the person read on the Web page (from stdin, never argv).
     pub code: &'a str,
+    /// The only channel to accept, when the person chose one here: a code
+    /// made for another channel is given up before any credential is asked
+    /// for (`channel_mismatch`).
+    pub channel: Option<&'a str>,
 }
 
 /// What `pair` tells the person while it waits.
 pub trait PairProgress {
     fn claimed(&mut self, device_label: &str, channel: &str);
+
+    /// Whether the person gave up waiting; asked between two attempts.
+    fn cancelled(&self) -> bool {
+        false
+    }
 }
 
 /// Claims the code, waits for the person to confirm the device on the Web
@@ -328,12 +350,27 @@ pub fn pair(
     if !valid_binding_id(&pairing_id) {
         return Err(Failure::local("the Hub sent an unreadable claim reply"));
     }
-    progress.claimed(&field("device_label"), &field("channel"));
+    let claimed_channel = field("channel");
+    if request.channel.is_some_and(|only| only != claimed_channel) {
+        return Err(Failure::coded(
+            "channel_mismatch",
+            format!(
+                "this code is for channel \"{claimed_channel}\"; no credential was asked for, make a code for the channel you want"
+            ),
+        ));
+    }
+    progress.claimed(&field("device_label"), &claimed_channel);
 
     let redeem_path = format!("/api/v1/pairings/{}/redeem", encode(&pairing_id));
     let redeem_body = Zeroizing::new(json!({ "claim_secret": secret.as_str() }).to_string());
     let started = Instant::now();
     let issued = loop {
+        if progress.cancelled() {
+            return Err(Failure::coded(
+                "pairing_cancelled",
+                "pairing was given up on this device; no credential was asked for",
+            ));
+        }
         let reply = send(
             &client,
             "POST",
@@ -346,7 +383,8 @@ pub fn pair(
             200 => break parse_issued(&reply)?,
             202 => {
                 if started.elapsed() > wait {
-                    return Err(Failure::local(
+                    return Err(Failure::coded(
+                        "pairing_timeout",
                         "nobody confirmed this device in time; ask for a new code",
                     ));
                 }
@@ -365,6 +403,7 @@ pub fn pair(
         binding_id: issued.binding_id.clone(),
         hub: client.endpoint().url(),
         project_id: issued.project_id,
+        project_name: issued.project_name,
         channel: issued.channel,
         device_name: request.device_name.trim().to_owned(),
         device_label: issued.device_label,
@@ -566,16 +605,21 @@ impl<'a> Session<'a> {
             .map_err(Failure::local)?;
         self.record.access_expires_at = issued.access_expires_at;
         self.record.refresh_expires_at = issued.refresh_expires_at;
-        // Only the expiry changes: approved roots written by `connect` since
-        // this session read the record are kept.
-        let (access, refresh) = (
+        if issued.project_name.is_some() {
+            self.record.project_name = issued.project_name;
+        }
+        // Only the expiry and the shown name change: approved roots written
+        // by `connect` since this session read the record are kept.
+        let (access, refresh, name) = (
             self.record.access_expires_at.clone(),
             self.record.refresh_expires_at.clone(),
+            self.record.project_name.clone(),
         );
         self.home
             .update(&self.record.binding_id, |stored| {
                 stored.access_expires_at = access;
                 stored.refresh_expires_at = refresh;
+                stored.project_name = name;
             })
             .map_err(Failure::local)?;
         Ok(issued.secrets.access_token)

@@ -59,12 +59,36 @@ pub trait ClaudeCli {
 /// The real CLI, as a child process with a time limit.
 pub struct ClaudeExe {
     path: PathBuf,
+    windowless: bool,
 }
 
 impl ClaudeExe {
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            windowless: false,
+        }
     }
+
+    /// For a caller without a console (the desktop app): the CLI gets a
+    /// console without a window instead of opening one on the screen.
+    pub fn windowless(path: PathBuf) -> Self {
+        Self {
+            path,
+            windowless: true,
+        }
+    }
+}
+
+/// Windows: a console program started by a windowed one opens no window.
+pub fn without_window(command: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
 }
 
 impl ClaudeCli for ClaudeExe {
@@ -73,7 +97,11 @@ impl ClaudeCli for ClaudeExe {
     }
 
     fn run(&self, args: &[String], cwd: &Path) -> Result<Ran, String> {
-        let mut child = Command::new(&self.path)
+        let mut command = Command::new(&self.path);
+        if self.windowless {
+            without_window(&mut command);
+        }
+        let mut child = command
             .args(args)
             .current_dir(cwd)
             .stdin(Stdio::null())
@@ -338,13 +366,19 @@ fn channel_problem(binding: &BindingRecord) -> Option<String> {
 /// route per project).
 fn ready(home: &Home, target: &Target<'_>) -> Result<(), Failure> {
     if let Some(problem) = channel_problem(target.binding) {
-        return Err(Failure::local(format!("{problem}; nothing was changed")));
+        return Err(Failure::coded(
+            "channel_not_claude",
+            format!("{problem}; nothing was changed"),
+        ));
     }
     if !Path::new(target.exe).is_file() {
-        return Err(Failure::usage(format!(
-            "{} is missing: install rag-mcp.exe next to rag-bridge.exe or give --mcp-exe",
-            target.exe
-        )));
+        return Err(Failure {
+            code: Some("mcp_exe_missing".into()),
+            ..Failure::usage(format!(
+                "{} is missing: install rag-mcp.exe next to rag-bridge.exe or give --mcp-exe",
+                target.exe
+            ))
+        });
     }
     let records = home.load().map_err(Failure::local)?;
     if let Some(other) = records.iter().find(|record| {
@@ -355,10 +389,13 @@ fn ready(home: &Home, target: &Target<'_>) -> Result<(), Failure> {
                 .iter()
                 .any(|root| store::root_covers(root, target.dir))
     }) {
-        return Err(Failure::local(format!(
-            "this folder already reaches project {} through binding {}: disconnect that one first (one route per project); nothing was changed",
-            other.project_id, other.binding_id
-        )));
+        return Err(Failure::coded(
+            "folder_already_routed",
+            format!(
+                "this folder already reaches project {} through binding {}: disconnect that one first (one route per project); nothing was changed",
+                other.project_id, other.binding_id
+            ),
+        ));
     }
     Ok(())
 }
@@ -391,10 +428,13 @@ pub fn apply(home: &Home, target: &Target<'_>, claude: &dyn ClaudeCli) -> Result
         .map_err(Failure::local)?;
     let entry = classify(&before, target.exe, binding_id);
     if let Entry::Other(what) = &entry {
-        return Err(Failure::local(format!(
-            "a server named \"{}\" is already configured for this folder ({what}); nothing was changed: choose another --name",
-            target.name
-        )));
+        return Err(Failure::coded(
+            "name_taken",
+            format!(
+                "a server named \"{}\" is already configured for this folder ({what}); nothing was changed: choose another --name",
+                target.name
+            ),
+        ));
     }
     let added_root = approve_root(home, binding_id, target.dir)?;
     if entry == Entry::Ours {
@@ -716,6 +756,7 @@ mod tests {
             binding_id: id.into(),
             hub: "https://hub.lab.internal:8443".into(),
             project_id: "P1".into(),
+            project_name: None,
             channel: CLAUDE_CHANNEL.into(),
             device_name: "B-PC".into(),
             device_label: "Laptop B".into(),

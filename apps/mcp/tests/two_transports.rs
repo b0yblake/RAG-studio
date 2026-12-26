@@ -73,6 +73,7 @@ fn pair_device(lab: &Lab, person: &Browser<'_>, home: &Path, project: &str, repo
                 ca_file: ca.to_str(),
                 resolve: None,
                 code: &code,
+                channel: None,
             },
             &mut Quiet,
             Duration::from_secs(60),

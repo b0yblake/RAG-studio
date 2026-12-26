@@ -408,6 +408,7 @@ fn pair(args: PairArgs, home: &Home, io: &mut Io<'_>) -> Result<Value, Failure> 
         ca_file: args.ca_file.as_deref(),
         resolve: args.resolve.as_deref(),
         code: &code,
+        channel: None,
     };
     let record = hub::pair(
         home,
@@ -420,6 +421,7 @@ fn pair(args: PairArgs, home: &Home, io: &mut Io<'_>) -> Result<Value, Failure> 
         "binding_id": record.binding_id,
         "hub": record.hub,
         "project_id": record.project_id,
+        "project_name": record.project_name,
         "channel": record.channel,
         "device_label": record.device_label,
         "access_expires_at": record.access_expires_at,

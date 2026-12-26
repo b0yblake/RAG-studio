@@ -166,6 +166,24 @@ impl Response {
     }
 }
 
+/// SHA-256 fingerprint of every certificate in a PEM file, upper-case hex
+/// with colons, as Windows and browsers show it: for a person to compare
+/// with the one the administrator gave.
+pub fn pem_fingerprints(pem: &[u8]) -> Result<Vec<String>, String> {
+    use rustls::pki_types::pem::PemObject;
+    use sha2::{Digest, Sha256};
+    CertificateDer::pem_slice_iter(pem)
+        .map(|cert| {
+            let cert = cert.map_err(|error| format!("bad certificate in the CA file: {error}"))?;
+            Ok(Sha256::digest(cert.as_ref())
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(":"))
+        })
+        .collect()
+}
+
 /// Trust anchors: a PEM file (lab CA, company CA) or the Windows ROOT store.
 pub fn roots_from_pem(pem: &[u8]) -> Result<rustls::RootCertStore, String> {
     use rustls::pki_types::pem::PemObject;

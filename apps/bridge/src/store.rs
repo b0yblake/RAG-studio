@@ -37,6 +37,10 @@ pub struct BindingRecord {
     /// The Hub address, `https://host[:port]`.
     pub hub: String,
     pub project_id: String,
+    /// The project's name at the last pairing or renewal, to show a person.
+    /// Never used to choose a project: that is `project_id` alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
     pub channel: String,
     pub device_name: String,
     pub device_label: String,
@@ -103,7 +107,8 @@ impl Drop for Lock {
     }
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+/// Replaces a file as a whole: write beside it, flush, rename.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let tmp = path.with_extension(format!(
         "tmp-{}",
         SystemTime::now()
@@ -388,6 +393,7 @@ mod tests {
             binding_id: ID.into(),
             hub: "https://hub.lab.internal:8443".into(),
             project_id: "p1".into(),
+            project_name: None,
             channel: "internal".into(),
             device_name: "B-PC".into(),
             device_label: "Laptop B".into(),
