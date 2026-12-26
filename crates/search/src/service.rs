@@ -1,7 +1,9 @@
 //! Search over the caller's scope (L03-T03, PLAN 4.2 `POST P/search`).
 
-use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use rag_auth::Principal;
 use rag_index::fold::names_item;
@@ -10,8 +12,9 @@ use rag_store::rusqlite::{self, Connection, OptionalExtension, params};
 use crate::evidence::Caller;
 use crate::excerpt::{excerpt, short_heading, short_section};
 use crate::query::Query;
-use crate::rank::{Fields, Stats, idf, score};
+use crate::rank::{Counts, Stats, Terms, idf, score};
 use crate::scope::{Channel, GitMark, Scope, scope};
+use crate::vectors::{VectorCache, each_set};
 use crate::{DEFAULT_K, MAX_K, SearchError, SearchResult};
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -32,8 +35,40 @@ pub struct SearchRequest<'a> {
     /// Another keyword floor than [`MIN_COVERAGE`], to calibrate it; only
     /// with [`Self::eval_modes`].
     pub min_coverage: Option<f64>,
+    /// Vectors kept from earlier searches; without it they are all read
+    /// from the database.
+    pub vector_cache: Option<&'a VectorCache>,
     /// What the Hub can do to rerank hybrid candidates.
     pub reranking: Reranking<'a>,
+    /// Where to add up the time of each step (L13-T01).
+    pub timer: Option<&'a Timer>,
+}
+
+/// Time a search spent in the database, by step, over all its attempts. The
+/// Hub measures the rest itself (embedding the question, reranking). It
+/// never leaves the Hub with the reply.
+#[derive(Debug, Default)]
+pub struct Timer {
+    /// Deciding what the caller may read, before and after the search.
+    pub access: Cell<Duration>,
+    /// Keyword candidates: full-text query and BM25.
+    pub keyword: Cell<Duration>,
+    /// Vector candidates: similarity with every vector of the scope.
+    pub vector: Cell<Duration>,
+}
+
+/// Runs `f` and adds its time to the step `of` picks.
+fn timed<T>(
+    timer: Option<&Timer>,
+    of: impl Fn(&Timer) -> &Cell<Duration>,
+    f: impl FnOnce() -> T,
+) -> T {
+    let started = Instant::now();
+    let value = f();
+    if let Some(step) = timer.map(of) {
+        step.set(step.get() + started.elapsed());
+    }
+    value
 }
 
 /// The reranker side of a hybrid search, decided by the Hub before the
@@ -136,7 +171,7 @@ pub const MIN_COVERAGE: f64 = 0.20;
 /// Rarity is weighed as if the scope had at least this many chunks: in a
 /// scope of one or two documents every word looks common, and one word of
 /// the question missing there would outweigh all the words found.
-const MIN_RARITY_CHUNKS: f64 = 50.0;
+pub const MIN_RARITY_CHUNKS: f64 = 50.0;
 
 /// What a search runs, once the request and the model are known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -276,16 +311,122 @@ fn plan<'v>(
     })
 }
 
-#[derive(Clone)]
+/// A chunk of the caller's scope that may answer: what ranking it needs.
+/// Thousands can match and a few reach the answer, so the text is read
+/// later and only for those ([`Texts`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Candidate {
-    chunk_id: String,
-    chunk_set_id: String,
+    pk: i64,
+    /// Its document, by position in the scope.
+    doc: usize,
     ordinal: i64,
+    /// Whether a query word is in the chunk's headings or path.
+    heading_match: bool,
+}
+
+struct Text {
+    chunk_id: String,
     line_start: usize,
     heading: String,
     section_path: String,
     source_text: String,
-    keys: [String; 3],
+}
+
+/// Texts read in one go while looking for the next candidates.
+const TEXTS_AT_ONCE: usize = 16;
+
+/// The text of candidates, read once each and only when asked for.
+struct Texts<'c> {
+    conn: &'c Connection,
+    /// `None` for a chunk deleted since it was found: the snapshot has
+    /// moved, and the check before answering will say so.
+    read: HashMap<i64, Option<Rc<Text>>>,
+}
+
+impl<'c> Texts<'c> {
+    fn new(conn: &'c Connection) -> Self {
+        Self {
+            conn,
+            read: HashMap::new(),
+        }
+    }
+
+    /// The text of the first of `candidates`, read together with the next
+    /// ones.
+    fn first(&mut self, candidates: &[Candidate]) -> rusqlite::Result<Option<Rc<Text>>> {
+        let Some(first) = candidates.first() else {
+            return Ok(None);
+        };
+        if let Some(read) = self.read.get(&first.pk) {
+            return Ok(read.clone());
+        }
+        let wanted: Vec<i64> = candidates
+            .iter()
+            .take(TEXTS_AT_ONCE)
+            .map(|c| c.pk)
+            .filter(|pk| !self.read.contains_key(pk))
+            .collect();
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT pk, id, line_start, heading, section_path, source_text
+             FROM chunks WHERE pk IN (SELECT value FROM json_each(?1))",
+        )?;
+        let mut rows = stmt.query([json_numbers(&wanted)])?;
+        while let Some(row) = rows.next()? {
+            let text = Text {
+                chunk_id: row.get(1)?,
+                line_start: usize::try_from(row.get::<_, i64>(2)?).unwrap_or(1),
+                heading: row.get(3)?,
+                section_path: row.get(4)?,
+                source_text: row.get(5)?,
+            };
+            self.read.insert(row.get(0)?, Some(Rc::new(text)));
+        }
+        for pk in wanted {
+            self.read.entry(pk).or_default();
+        }
+        Ok(self.read.get(&first.pk).cloned().flatten())
+    }
+}
+
+/// A JSON array of numbers, for `json_each(?)` parameters.
+fn json_numbers(numbers: &[i64]) -> String {
+    let list: Vec<String> = numbers.iter().map(i64::to_string).collect();
+    format!("[{}]", list.join(","))
+}
+
+/// Ranked candidates with their text, one by one. A chunk that repeats a
+/// better ranked one is left out: the same text in the same section of the
+/// same document version. The same text under another heading, or in another
+/// document, says something of its own (or confirms the first) and stays.
+struct Distinct<'r> {
+    ranked: &'r [Candidate],
+    seen: HashSet<(usize, String, String)>,
+}
+
+impl<'r> Distinct<'r> {
+    fn new(ranked: &'r [Candidate]) -> Self {
+        Self {
+            ranked,
+            seen: HashSet::new(),
+        }
+    }
+
+    fn next(&mut self, texts: &mut Texts<'_>) -> rusqlite::Result<Option<(Candidate, Rc<Text>)>> {
+        while let Some((candidate, rest)) = self.ranked.split_first() {
+            let text = texts.first(self.ranked)?;
+            self.ranked = rest;
+            if let Some(text) = text
+                && self.seen.insert((
+                    candidate.doc,
+                    text.section_path.clone(),
+                    text.source_text.clone(),
+                ))
+            {
+                return Ok(Some((*candidate, text)));
+            }
+        }
+        Ok(None)
+    }
 }
 
 fn stats(conn: &Connection, sets: &str) -> rusqlite::Result<Stats> {
@@ -304,26 +445,53 @@ fn stats(conn: &Connection, sets: &str) -> rusqlite::Result<Stats> {
     )
 }
 
-fn candidates(conn: &Connection, query: &Query, sets: &str) -> rusqlite::Result<Vec<Candidate>> {
+/// Position in the scope of each visible chunk set.
+fn docs_by_set(scope: &Scope) -> HashMap<&str, usize> {
+    let sets = scope.docs.iter().map(|doc| doc.chunk_set_id.as_str());
+    sets.zip(0..).collect()
+}
+
+/// The chunks of the scope that have a term of the query, with how often.
+/// Chunks about other codes only ([`other_code`]) are marked.
+fn matches(
+    conn: &Connection,
+    scope: &Scope,
+    query: &Query,
+    terms: &Terms,
+    sets: &str,
+) -> rusqlite::Result<Vec<Match>> {
+    let docs = docs_by_set(scope);
     let mut stmt = conn.prepare_cached(
-        "SELECT c.id, c.chunk_set_id, c.ordinal, c.line_start, c.heading, c.section_path,
-                c.source_text, chunks_fts.heading, chunks_fts.body, chunks_fts.codes
+        "SELECT c.pk, c.chunk_set_id, c.ordinal, chunks_fts.heading, chunks_fts.body, chunks_fts.codes
          FROM chunks_fts JOIN chunks c ON c.pk = chunks_fts.rowid
          WHERE chunks_fts MATCH ?1 AND c.chunk_set_id IN (SELECT value FROM json_each(?2))",
     )?;
-    let rows = stmt.query_map(params![query.fts_expression(), sets], |row| {
-        Ok(Candidate {
-            chunk_id: row.get(0)?,
-            chunk_set_id: row.get(1)?,
-            ordinal: row.get(2)?,
-            line_start: usize::try_from(row.get::<_, i64>(3)?).unwrap_or(1),
-            heading: row.get(4)?,
-            section_path: row.get(5)?,
-            source_text: row.get(6)?,
-            keys: [row.get(7)?, row.get(8)?, row.get(9)?],
-        })
-    })?;
-    rows.collect()
+    let mut rows = stmt.query(params![query.fts_expression(), sets])?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next()? {
+        let Some(doc) = docs.get(row.get_ref(1)?.as_str()?) else {
+            continue;
+        };
+        let codes = row.get_ref(5)?.as_str()?;
+        let counts = terms.count([row.get_ref(3)?.as_str()?, row.get_ref(4)?.as_str()?, codes]);
+        found.push(Match {
+            candidate: Candidate {
+                pk: row.get(0)?,
+                doc: *doc,
+                ordinal: row.get(2)?,
+                heading_match: counts.heading_has(query.words.len()),
+            },
+            counts,
+            other_code: other_code(query, codes),
+        });
+    }
+    Ok(found)
+}
+
+struct Match {
+    candidate: Candidate,
+    counts: Counts,
+    other_code: bool,
 }
 
 /// Searches the caller's scope. `base_url` is the Hub's own origin, used
@@ -371,12 +539,18 @@ pub fn search_paused(
             pause();
         }
         // Decide again just before answering.
-        let current = match scope(
-            conn,
-            caller.principal,
-            caller.project_id,
-            caller.channel,
-            caller.now,
+        let current = match timed(
+            req.timer,
+            |t| &t.access,
+            || {
+                scope(
+                    conn,
+                    caller.principal,
+                    caller.project_id,
+                    caller.channel,
+                    caller.now,
+                )
+            },
         )? {
             Ok(scope) => scope,
             Err(error) => return Ok(Err(error)),
@@ -415,7 +589,11 @@ fn run(
         Ok(query) => query,
         Err(error) => return Ok(Err(error)),
     };
-    let scope = match scope(conn, principal, project_id, channel, now)? {
+    let scope = match timed(
+        req.timer,
+        |t| &t.access,
+        || scope(conn, principal, project_id, channel, now),
+    )? {
         Ok(scope) => scope,
         Err(error) => return Ok(Err(error)),
     };
@@ -443,38 +621,47 @@ fn run(
     let sets = scope.chunk_sets_json();
     // Both branches only ever see chunks of the caller's scope: forbidden
     // documents are gone before any top-k.
-    let found = if plan == Plan::Vector {
-        Vec::new()
-    } else {
-        candidates(conn, &query, &sets)?
-    };
-    let keywords = if found.is_empty() {
+    let keywords = if plan == Plan::Vector {
         Keywords::default()
     } else {
         let floor = req.min_coverage.filter(|_| req.eval_modes);
-        rank(
-            &scope,
-            &query,
-            &stats(conn, &sets)?,
-            &found,
-            floor.unwrap_or(MIN_COVERAGE),
-        )
+        timed(
+            req.timer,
+            |t| &t.keyword,
+            || -> rusqlite::Result<_> {
+                let terms = Terms::new(&query.words, &query.codes);
+                let found = matches(conn, &scope, &query, &terms, &sets)?;
+                if found.is_empty() {
+                    return Ok(Keywords::default());
+                }
+                Ok(rank(
+                    &scope,
+                    &query,
+                    &terms,
+                    &stats(conn, &sets)?,
+                    &found,
+                    floor.unwrap_or(MIN_COVERAGE),
+                ))
+            },
+        )?
     };
     let near = match query_vector {
-        Some(vector) => vector_candidates(conn, &scope, &query, &sets, &vector)?,
+        Some(vector) => timed(
+            req.timer,
+            |t| &t.vector,
+            || vector_candidates(conn, &scope, &query, &vector, req.vector_cache),
+        )?,
         None => Vec::new(),
     };
     // Best first, so what is over the floor is a prefix.
     let floor = query_vector.map_or(0.0, |v| f64::from(v.min_similarity));
     let near_enough = &near[..near.partition_point(|(similarity, _)| *similarity >= floor)];
+    let mut texts = Texts::new(conn);
     let ranked = match plan {
         Plan::Keyword => keywords.evidence().to_vec(),
-        Plan::Vector => near_enough
-            .iter()
-            .map(|(_, c)| (c, heading_match(&query, c)))
-            .collect(),
+        Plan::Vector => near_enough.iter().map(|(_, c)| *c).collect(),
         Plan::Hybrid => {
-            let by_rank = || fuse(&scope, &query, keywords.evidence(), near_enough);
+            let by_rank = || fuse(&scope, keywords.evidence(), near_enough);
             match req.reranking {
                 Reranking::Off => by_rank(),
                 Reranking::Unavailable(why) => {
@@ -482,14 +669,20 @@ fn run(
                     by_rank()
                 }
                 Reranking::Ready(by) => {
-                    let mut all = distinct(fuse(&scope, &query, &keywords.ranked, &near));
-                    all.truncate(RERANK_CANDIDATES);
+                    let fused = fuse(&scope, &keywords.ranked, &near);
+                    let mut distinct = Distinct::new(&fused);
+                    let mut all = Vec::with_capacity(RERANK_CANDIDATES);
+                    while all.len() < RERANK_CANDIDATES
+                        && let Some(one) = distinct.next(&mut texts)?
+                    {
+                        all.push(one);
+                    }
                     let asked = all.len();
                     let scores = scores(req.query, &all, &by);
                     if scores.as_ref().is_ok_and(|s| s.len() < asked) {
                         response.warnings.push(RERANK_PARTIAL);
                     }
-                    match scores.map(|scores| rerank(&scope, all, &scores, &by)) {
+                    match scores.map(|scores| rerank(&scope, &all, &scores, &by)) {
                         // Typed without diacritics, a question scores low
                         // even against its own answer: a refusal says
                         // nothing there, the two branches decide.
@@ -507,33 +700,29 @@ fn run(
             }
         }
     };
-    let ranked = distinct(ranked);
     if ranked.is_empty() {
         return Ok(Ok(response));
     }
-    let (picks, truncated) = select(conn, &scope, &ranked, k)?;
+    let (picks, truncated) = select(&mut texts, &scope, &ranked, k)?;
     response.hits = picks
         .into_iter()
         .filter_map(|pick| {
-            let doc = scope.doc_by_set(&pick.candidate.chunk_set_id)?;
-            let quote = excerpt(
-                &pick.candidate.source_text,
-                pick.candidate.line_start,
-                &query,
-            );
+            let doc = scope.docs.get(pick.candidate.doc)?;
+            let text = pick.text;
+            let quote = excerpt(&text.source_text, text.line_start, &query);
             Some(Hit {
                 doc_id: doc.document_id.clone(),
                 revision: doc.revision_id.clone(),
-                chunk_id: pick.candidate.chunk_id.clone(),
+                chunk_id: text.chunk_id.clone(),
                 path: doc.path.clone(),
                 git: doc.git.clone(),
-                heading: short_heading(&pick.candidate.heading),
-                section_path: short_section(&pick.candidate.section_path),
+                heading: short_heading(&text.heading),
+                section_path: short_section(&text.section_path),
                 line_start: quote.line_start,
                 line_end: quote.line_end,
                 partial: quote.partial,
                 excerpt: quote.text,
-                heading_match: pick.heading_match,
+                heading_match: pick.candidate.heading_match,
                 source_url: source_url(
                     base_url,
                     project_id,
@@ -568,28 +757,10 @@ fn run(
     Ok(Ok(response))
 }
 
-/// Leaves out a chunk that repeats a better ranked one: the same text in
-/// the same section of the same document version. The same text under
-/// another heading, or in another document, says something of its own (or
-/// confirms the first) and stays.
-fn distinct(ranked: Vec<(&Candidate, bool)>) -> Vec<(&Candidate, bool)> {
-    let mut seen = HashSet::new();
-    ranked
-        .into_iter()
-        .filter(|(c, _)| {
-            seen.insert((
-                c.chunk_set_id.as_str(),
-                c.section_path.as_str(),
-                c.source_text.as_str(),
-            ))
-        })
-        .collect()
-}
-
 /// A chunk chosen for the answer, with why it came along.
 struct Pick {
     candidate: Candidate,
-    heading_match: bool,
+    text: Rc<Text>,
     relation: Option<&'static str>,
     related: Option<String>,
 }
@@ -598,43 +769,39 @@ struct Pick {
 /// candidate, else its first chunk (an exception need not match the
 /// query to be required).
 fn best_chunk(
-    conn: &Connection,
+    texts: &mut Texts<'_>,
     scope: &Scope,
-    ranked: &[(&Candidate, bool)],
+    ranked: &[Candidate],
     document_id: &str,
-) -> rusqlite::Result<Option<(Candidate, bool)>> {
-    let Some(doc) = scope.docs.iter().find(|d| d.document_id == document_id) else {
+) -> rusqlite::Result<Option<(Candidate, Rc<Text>)>> {
+    let Some(doc) = scope.docs.iter().position(|d| d.document_id == document_id) else {
         return Ok(None);
     };
-    if let Some((candidate, heading_match)) = ranked
-        .iter()
-        .find(|(c, _)| c.chunk_set_id == doc.chunk_set_id)
-    {
-        return Ok(Some(((*candidate).clone(), *heading_match)));
-    }
-    conn.query_row(
-        "SELECT c.id, c.chunk_set_id, c.ordinal, c.line_start, c.heading, c.section_path,
-                c.source_text, f.heading, f.body, f.codes
-         FROM chunks c JOIN chunks_fts f ON f.rowid = c.pk
-         WHERE c.chunk_set_id = ?1 ORDER BY c.ordinal LIMIT 1",
-        [&doc.chunk_set_id],
-        |row| {
-            Ok((
-                Candidate {
-                    chunk_id: row.get(0)?,
-                    chunk_set_id: row.get(1)?,
-                    ordinal: row.get(2)?,
-                    line_start: usize::try_from(row.get::<_, i64>(3)?).unwrap_or(1),
-                    heading: row.get(4)?,
-                    section_path: row.get(5)?,
-                    source_text: row.get(6)?,
-                    keys: [row.get(7)?, row.get(8)?, row.get(9)?],
-                },
-                false,
-            ))
-        },
-    )
-    .optional()
+    let candidate = match ranked.iter().find(|c| c.doc == doc) {
+        Some(candidate) => *candidate,
+        None => {
+            let first = texts
+                .conn
+                .query_row(
+                    "SELECT pk, ordinal FROM chunks WHERE chunk_set_id = ?1 ORDER BY ordinal LIMIT 1",
+                    [&scope.docs[doc].chunk_set_id],
+                    |row| {
+                        Ok(Candidate {
+                            pk: row.get(0)?,
+                            doc,
+                            ordinal: row.get(1)?,
+                            heading_match: false,
+                        })
+                    },
+                )
+                .optional()?;
+            let Some(first) = first else {
+                return Ok(None);
+            };
+            first
+        }
+    };
+    Ok(texts.first(&[candidate])?.map(|text| (candidate, text)))
 }
 
 /// Takes ranked chunks in order, each with its group (required exceptions
@@ -642,24 +809,21 @@ fn best_chunk(
 /// Stops at the first group that does not fit in `k` (`truncated`): an
 /// exception is never cut to keep its rule.
 fn select(
-    conn: &Connection,
+    texts: &mut Texts<'_>,
     scope: &Scope,
-    ranked: &[(&Candidate, bool)],
+    ranked: &[Candidate],
     k: usize,
 ) -> rusqlite::Result<(Vec<Pick>, bool)> {
     let mut picks: Vec<Pick> = Vec::new();
     let mut docs_in: Vec<String> = Vec::new();
-    for (candidate, heading_match) in ranked {
-        if picks.len() >= k {
-            break;
-        }
-        if picks
-            .iter()
-            .any(|p| p.candidate.chunk_id == candidate.chunk_id)
-        {
+    let mut distinct = Distinct::new(ranked);
+    while picks.len() < k
+        && let Some((candidate, text)) = distinct.next(texts)?
+    {
+        if picks.iter().any(|p| p.candidate.pk == candidate.pk) {
             continue;
         }
-        let Some(doc) = scope.doc_by_set(&candidate.chunk_set_id) else {
+        let Some(doc) = scope.docs.get(candidate.doc) else {
             continue;
         };
         let lead = doc.document_id.clone();
@@ -679,10 +843,10 @@ fn select(
         }
         let mut members = Vec::new();
         for (other, relation) in group {
-            match best_chunk(conn, scope, ranked, &other)? {
-                Some((chunk, matched)) => members.push(Pick {
-                    candidate: chunk,
-                    heading_match: matched,
+            match best_chunk(texts, scope, ranked, &other)? {
+                Some((candidate, text)) => members.push(Pick {
+                    candidate,
+                    text,
                     relation: Some(relation),
                     related: Some(lead.clone()),
                 }),
@@ -695,14 +859,14 @@ fn select(
             return Ok((picks, true));
         }
         picks.push(Pick {
-            candidate: (*candidate).clone(),
-            heading_match: *heading_match,
+            candidate,
+            text,
             relation: None,
             related: None,
         });
         docs_in.push(lead);
         for member in members {
-            if let Some(doc) = scope.doc_by_set(&member.candidate.chunk_set_id) {
+            if let Some(doc) = scope.docs.get(member.candidate.doc) {
                 docs_in.push(doc.document_id.clone());
             }
             picks.push(member);
@@ -711,18 +875,18 @@ fn select(
     Ok((picks, false))
 }
 
-/// The keyword branch: candidates best first, each with whether a heading
-/// matched, and whether any of them is evidence.
+/// The keyword branch: candidates best first, and whether any of them is
+/// evidence.
 #[derive(Default)]
-struct Keywords<'a> {
-    ranked: Vec<(&'a Candidate, bool)>,
+struct Keywords {
+    ranked: Vec<Candidate>,
     is_evidence: bool,
 }
 
-impl<'a> Keywords<'a> {
+impl Keywords {
     /// The candidates when one of them is evidence, else none: the choice
     /// is made for the question, not for each chunk.
-    fn evidence(&self) -> &[(&'a Candidate, bool)] {
+    fn evidence(&self) -> &[Candidate] {
         if self.is_evidence { &self.ranked } else { &[] }
     }
 }
@@ -733,117 +897,70 @@ impl<'a> Keywords<'a> {
 /// Chunks about other codes only ([`other_code`]) are left out. One chunk
 /// is evidence when it has a code asked for or covers `min_coverage` of the
 /// query's words.
-fn rank<'a>(
+fn rank(
     scope: &Scope,
     query: &Query,
+    terms: &Terms,
     stats: &Stats,
-    found: &'a [Candidate],
+    found: &[Match],
     min_coverage: f64,
-) -> Keywords<'a> {
-    let mut terms: Vec<(String, [bool; 3])> = query
-        .words
-        .iter()
-        .map(|word| (word.clone(), [true, true, false]))
-        .collect();
-    terms.extend(
-        query
-            .codes
-            .iter()
-            .map(|code| (code.clone(), [false, false, true])),
-    );
-    let fields: Vec<Fields<'_>> = found
-        .iter()
-        .map(|c| Fields {
-            tokens: [
-                c.keys[0].split_whitespace().collect(),
-                c.keys[1].split_whitespace().collect(),
-                c.keys[2].split_whitespace().collect(),
-            ],
-        })
-        .collect();
-    let df: Vec<f64> = terms
-        .iter()
-        .map(|(term, mask)| {
-            fields
-                .iter()
-                .filter(|f| (0..3).any(|i| mask[i] && f.tokens[i].contains(&term.as_str())))
-                .count() as f64
-        })
+) -> Keywords {
+    let df: Vec<f64> = (0..terms.len())
+        .map(|i| found.iter().filter(|m| m.counts.has(terms, i)).count() as f64)
         .collect();
     let chunks = stats.chunks.max(MIN_RARITY_CHUNKS);
     let rarity: Vec<f64> = df.iter().map(|n| idf(chunks, *n)).collect();
-    let all_words: f64 = rarity.iter().take(query.words.len()).sum();
-    let is_evidence = |f: &Fields<'_>| {
-        let covered: f64 = query
-            .words
+    // The terms are the query's words, then its codes.
+    let words = query.words.len();
+    let all_words: f64 = rarity.iter().take(words).sum();
+    let is_evidence = |m: &Match| {
+        let covered: f64 = rarity
             .iter()
-            .zip(&rarity)
-            .filter(|(word, _)| (0..2).any(|i| f.tokens[i].contains(&word.as_str())))
+            .take(words)
+            .enumerate()
+            .filter(|(i, _)| m.counts.has(terms, *i))
             .map(|(_, weight)| weight)
             .sum();
-        covered >= min_coverage * all_words
-            || query
-                .codes
-                .iter()
-                .any(|c| f.tokens[2].contains(&c.as_str()))
+        covered >= min_coverage * all_words || (words..terms.len()).any(|i| m.counts.has(terms, i))
     };
-    let about: Vec<(&Candidate, &Fields<'_>)> = found
-        .iter()
-        .zip(&fields)
-        .filter(|(candidate, _)| !other_code(query, candidate))
+    let about = || found.iter().filter(|m| !m.other_code);
+    let is_evidence = about().any(is_evidence);
+    let mut scored: Vec<(f64, Candidate)> = about()
+        .map(|m| (score(stats, &m.counts, terms, &df), m.candidate))
         .collect();
-    let is_evidence = about.iter().any(|(_, f)| is_evidence(f));
-    let mut scored: Vec<(f64, &str, i64, &Candidate, bool)> = about
-        .into_iter()
-        .filter_map(|(candidate, f)| {
-            let path = scope.doc_by_set(&candidate.chunk_set_id)?.path.as_str();
-            Some((
-                score(stats, f, &terms, &df),
-                path,
-                candidate.ordinal,
-                candidate,
-                heading_match(query, candidate),
-            ))
-        })
-        .collect();
-    best_first(&mut scored);
+    best_first(scope, &mut scored);
     Keywords {
-        ranked: scored.into_iter().map(|(_, _, _, c, h)| (c, h)).collect(),
+        ranked: scored.into_iter().map(|(_, c)| c).collect(),
         is_evidence,
     }
 }
 
 /// Highest score first; equal scores by path, then chunk order, so the
 /// same scope and query always give the same order.
-fn best_first(scored: &mut [(f64, &str, i64, &Candidate, bool)]) {
-    scored.sort_by(|a, b| {
-        b.0.total_cmp(&a.0)
-            .then_with(|| a.1.cmp(b.1))
-            .then_with(|| a.2.cmp(&b.2))
-            .then(Ordering::Equal)
+fn best_first(scope: &Scope, scored: &mut [(f64, Candidate)]) {
+    scored.sort_by(|(a_score, a), (b_score, b)| {
+        b_score
+            .total_cmp(a_score)
+            .then_with(|| scope.docs[a.doc].path.cmp(&scope.docs[b.doc].path))
+            .then_with(|| a.ordinal.cmp(&b.ordinal))
     });
 }
 
-/// Whether the query names an item by its code and the chunk names other
-/// items only: `PAY-4090` is no answer to `PAY-409`, however close the
-/// rest reads. Times and amounts name nothing ([`names_item`]).
-fn other_code(query: &Query, candidate: &Candidate) -> bool {
-    let codes: Vec<&str> = candidate.keys[2].split_whitespace().collect();
+/// Whether the query names an item by its code and the chunk, by its
+/// `codes`, names other items only: `PAY-4090` is no answer to `PAY-409`,
+/// however close the rest reads. Times and amounts name nothing
+/// ([`names_item`]).
+fn other_code(query: &Query, codes: &str) -> bool {
+    let codes = || codes.split_ascii_whitespace();
     query.codes.iter().any(|c| names_item(c))
-        && codes.iter().any(|c| names_item(c))
-        && !query.codes.iter().any(|c| codes.contains(&c.as_str()))
+        && codes().any(names_item)
+        && !codes().any(|c| query.codes.iter().any(|asked| asked == c))
 }
 
 /// Whether a letter of the question is outside plain ASCII, as Vietnamese
 /// typed with its diacritics has.
 fn has_marks(question: &str) -> bool {
     question.chars().any(|c| c.is_alphabetic() && !c.is_ascii())
-}
-
-/// Whether a query word is in the chunk's headings or path.
-fn heading_match(query: &Query, candidate: &Candidate) -> bool {
-    let heading: Vec<&str> = candidate.keys[0].split_whitespace().collect();
-    query.words.iter().any(|w| heading.contains(&w.as_str()))
 }
 
 /// Exact cosine (dot product of unit vectors) of the query with every
@@ -854,118 +971,118 @@ fn vector_candidates(
     conn: &Connection,
     scope: &Scope,
     query: &Query,
-    sets: &str,
     vector: &QueryVector<'_>,
+    cache: Option<&VectorCache>,
 ) -> rusqlite::Result<Vec<(f64, Candidate)>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT c.id, c.chunk_set_id, c.ordinal, c.line_start, c.heading, c.section_path,
-                c.source_text, f.heading, f.body, f.codes, e.vector
-         FROM chunks c
-         JOIN chunk_embeddings ce ON ce.chunk_pk = c.pk AND ce.model_id = ?2
-              AND ce.project_id = ?3
-         JOIN embeddings e ON e.project_id = ce.project_id AND e.model_id = ce.model_id
-              AND e.input_key = ce.input_key
-         JOIN chunks_fts f ON f.rowid = c.pk
-         WHERE c.chunk_set_id IN (SELECT value FROM json_each(?1))",
+    let asked = asked_codes(conn, scope, query)?;
+    let mut all: Vec<(f64, usize, i64)> = Vec::new();
+    let mut doc = 0;
+    each_set(
+        conn,
+        cache,
+        scope.docs.iter().map(|d| d.chunk_set_id.as_str()),
+        vector.model_id,
+        vector.values.len(),
+        |set| {
+            for (chunk, similarity) in set.similarities(vector.values) {
+                let other_code = chunk.names_items
+                    && asked
+                        .as_ref()
+                        .is_some_and(|asked| !asked.contains(&(doc, chunk.ordinal)));
+                if !other_code {
+                    all.push((similarity, doc, chunk.ordinal));
+                }
+            }
+            doc += 1;
+        },
     )?;
-    let rows = stmt.query_map(params![sets, vector.model_id, scope.project_id], |row| {
-        Ok((
-            Candidate {
-                chunk_id: row.get(0)?,
-                chunk_set_id: row.get(1)?,
-                ordinal: row.get(2)?,
-                line_start: usize::try_from(row.get::<_, i64>(3)?).unwrap_or(1),
-                heading: row.get(4)?,
-                section_path: row.get(5)?,
-                source_text: row.get(6)?,
-                keys: [row.get(7)?, row.get(8)?, row.get(9)?],
-            },
-            row.get::<_, Vec<u8>>(10)?,
-        ))
-    })?;
-    let mut near: Vec<(f64, Candidate)> = Vec::new();
-    for row in rows {
-        let (candidate, bytes) = row?;
-        // A vector of other dimensions is not of this model: never used.
-        let Some(similarity) = cosine(vector.values, &bytes) else {
+    all.sort_unstable_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| scope.docs[a.1].path.cmp(&scope.docs[b.1].path))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    let words = Terms::new(&query.words, &[]);
+    let mut headings = conn.prepare_cached(
+        "SELECT c.pk, f.heading FROM chunks c JOIN chunks_fts f ON f.rowid = c.pk
+         WHERE c.chunk_set_id = ?1 AND c.ordinal = ?2",
+    )?;
+    let mut near = Vec::with_capacity(BRANCH_CANDIDATES);
+    for (similarity, doc, ordinal) in all.into_iter().take(BRANCH_CANDIDATES) {
+        let mut rows = headings.query(params![scope.docs[doc].chunk_set_id, ordinal])?;
+        // Gone since: the snapshot has moved, and the check before
+        // answering will say so.
+        let Some(row) = rows.next()? else {
             continue;
         };
-        if other_code(query, &candidate) {
-            continue;
-        }
-        near.push((similarity, candidate));
+        let heading = words.count([row.get_ref(1)?.as_str()?, "", ""]);
+        near.push((
+            similarity,
+            Candidate {
+                pk: row.get(0)?,
+                doc,
+                ordinal,
+                heading_match: heading.heading_has(words.len()),
+            },
+        ));
     }
-    let mut scored: Vec<(f64, &str, i64, &Candidate, bool)> = near
-        .iter()
-        .filter_map(|(similarity, c)| {
-            let path = scope.doc_by_set(&c.chunk_set_id)?.path.as_str();
-            Some((*similarity, path, c.ordinal, c, false))
-        })
-        .collect();
-    best_first(&mut scored);
-    Ok(scored
-        .into_iter()
-        .take(BRANCH_CANDIDATES)
-        .map(|(similarity, _, _, c, _)| (similarity, c.clone()))
-        .collect())
+    Ok(near)
 }
 
-/// Dot product of `query` with a stored little-endian f32 vector, or
-/// `None` if the stored vector has other dimensions or is not finite.
-fn cosine(query: &[f32], stored: &[u8]) -> Option<f64> {
-    if stored.len() != query.len() * 4 {
-        return None;
+/// The chunks, by document and place, that have a code asked for; `None`
+/// when the query names no item, so that no chunk is left out for its codes
+/// ([`other_code`]).
+fn asked_codes(
+    conn: &Connection,
+    scope: &Scope,
+    query: &Query,
+) -> rusqlite::Result<Option<HashSet<(usize, i64)>>> {
+    if !query.codes.iter().any(|c| names_item(c)) {
+        return Ok(None);
     }
-    let mut sum = 0.0f64;
-    for (q, bytes) in query.iter().zip(stored.as_chunks::<4>().0) {
-        let x = f32::from_le_bytes(*bytes);
-        if !x.is_finite() {
-            return None;
+    let codes = Query {
+        words: Vec::new(),
+        codes: query.codes.clone(),
+    };
+    let docs = docs_by_set(scope);
+    let mut stmt = conn.prepare_cached(
+        "SELECT c.chunk_set_id, c.ordinal
+         FROM chunks_fts JOIN chunks c ON c.pk = chunks_fts.rowid
+         WHERE chunks_fts MATCH ?1",
+    )?;
+    let mut rows = stmt.query([codes.fts_expression()])?;
+    let mut asked = HashSet::new();
+    while let Some(row) = rows.next()? {
+        if let Some(doc) = docs.get(row.get_ref(0)?.as_str()?) {
+            asked.insert((*doc, row.get(1)?));
         }
-        sum += f64::from(*q) * f64::from(x);
     }
-    Some(sum)
+    Ok(Some(asked))
 }
 
 /// Reciprocal rank fusion of the two branches, each cut to
 /// [`BRANCH_CANDIDATES`]: a chunk scores `1 / (60 + rank)` in each list it
 /// is in (rank from 1), summed; one chunk appears once. Only the order is
 /// used: the sums are not probabilities and never leave the Hub.
-fn fuse<'a>(
-    scope: &Scope,
-    query: &Query,
-    keyword: &[(&'a Candidate, bool)],
-    near: &'a [(f64, Candidate)],
-) -> Vec<(&'a Candidate, bool)> {
-    let mut fused: Vec<(f64, &'a Candidate, bool)> = Vec::new();
-    let mut add = |rank: usize, candidate: &'a Candidate, matched: bool| {
+fn fuse(scope: &Scope, keyword: &[Candidate], near: &[(f64, Candidate)]) -> Vec<Candidate> {
+    let mut fused: Vec<(f64, Candidate)> = Vec::new();
+    let mut add = |rank: usize, candidate: &Candidate| {
         let share = 1.0 / (RRF_K + (rank + 1) as f64);
-        match fused
-            .iter_mut()
-            .find(|(_, c, _)| c.chunk_id == candidate.chunk_id)
-        {
-            Some(entry) => {
-                entry.0 += share;
-                entry.2 |= matched;
+        match fused.iter_mut().find(|(_, c)| c.pk == candidate.pk) {
+            Some((score, entry)) => {
+                *score += share;
+                entry.heading_match |= candidate.heading_match;
             }
-            None => fused.push((share, candidate, matched)),
+            None => fused.push((share, *candidate)),
         }
     };
-    for (rank, (candidate, matched)) in keyword.iter().take(BRANCH_CANDIDATES).enumerate() {
-        add(rank, candidate, *matched);
+    for (rank, candidate) in keyword.iter().take(BRANCH_CANDIDATES).enumerate() {
+        add(rank, candidate);
     }
     for (rank, (_, candidate)) in near.iter().take(BRANCH_CANDIDATES).enumerate() {
-        add(rank, candidate, heading_match(query, candidate));
+        add(rank, candidate);
     }
-    let mut scored: Vec<(f64, &str, i64, &Candidate, bool)> = fused
-        .into_iter()
-        .filter_map(|(score, c, matched)| {
-            let path = scope.doc_by_set(&c.chunk_set_id)?.path.as_str();
-            Some((score, path, c.ordinal, c, matched))
-        })
-        .collect();
-    best_first(&mut scored);
-    scored.into_iter().map(|(_, _, _, c, h)| (c, h)).collect()
+    best_first(scope, &mut fused);
+    fused.into_iter().map(|(_, c)| c).collect()
 }
 
 /// The reranker's scores of heading and text (not the path) of the
@@ -973,7 +1090,7 @@ fn fuse<'a>(
 /// Otherwise the warning to give.
 fn scores(
     question: &str,
-    candidates: &[(&Candidate, bool)],
+    candidates: &[(Candidate, Rc<Text>)],
     by: &Rerank<'_>,
 ) -> Result<Vec<f32>, &'static str> {
     if candidates.is_empty() {
@@ -981,7 +1098,7 @@ fn scores(
     }
     let passages: Vec<String> = candidates
         .iter()
-        .map(|(c, _)| format!("{}\n\n{}", c.section_path, c.source_text))
+        .map(|(_, text)| format!("{}\n\n{}", text.section_path, text.source_text))
         .collect();
     let scores = (by.scores)(question, passages)?;
     let enough = candidates.len().min(RERANK_ENOUGH)..=candidates.len();
@@ -993,26 +1110,26 @@ fn scores(
 
 /// The scored candidates, best first; empty when the best is under
 /// `by.min_best`. One without a score is left out.
-fn rerank<'a>(
+fn rerank(
     scope: &Scope,
-    fused: Vec<(&'a Candidate, bool)>,
+    candidates: &[(Candidate, Rc<Text>)],
     scores: &[f32],
     by: &Rerank<'_>,
-) -> Vec<(&'a Candidate, bool)> {
-    let mut scored: Vec<(f64, &str, i64, &Candidate, bool)> = fused
-        .into_iter()
+) -> Vec<Candidate> {
+    let mut scored: Vec<(f64, Candidate)> = candidates
+        .iter()
         .zip(scores)
-        .filter_map(|((c, matched), score)| {
-            let path = scope.doc_by_set(&c.chunk_set_id)?.path.as_str();
-            Some((f64::from(*score), path, c.ordinal, c, matched))
-        })
+        .map(|((candidate, _), score)| (f64::from(*score), *candidate))
         .collect();
-    best_first(&mut scored);
-    if scored.first().is_none_or(|s| s.0 < f64::from(by.min_best)) {
+    best_first(scope, &mut scored);
+    if scored
+        .first()
+        .is_none_or(|(best, _)| *best < f64::from(by.min_best))
+    {
         return Vec::new();
     }
-    scored.retain(|s| s.0 >= f64::from(by.min_each));
-    scored.into_iter().map(|(_, _, _, c, h)| (c, h)).collect()
+    scored.retain(|(score, _)| *score >= f64::from(by.min_each));
+    scored.into_iter().map(|(_, c)| c).collect()
 }
 
 /// Hub URL of the exact revision source, with the lines as a fragment.

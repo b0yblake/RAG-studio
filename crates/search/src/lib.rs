@@ -25,6 +25,7 @@ pub mod query;
 pub mod rank;
 pub mod scope;
 pub mod service;
+pub mod vectors;
 pub mod wire;
 
 use rag_auth::AuthError;
@@ -33,6 +34,7 @@ use rag_store::rusqlite;
 pub use cursor::CursorKey;
 pub use evidence::Caller;
 pub use scope::{Channel, Scope, VisibleDoc};
+pub use vectors::VectorCache;
 
 /// Default and largest number of hits (PLAN 4.3).
 pub const DEFAULT_K: usize = 3;

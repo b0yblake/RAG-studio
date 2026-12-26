@@ -552,6 +552,8 @@ fn evaluation_run() {
                         vectors,
                         eval_modes: true,
                         min_coverage: Some(min_coverage),
+                        vector_cache: None,
+                        timer: None,
                         reranking,
                     },
                     BASE,

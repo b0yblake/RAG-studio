@@ -26,7 +26,7 @@ use rag_search::service::{
     SearchResponse, Vectors, search,
 };
 use rag_search::wire::SearchReply;
-use rag_search::{Caller, Channel, SearchError};
+use rag_search::{Caller, Channel, SearchError, VectorCache};
 use rag_store::rusqlite::{TransactionState, params};
 
 const BASE: &str = "https://hub.lab.test:8443";
@@ -241,7 +241,9 @@ impl World {
                     vectors,
                     eval_modes,
                     min_coverage: None,
+                    vector_cache: None,
                     reranking: Reranking::Off,
+                    timer: None,
                 },
                 BASE,
                 NOW,
@@ -875,4 +877,128 @@ fn a_document_out_of_scope_does_not_count_as_missing_a_vector() {
         .expect("admin");
     assert_eq!(admin.mode_used, "keyword");
     assert_eq!(admin.warnings, ["embedding_pending"]);
+}
+
+/// The Hub keeps vectors in memory between searches (L13-T02). What is
+/// found, and for whom, has to be what the database alone would give.
+#[test]
+fn vectors_kept_in_memory_change_no_answer_and_no_right() {
+    let w = World::standard();
+    let cache = VectorCache::new(1 << 20);
+    let find = |who: &Principal, query: &str, vector: &[f32], cache: Option<&VectorCache>| {
+        w.lab
+            .read(|conn| {
+                search(
+                    conn,
+                    who,
+                    &w.p1,
+                    Channel::Internal,
+                    &SearchRequest {
+                        query,
+                        k: Some(10),
+                        vectors: ready(vector, FLOOR),
+                        vector_cache: cache,
+                        ..SearchRequest::default()
+                    },
+                    BASE,
+                    NOW,
+                )
+            })
+            .expect("search")
+    };
+    let reply = |found: &SearchResponse| {
+        serde_json::to_string(&SearchReply::from(found.clone())).expect("reply")
+    };
+    let same = |who: &Principal, query: &str, vector: &[f32]| {
+        let kept = find(who, query, vector, Some(&cache));
+        let read = find(who, query, vector, None);
+        assert_eq!(reply(&kept), reply(&read), "{query}");
+        kept
+    };
+
+    // A reader's search keeps only what the reader may read.
+    same(&w.reader, "money back rules", &axis(0));
+    let readable = cache.bytes();
+    assert!(readable > 0);
+    // The restricted set enters with a search of the admin, and is still
+    // not there for the reader afterwards.
+    let admin = same(&w.admin, "money back rules", &axis(0));
+    assert_eq!(paths(&admin), ["guide/refund.md", "secret/refund-vip.md"]);
+    assert!(cache.bytes() > readable);
+    let full = cache.bytes();
+    let reader = same(&w.reader, "money back rules", &axis(0));
+    assert_eq!(paths(&reader), ["guide/refund.md"]);
+    for (query, vector) in [
+        ("PAY-409", axis(2)),
+        ("PAY-9999", axis(2)),
+        ("backups", axis(4)),
+        ("thời hạn hoàn tiền", axis(0)),
+        ("nothing like it", axis(5)),
+    ] {
+        same(&w.reader, query, &vector);
+        same(&w.admin, query, &vector);
+    }
+    assert_eq!(cache.bytes(), full, "read once, kept once");
+
+    // A new document waits for its vectors: keywords and a warning (LAN08),
+    // as without the memory, although all the other vectors are in it.
+    w.publish(
+        &w.editor.clone(),
+        "guide/close.md",
+        "# Gần đúng\n\n## Mục\nGần đúng với câu hỏi.\n",
+        false,
+    );
+    let waiting = same(&w.reader, "money back rules", &axis(0));
+    assert_eq!((waiting.mode_used, waiting.hits.len()), ("keyword", 0));
+    assert_eq!(waiting.warnings.len(), 1, "{:?}", waiting.warnings);
+    assert_eq!(cache.bytes(), full);
+    w.embed();
+    let now = same(&w.reader, "money back rules", &axis(0));
+    assert_eq!(paths(&now), ["guide/refund.md", "guide/close.md"]);
+    assert!(cache.bytes() > full);
+
+    // A set that is cleaned up and made again has other rows for the same
+    // text: what is in memory is for places in the set, not for rows.
+    let project = w.p1.clone();
+    let (before, after) = w.lab.write(move |tx| {
+        let set: String = tx.query_row(
+            "SELECT e.chunk_set_id FROM snapshot_entries e
+             JOIN projects p ON p.active_snapshot_id = e.snapshot_id
+             JOIN documents d ON d.id = e.document_id
+             WHERE p.id = ?1 AND d.path = 'guide/refund.md'",
+            [&project],
+            |row| row.get(0),
+        )?;
+        let first = |tx: &rag_store::rusqlite::Transaction<'_>| {
+            tx.query_row(
+                "SELECT min(pk) FROM chunks WHERE chunk_set_id = ?1",
+                [&set],
+                |row| row.get::<_, i64>(0),
+            )
+        };
+        let before = first(tx)?;
+        tx.execute_batch("PRAGMA defer_foreign_keys = ON")?;
+        tx.execute(
+            "UPDATE chunks SET pk = pk + 100000 WHERE chunk_set_id = ?1",
+            [&set],
+        )?;
+        tx.execute(
+            "UPDATE chunk_embeddings SET chunk_pk = chunk_pk + 100000
+             WHERE chunk_pk + 100000 IN (SELECT pk FROM chunks WHERE chunk_set_id = ?1)",
+            [&set],
+        )?;
+        tx.execute(
+            "UPDATE chunks_fts SET rowid = rowid + 100000
+             WHERE rowid + 100000 IN (SELECT pk FROM chunks WHERE chunk_set_id = ?1)",
+            [&set],
+        )?;
+        Ok((before, first(tx)?))
+    });
+    assert_eq!(after, before + 100_000);
+    let again = same(&w.reader, "money back rules", &axis(0));
+    assert_eq!(paths(&again), ["guide/refund.md", "guide/close.md"]);
+    assert_eq!(
+        excerpts(&again)[0],
+        "Khách nhận lại tiền trong 7 ngày làm việc."
+    );
 }

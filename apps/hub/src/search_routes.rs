@@ -196,6 +196,8 @@ pub(crate) async fn search(
                     vectors: embedded.vectors(),
                     eval_modes: false,
                     min_coverage: None,
+                    vector_cache: None,
+                    timer: None,
                     reranking: match &slot {
                         RerankSlot::Off => Reranking::Off,
                         RerankSlot::Loading { .. } | RerankSlot::Failed { .. } => {
