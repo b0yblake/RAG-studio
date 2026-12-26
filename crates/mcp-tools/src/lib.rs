@@ -1,8 +1,10 @@
 //! The three read-only MCP tools of RAG Studio (PLAN 4.3, L06-T02) without
 //! any transport: their arguments (unknown fields refused), the checks made
 //! before the Hub is asked, the REST request each one becomes, the 64 KiB
-//! reply budget and the typed errors (K04). `rag-mcp` adds stdio (rmcp) and
-//! the device binding; this crate has no network, no database and no model.
+//! reply budget and the typed errors (K04), and the rmcp server that offers
+//! them ([`server`]). `rag-mcp` adds stdio and the device binding,
+//! `rag-mcp-http` adds HTTPS and OAuth (L09); both serve this one contract.
+//! This crate has no network, no database and no model.
 //!
 //! The project is never an argument: it comes from the binding. A reply the
 //! Hub gives for another project is discarded, never passed on.
@@ -10,6 +12,8 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+pub mod server;
 
 pub const STATUS_TOOL: &str = "index_status";
 pub const SEARCH_TOOL: &str = "search_knowledge";
@@ -221,6 +225,9 @@ fn next_step(code: &str) -> &'static str {
         "credential_revoked" | "credential_expired" | "invalid_credential" | "token_expired"
         | "credential_missing" => {
             "This machine's connection to the Hub no longer works: tell the person to pair it again (rag-bridge pair). Do not answer from memory."
+        }
+        "client_not_allowed" => {
+            "RAG Studio no longer lets this client read this project: tell the person to allow it again on the Connections page. Do not answer from memory."
         }
         "tls_failed" => {
             "The Hub's certificate is not trusted by this machine: tell the person to ask the administrator. Nothing was searched; never bypass TLS."

@@ -22,19 +22,14 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rag_bridge::hub::{self, Failure, Session};
 use rag_bridge::store::{self, BindingRecord, Home, valid_binding_id};
-use rag_mcp_tools::{self as tools, ChunkArgs, Origin, SearchArgs, StatusArgs, ToolError};
-use rmcp::handler::server::common::schema_for_input;
-use rmcp::handler::server::router::tool::ToolRouter;
-use rmcp::model::{
-    CallToolResult, ContentBlock, Implementation, JsonObject, ServerCapabilities, ServerConfig,
-};
-use rmcp::schemars::JsonSchema;
+use rag_mcp_tools::server::{DEADLINE, Hub, Target, ToolServer};
+use rag_mcp_tools::{self as tools, Origin, Request, ToolError};
 use rmcp::service::RequestContext;
-use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
+use rmcp::{RoleServer, ServiceExt};
 use serde_json::Value;
 
 /// Bad arguments, or the folder is not approved for the binding.
@@ -44,8 +39,6 @@ const EXIT_PAIR_AGAIN: u8 = 4;
 /// The MCP session failed (handshake or transport).
 const EXIT_SESSION: u8 = 1;
 
-/// Longest a tool call waits for the Hub, retries included.
-const DEADLINE: Duration = Duration::from_secs(40);
 /// Debug builds only: a shorter deadline for tests, in milliseconds.
 const TEST_DEADLINE_MS: &str = "RAG_MCP_TEST_DEADLINE_MS";
 const LOG_LINES: usize = 200;
@@ -76,28 +69,20 @@ impl Log {
     }
 }
 
-// --------------------------------------------------------------- server ----
+// ------------------------------------------------------------------ hub ----
 
-/// What a tool call asks for.
-enum Call {
-    Status,
-    Search(SearchArgs),
-    Chunk(ChunkArgs),
-}
-
+/// The Hub reached with this machine's binding, for the shared tool server.
 #[derive(Clone)]
-struct RagMcp {
+struct BoundHub {
     home_dir: PathBuf,
     binding_id: String,
     /// The canonical folder the host started in.
     project_dir: String,
     deadline: Duration,
     log: Arc<Log>,
-    tool_router: ToolRouter<Self>,
 }
 
-#[tool_router(router = tool_router)]
-impl RagMcp {
+impl BoundHub {
     fn new(home_dir: PathBuf, binding_id: String, project_dir: String, deadline: Duration) -> Self {
         Self {
             home_dir,
@@ -107,139 +92,7 @@ impl RagMcp {
             log: Arc::new(Log {
                 lines: AtomicUsize::new(0),
             }),
-            tool_router: Self::tool_router(),
         }
-    }
-
-    // Arguments are read by `tools::parse`, not by rmcp's `Parameters`, so an
-    // unknown field gives the same typed `invalid_argument` JSON as any
-    // other bad argument; the schemas are the same types'.
-
-    #[tool(
-        name = "index_status",
-        description = tools::STATUS_DESCRIPTION,
-        input_schema = input_schema::<StatusArgs>(),
-        annotations(
-            title = "RAG Studio index status",
-            read_only_hint = true,
-            destructive_hint = false,
-            idempotent_hint = true,
-            open_world_hint = false
-        )
-    )]
-    async fn index_status(
-        &self,
-        args: JsonObject,
-        ctx: RequestContext<RoleServer>,
-    ) -> Result<CallToolResult, ErrorData> {
-        let call = tools::parse::<StatusArgs>(args).map(|_| Call::Status);
-        Ok(self.call(tools::STATUS_TOOL, &ctx, call).await)
-    }
-
-    #[tool(
-        name = "search_knowledge",
-        description = tools::SEARCH_DESCRIPTION,
-        input_schema = input_schema::<SearchArgs>(),
-        annotations(
-            title = "Search RAG Studio knowledge",
-            read_only_hint = true,
-            destructive_hint = false,
-            idempotent_hint = true,
-            open_world_hint = false
-        )
-    )]
-    async fn search_knowledge(
-        &self,
-        args: JsonObject,
-        ctx: RequestContext<RoleServer>,
-    ) -> Result<CallToolResult, ErrorData> {
-        let call = tools::parse::<SearchArgs>(args).map(Call::Search);
-        Ok(self.call(tools::SEARCH_TOOL, &ctx, call).await)
-    }
-
-    #[tool(
-        name = "get_chunk",
-        description = tools::CHUNK_DESCRIPTION,
-        input_schema = input_schema::<ChunkArgs>(),
-        annotations(
-            title = "Read a RAG Studio chunk",
-            read_only_hint = true,
-            destructive_hint = false,
-            idempotent_hint = true,
-            open_world_hint = false
-        )
-    )]
-    async fn get_chunk(
-        &self,
-        args: JsonObject,
-        ctx: RequestContext<RoleServer>,
-    ) -> Result<CallToolResult, ErrorData> {
-        let call = tools::parse::<ChunkArgs>(args).map(Call::Chunk);
-        Ok(self.call(tools::CHUNK_TOOL, &ctx, call).await)
-    }
-}
-
-/// The input schema of a tool's argument type (closed: no extra field).
-fn input_schema<T: JsonSchema + std::any::Any>() -> Arc<JsonObject> {
-    schema_for_input::<T>()
-        .unwrap_or_else(|error| panic!("{}: {error}", std::any::type_name::<T>()))
-}
-
-#[tool_handler(router = self.tool_router)]
-impl ServerHandler for RagMcp {
-    fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("rag-studio", env!("CARGO_PKG_VERSION")))
-            .with_instructions(tools::SERVER_INSTRUCTIONS)
-    }
-}
-
-impl RagMcp {
-    /// Runs one call and turns it into the tool result: the Hub's JSON, or
-    /// a typed error marked `isError`. Logs the tool, the outcome code, the
-    /// time and the reply size; never the arguments or the content.
-    async fn call(
-        &self,
-        tool: &str,
-        ctx: &RequestContext<RoleServer>,
-        call: Result<Call, ToolError>,
-    ) -> CallToolResult {
-        let started = Instant::now();
-        let outcome = match call {
-            Ok(call) => self.run(ctx, call).await,
-            Err(error) => Err(error),
-        };
-        let (result, outcome) = match outcome {
-            Ok(value) => {
-                let text = tools::render(&value);
-                let outcome = value
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("ok")
-                    .to_owned();
-                (
-                    CallToolResult::success(vec![ContentBlock::text(text)]),
-                    outcome,
-                )
-            }
-            Err(error) => {
-                let text = tools::render(&error.to_value());
-                (
-                    CallToolResult::error(vec![ContentBlock::text(text)]),
-                    format!("error {}", error.code),
-                )
-            }
-        };
-        let bytes: usize = result
-            .content
-            .iter()
-            .filter_map(|block| block.as_text().map(|t| t.text.len()))
-            .sum();
-        self.log.line(&format!(
-            "{tool} -> {outcome} in {} ms, {bytes} bytes",
-            started.elapsed().as_millis()
-        ));
-        result
     }
 
     /// The binding as stored now, if this folder is still approved for it.
@@ -269,43 +122,46 @@ impl RagMcp {
         }
         Ok(record)
     }
+}
 
-    async fn run(&self, ctx: &RequestContext<RoleServer>, call: Call) -> Result<Value, ToolError> {
+impl Hub for BoundHub {
+    type Access = BindingRecord;
+
+    fn access(
+        &self,
+        _ctx: &RequestContext<RoleServer>,
+    ) -> Result<(Target, BindingRecord), ToolError> {
         let record = self.bound()?;
-        let project = record.project_id.clone();
-        let request = match &call {
-            Call::Status => tools::status_request(&project),
-            Call::Search(args) => tools::search_request(&project, args)?,
-            Call::Chunk(args) => tools::chunk_request(&project, args)?,
+        let target = Target {
+            project_id: record.project_id.clone(),
+            channel: record.channel.clone(),
         };
+        Ok((target, record))
+    }
+
+    async fn read(&self, record: BindingRecord, request: Request) -> Result<Value, ToolError> {
         let home_dir = self.home_dir.clone();
-        let channel = record.channel.clone();
         let job = tokio::task::spawn_blocking(move || -> Result<Value, Failure> {
             let home = Home::at(home_dir);
             let mut session = Session::open(&home, record)?;
             session.read(request.method, &request.path, request.body.as_deref())
         });
-        let reply = tokio::select! {
-            joined = job => match joined {
-                Ok(Ok(reply)) => reply,
-                Ok(Err(failure)) => return Err(from_failure(&failure)),
-                Err(_) => return Err(ToolError::new("bridge_error", "the read stopped unexpectedly")),
-            },
-            () = ctx.ct.cancelled() => {
-                return Err(ToolError::new("cancelled", "the host cancelled this call"));
-            }
-            () = tokio::time::sleep(self.deadline) => {
-                return Err(ToolError::new(
-                    "deadline_exceeded",
-                    format!("the Hub did not answer within {} ms", self.deadline.as_millis()),
-                ));
-            }
-        };
-        match call {
-            Call::Status => tools::status_reply(reply, &project, &channel),
-            Call::Search(_) => tools::search_reply(reply, &project),
-            Call::Chunk(args) => tools::chunk_reply(reply, &project, &args),
+        match job.await {
+            Ok(Ok(reply)) => Ok(reply),
+            Ok(Err(failure)) => Err(from_failure(&failure)),
+            Err(_) => Err(ToolError::new(
+                "bridge_error",
+                "the read stopped unexpectedly",
+            )),
         }
+    }
+
+    fn log(&self, line: &str) {
+        self.log.line(line);
+    }
+
+    fn deadline(&self) -> Duration {
+        self.deadline
     }
 }
 
@@ -429,8 +285,8 @@ fn main() -> ExitCode {
             return ExitCode::from(code);
         }
     };
-    let server = RagMcp::new(home.dir().to_path_buf(), binding_id, folder, deadline());
-    server.log.line(&format!(
+    let hub = BoundHub::new(home.dir().to_path_buf(), binding_id, folder, deadline());
+    hub.log.line(&format!(
         "serving project {} on channel {} ({} tools, read-only)",
         record.project_id,
         record.channel,
@@ -446,9 +302,9 @@ fn main() -> ExitCode {
             return ExitCode::from(EXIT_SESSION);
         }
     };
-    let log = server.log.clone();
+    let log = hub.log.clone();
     let outcome = runtime.block_on(async move {
-        let running = server
+        let running = ToolServer::new(hub)
             .serve(rmcp::transport::stdio())
             .await
             .map_err(|error| format!("MCP handshake failed: {error}"))?;
@@ -475,6 +331,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rmcp::ServerHandler;
 
     const ID: &str = "0b9c7c43-3f37-4a57-9a6b-0d3c3f1c2a11";
 
@@ -504,8 +361,16 @@ mod tests {
 
     #[test]
     fn the_three_tools_are_listed_read_only_with_closed_schemas() {
-        let server = RagMcp::new(PathBuf::from("."), ID.into(), ".".into(), DEADLINE);
-        let tools = server.tool_router.list_all();
+        let server = ToolServer::new(BoundHub::new(
+            PathBuf::from("."),
+            ID.into(),
+            ".".into(),
+            DEADLINE,
+        ));
+        let tools: Vec<_> = tools::TOOLS
+            .iter()
+            .map(|name| server.get_tool(name).expect("listed"))
+            .collect();
         let mut names: Vec<&str> = tools.iter().map(|t| t.name.as_ref()).collect();
         names.sort_unstable();
         assert_eq!(names, ["get_chunk", "index_status", "search_knowledge"]);
