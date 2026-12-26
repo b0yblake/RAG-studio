@@ -1,0 +1,24 @@
+[package]
+name = "rag-desktop-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "What the RAG Studio desktop app does on a client machine: trusted Hubs, device bindings, folder connections and their check. No window, no document, no database."
+
+[lints]
+workspace = true
+
+[dependencies]
+rag-bridge = { version = "0.1.0", path = "../../bridge" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+zeroize = "1.9.2"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

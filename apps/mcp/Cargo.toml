@@ -29,6 +29,7 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "io-std",
 axum = "0.8.9"
 rag-auth = { version = "0.1.0", path = "../../crates/auth" }
 rag-core = { version = "0.1.0", path = "../../crates/core" }
+rag-desktop-core = { version = "0.1.0", path = "../desktop/core" }
 rag-documents = { version = "0.1.0", path = "../../crates/documents" }
 rag-hub = { version = "0.1.0", path = "../hub" }
 rag-mcp-http = { version = "0.1.0", path = "../../crates/mcp-http" }
