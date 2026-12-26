@@ -28,7 +28,7 @@ use mcp_lab::{
     publish, result_json, revise, share, team,
 };
 use rag_bridge::hub::{PairProgress, PairRequest};
-use rag_bridge::store::{self, Home};
+use rag_bridge::store::{self, Home, Purpose};
 use rag_documents::rules;
 use rag_store::StoreError;
 use rmcp::ServiceExt;
@@ -67,6 +67,7 @@ fn pair_device(lab: &Lab, person: &Browser<'_>, home: &Path, project: &str, repo
         rag_bridge::hub::pair(
             &Home::at(at),
             &PairRequest {
+                purpose: Purpose::Read,
                 hub: &hub,
                 project_id: &project_id,
                 device_name: "B-PC",

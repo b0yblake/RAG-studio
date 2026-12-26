@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use common::Browser;
 use rag_bridge::hub::{PairProgress, PairRequest};
-use rag_bridge::store::{self, Home};
+use rag_bridge::store::{self, Home, Purpose};
 use rag_documents::rules;
 use rag_hub::runtime::NetProfile;
 use rag_hub::{Hub, HubConfig, RunningHub};
@@ -397,6 +397,7 @@ fn pair_device(lab: &Lab, person: &Browser<'_>, home: &Path, project: &str, repo
         rag_bridge::hub::pair(
             &home,
             &PairRequest {
+                purpose: Purpose::Read,
                 hub: &hub,
                 project_id: &project_id,
                 device_name: "B-PC",

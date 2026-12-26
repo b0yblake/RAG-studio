@@ -25,7 +25,7 @@ use common::Browser;
 use mcp_lab::{Lab, Setup, ok, team};
 use rag_bridge::connect::{ClaudeCli, DEFAULT_NAME, Ran};
 use rag_bridge::hub::{self, PairProgress, PairRequest};
-use rag_bridge::store::{BindingRecord, Home, canonical_dir};
+use rag_bridge::store::{BindingRecord, Home, Purpose, canonical_dir};
 use rag_desktop_core::open::Opener;
 use rag_desktop_core::pairing::PairState;
 use rag_desktop_core::settings::SettingsStore;
@@ -235,6 +235,7 @@ fn pair_b(lab: &Lab, person: &Browser<'_>, home: &Path, project: &str, dir: &str
         hub::pair(
             &Home::at(at),
             &PairRequest {
+                purpose: Purpose::Read,
                 hub: &hub,
                 project_id: &project_id,
                 device_name: "B-PC",

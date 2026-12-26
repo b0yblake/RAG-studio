@@ -101,45 +101,50 @@ impl ClaudeCli for ClaudeExe {
         if self.windowless {
             without_window(&mut command);
         }
-        let mut child = command
-            .args(args)
-            .current_dir(cwd)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| format!("cannot run {}: {error}", self.path.display()))?;
-        let pipe = |mut reader: Box<dyn Read + Send>| {
-            std::thread::spawn(move || {
-                let mut text = Vec::new();
-                let _ = reader.read_to_end(&mut text);
-                String::from_utf8_lossy(&text).into_owned()
-            })
-        };
-        let out = pipe(Box::new(child.stdout.take().ok_or("no stdout")?));
-        let err = pipe(Box::new(child.stderr.take().ok_or("no stderr")?));
-        let started = Instant::now();
-        let status = loop {
-            if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-                break status;
-            }
-            if started.elapsed() > CLAUDE_TIMEOUT {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!(
-                    "{} did not finish within {} s",
-                    self.path.display(),
-                    CLAUDE_TIMEOUT.as_secs()
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        Ok(Ran {
-            code: status.code(),
-            stdout: out.join().unwrap_or_default(),
-            stderr: err.join().unwrap_or_default(),
-        })
+        command.args(args).current_dir(cwd);
+        run_to_end(command, CLAUDE_TIMEOUT)
     }
+}
+
+/// Runs `command` without input and collects what it says; ended when it
+/// takes longer than `limit`.
+pub fn run_to_end(mut command: Command, limit: Duration) -> Result<Ran, String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("cannot run {name}: {error}"))?;
+    let pipe = |mut reader: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = reader.read_to_end(&mut text);
+            String::from_utf8_lossy(&text).into_owned()
+        })
+    };
+    let out = pipe(Box::new(child.stdout.take().ok_or("no stdout")?));
+    let err = pipe(Box::new(child.stderr.take().ok_or("no stderr")?));
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+            break status;
+        }
+        if started.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "{name} did not finish within {} s",
+                limit.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    Ok(Ran {
+        code: status.code(),
+        stdout: out.join().unwrap_or_default(),
+        stderr: err.join().unwrap_or_default(),
+    })
 }
 
 // ------------------------------------------------------------ discovery ----
@@ -753,6 +758,7 @@ mod tests {
 
     fn record(id: &str) -> BindingRecord {
         BindingRecord {
+            purpose: store::Purpose::Read,
             binding_id: id.into(),
             hub: "https://hub.lab.internal:8443".into(),
             project_id: "P1".into(),

@@ -30,6 +30,38 @@ const LOCK_WAIT: Duration = Duration::from_secs(20);
 const OPEN_WAIT: Duration = Duration::from_secs(5);
 const LOCK_POLL: Duration = Duration::from_millis(50);
 
+/// What a credential is for (ADR 0013). The Hub refuses one for the other.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    /// Status, search and chunks, for an AI client.
+    #[default]
+    Read,
+    /// Drafts of approved files; the desktop app only.
+    Sync,
+}
+
+impl Purpose {
+    pub fn is_read(&self) -> bool {
+        *self == Self::Read
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Sync => "sync",
+        }
+    }
+
+    /// How the Hub's access and refresh tokens of this kind start.
+    pub fn token_prefixes(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Read => ("rgd_a_", "rgd_r_"),
+            Self::Sync => ("rgu_a_", "rgu_r_"),
+        }
+    }
+}
+
 /// One binding as the bridge remembers it. Nothing here is secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BindingRecord {
@@ -42,6 +74,8 @@ pub struct BindingRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_name: Option<String>,
     pub channel: String,
+    #[serde(default, skip_serializing_if = "Purpose::is_read")]
+    pub purpose: Purpose,
     pub device_name: String,
     pub device_label: String,
     /// A PEM file of trusted roots, when the Hub's CA is not in the
@@ -395,6 +429,7 @@ mod tests {
             project_id: "p1".into(),
             project_name: None,
             channel: "internal".into(),
+            purpose: Purpose::Read,
             device_name: "B-PC".into(),
             device_label: "Laptop B".into(),
             ca_file: None,

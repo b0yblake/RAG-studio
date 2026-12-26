@@ -733,6 +733,7 @@ mod tests {
             self.desktop
                 .bridge
                 .upsert(&BindingRecord {
+                    purpose: rag_bridge::store::Purpose::Read,
                     binding_id: id.into(),
                     hub: HUB.into(),
                     project_id: project.into(),

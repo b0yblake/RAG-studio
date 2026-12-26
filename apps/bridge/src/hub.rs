@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::http::{Client, Endpoint, HttpError, Response, Scheme, roots_from_pem, system_roots};
-use crate::store::{BindingRecord, Home, Secrets, valid_binding_id};
+use crate::store::{BindingRecord, Home, Purpose, Secrets, valid_binding_id};
 
 pub const EXIT_OK: i32 = 0;
 /// The Hub refused the request (not found, invalid, rate limited...).
@@ -242,7 +242,7 @@ fn token_shaped(token: &str, prefix: &str) -> bool {
     })
 }
 
-fn parse_issued(reply: &Response) -> Result<Issued, Failure> {
+fn parse_issued(reply: &Response, purpose: Purpose) -> Result<Issued, Failure> {
     let bad = || Failure::local("the Hub sent an unreadable credential");
     let body: Value = reply.json().ok_or_else(bad)?;
     let text = |key: &str| body.get(key).and_then(Value::as_str).map(str::to_owned);
@@ -253,7 +253,9 @@ fn parse_issued(reply: &Response) -> Result<Issued, Failure> {
     }
     let access = Zeroizing::new(text("access_token").ok_or_else(bad)?);
     let refresh = Zeroizing::new(text("refresh_token").ok_or_else(bad)?);
-    if !token_shaped(&access, "rgd_a_") || !token_shaped(&refresh, "rgd_r_") {
+    // A credential for something else than was asked is not kept.
+    let (access_prefix, refresh_prefix) = purpose.token_prefixes();
+    if !token_shaped(&access, access_prefix) || !token_shaped(&refresh, refresh_prefix) {
         return Err(bad());
     }
     let issued = Issued {
@@ -289,6 +291,9 @@ pub struct PairRequest<'a> {
     /// made for another channel is given up before any credential is asked
     /// for (`channel_mismatch`).
     pub channel: Option<&'a str>,
+    /// What the credential is for. A code made for something else is
+    /// refused and cancelled by the Hub (`purpose_mismatch`).
+    pub purpose: Purpose,
 }
 
 /// What `pair` tells the person while it waits.
@@ -317,13 +322,17 @@ pub fn pair(
     let secret = Zeroizing::new(hex(raw.as_slice()));
     let challenge = hex(&Sha256::digest(secret.as_bytes()));
 
-    let claim_body = json!({
+    let mut claim_body = json!({
         "code": request.code,
         "project_id": request.project_id,
         "device_name": request.device_name,
         "claim_challenge": challenge,
-    })
-    .to_string();
+    });
+    // A Hub older than L11 knows reading only and refuses the field.
+    if !request.purpose.is_read() {
+        claim_body["purpose"] = json!(request.purpose.as_str());
+    }
+    let claim_body = claim_body.to_string();
     let claimed = send(
         &client,
         "POST",
@@ -380,7 +389,7 @@ pub fn pair(
             Resend::NotProcessed,
         )?;
         match reply.status {
-            200 => break parse_issued(&reply)?,
+            200 => break parse_issued(&reply, request.purpose)?,
             202 => {
                 if started.elapsed() > wait {
                     return Err(Failure::coded(
@@ -405,6 +414,7 @@ pub fn pair(
         project_id: issued.project_id,
         project_name: issued.project_name,
         channel: issued.channel,
+        purpose: request.purpose,
         device_name: request.device_name.trim().to_owned(),
         device_label: issued.device_label,
         ca_file: request.ca_file.map(str::to_owned),
@@ -596,7 +606,7 @@ impl<'a> Session<'a> {
         if reply.status != 200 {
             return Err(Failure::from_reply(&reply));
         }
-        let issued = parse_issued(&reply)?;
+        let issued = parse_issued(&reply, self.record.purpose)?;
         if issued.binding_id != self.record.binding_id {
             return Err(Failure::local("the Hub renewed another binding"));
         }
@@ -734,13 +744,19 @@ mod tests {
             .to_string()
         };
         let good = format!("rgd_a_{}", "a".repeat(64));
-        assert!(parse_issued(&reply(200, &[], &body(&good)).expect("r")).is_ok());
+        let parse =
+            |access: &str| parse_issued(&reply(200, &[], &body(access)).expect("r"), Purpose::Read);
+        assert!(parse(&good).is_ok());
+        assert!(
+            parse_issued(&reply(200, &[], &body(&good)).expect("r"), Purpose::Sync).is_err(),
+            "a reading credential is not an uploading one"
+        );
         for bad in [
             "rgd_a_short",
             "rgd_r_aaaa",
             &format!("rgd_a_{}", "A".repeat(64)),
         ] {
-            assert!(parse_issued(&reply(200, &[], &body(bad)).expect("r")).is_err());
+            assert!(parse(bad).is_err());
         }
     }
 }

@@ -14,7 +14,7 @@ use crate::connect::{self, ClaudeCli, ClaudeExe, Disconnect, Target};
 use crate::hub::{
     self, EXIT_OK, EXIT_PAIR_AGAIN, EXIT_USAGE, Failure, PairProgress, PairRequest, Session, encode,
 };
-use crate::store::{BindingRecord, Home, valid_binding_id};
+use crate::store::{BindingRecord, Home, Purpose, valid_binding_id};
 
 /// Longest query read from stdin.
 const MAX_QUERY_BYTES: usize = 4096;
@@ -402,6 +402,7 @@ fn pair(args: PairArgs, home: &Home, io: &mut Io<'_>) -> Result<Value, Failure> 
         return Err(Failure::usage("type the pairing code on stdin"));
     }
     let request = PairRequest {
+        purpose: Purpose::Read,
         hub: &args.hub,
         project_id: args.project.trim(),
         device_name: &args.device_name,

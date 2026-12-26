@@ -122,6 +122,7 @@ impl Pairing {
         };
         std::thread::spawn(move || {
             let request = PairRequest {
+                purpose: rag_bridge::store::Purpose::Read,
                 hub: &input.hub,
                 project_id: &input.project_id,
                 device_name: &input.device_name,
