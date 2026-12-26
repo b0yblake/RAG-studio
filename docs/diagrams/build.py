@@ -4,8 +4,9 @@
     python docs/diagrams/build.py --png    also render docs/assets/diagrams/<name>.<lang>.png
                                            (only diagrams that changed or have no PNG)
 
-Every fact drawn here comes from the code or, when dashed, from PLAN.md. The
-look and the drawing rules follow the diagram-design skill (MIT),
+Every fact drawn here comes from the code. Dashed parts are the exception: they
+are in PLAN.md and have not been tried with the real service. The look and the
+drawing rules follow the diagram-design skill (MIT),
 https://github.com/cathrynlavery/diagram-design, default light skin. PNG
 rendering needs Microsoft Edge or Chrome; nothing else is required.
 """
@@ -203,54 +204,60 @@ class Canvas:
 TODAY = ("solid", "store")
 
 
-def planned():
-    return t("Kế hoạch, chưa có code", "Planned, not built yet", "计划中，尚未实现")
+def untried():
+    return t("Phần Hub đã có, chưa thử với dịch vụ thật", "Hub side built, real service not tried", "Hub 端已实现，未用真实服务验证")
 
 
 def system():
-    c = Canvas(960, 592)
+    c = Canvas(960, 684)
     c.zone(24, 24, 264, 124, t("Máy A · Người biên tập", "Machine A · Editor", "机器 A · 编辑者"))
     c.zone(24, 168, 264, 228, t("Máy B · Người dùng AI", "Machine B · AI user", "机器 B · AI 用户"))
-    c.zone(24, 416, 264, 108, t("Ngoài LAN", "Outside the LAN", "局域网之外"))
-    c.zone(400, 24, 536, 500, t("Máy H · rag-hub.exe · Windows Service", "Machine H · rag-hub.exe · Windows Service", "机器 H · rag-hub.exe · Windows 服务"))
+    c.zone(24, 416, 264, 200, t("Ngoài LAN", "Outside the LAN", "局域网之外"))
+    c.zone(400, 24, 536, 592, t("Máy H · rag-hub.exe · Windows Service", "Machine H · rag-hub.exe · Windows Service", "机器 H · rag-hub.exe · Windows 服务"))
     c.node(40, 56, 232, 76, t("Trình duyệt Web", "Web browser", "Web 浏览器"),
            (t("React do Hub phục vụ", "React app served by the Hub", "由 Hub 提供的 React 页面"),
             t("Sửa nháp, công bố, cấp quyền", "Drafts, publishing, access", "草稿、发布、授权")), "input")
     c.node(40, 200, 232, 68, "Claude Code", (t("Nơi hỏi và nhận câu trả lời", "Where people ask and get answers", "提问并获得回答的地方"),), "input")
     c.node(40, 312, 232, 68, "rag-mcp.exe", (t("3 công cụ chỉ đọc · không DB", "3 read-only tools · no DB", "3 个只读工具 · 无数据库"),))
-    c.node(40, 444, 232, 68, "ChatGPT Web", (t("Qua tunnel được tổ chức duyệt", "Through an approved tunnel", "经组织批准的隧道"),), "plan", "L09")
-    c.node(424, 284, 168, 124, t("Cổng vào chung", "Single entry point", "统一入口"),
-           ("Axum · TLS", t("Danh tính, quyền,", "Identity, access,", "身份、权限、"), t("kênh, hạn mức, audit", "channel, limits, audit", "渠道、限额、审计")), "focal")
+    c.node(40, 444, 232, 64, "ChatGPT Web", (t("Qua tunnel được tổ chức duyệt", "Through an approved tunnel", "经组织批准的隧道"),), "plan", "L09")
+    c.node(40, 544, 232, 60, t("Máy chủ đăng nhập", "Identity provider", "身份提供方"),
+           (t("OAuth, do tổ chức vận hành", "OAuth, run by your organization", "OAuth，由组织运营"),), "plan")
+    c.node(424, 308, 168, 140, t("Cổng vào chung", "Single entry point", "统一入口"),
+           ("Axum · TLS · REST · MCP", t("Danh tính, quyền,", "Identity, access,", "身份、权限、"), t("kênh, hạn mức, audit", "channel, limits, audit", "渠道、限额、审计")), "focal")
     c.node(656, 56, 256, 76, t("Tài liệu và worker", "Documents and worker", "文档与 worker"),
            (t("Nháp, phiên bản, công bố,", "Drafts, revisions, publishing,", "草稿、版本、发布、"), t("lập chỉ mục, đồng bộ, dọn dẹp", "indexing, sync, clean-up", "建索引、同步、清理")))
-    c.node(656, 184, 256, 76, "SQLite · FTS5", (t("Một file, chỉ Hub mở", "One file, opened only by the Hub", "单个文件，仅 Hub 打开"), r"db\hub.sqlite3"), "store", mono=(1,))
-    c.node(656, 312, 256, 76, t("Truy xuất", "Retrieval", "检索"),
+    c.node(656, 208, 256, 76, "SQLite · FTS5", (t("Một file, chỉ Hub mở", "One file, opened only by the Hub", "单个文件，仅 Hub 打开"), r"db\hub.sqlite3"), "store", mono=(1,))
+    c.node(656, 360, 256, 76, t("Truy xuất", "Retrieval", "检索"),
            (t("Lọc quyền trước, BM25 và vector,", "Access first, BM25 and vectors,", "先过滤权限，再用 BM25 与向量，"), t("mặc định 3 trích đoạn", "3 excerpts by default", "默认最多 3 条摘录")))
-    c.node(656, 440, 256, 68, t("Embedding và reranker", "Embeddings and reranker", "嵌入与重排序"),
+    c.node(656, 512, 256, 76, t("Embedding và reranker", "Embeddings and reranker", "嵌入与重排序"),
            (t("ONNX Runtime CPU, trong Hub", "ONNX Runtime CPU, inside the Hub", "ONNX Runtime CPU，在 Hub 内"), t("Chưa có model: chỉ dùng BM25", "Without a model: BM25 only", "没有模型时：仅用 BM25")))
-    c.arrow([(272, 94), (508, 94), (508, 284)], "link")
+    c.arrow([(272, 94), (508, 94), (508, 308)], "link")
     c.label(344, 94, "HTTPS", True)
     c.arrow([(156, 268), (156, 312)])
     c.label(156, 290, "MCP stdio", True, side="right", ground=ZONE)
     c.arrow([(272, 346), (424, 346)], "link")
     c.label(344, 346, "HTTPS Bearer", True)
-    c.arrow([(272, 478), (508, 478), (508, 408)], "link", True)
-    c.label(344, 478, "MCP HTTPS", True)
-    c.arrow([(592, 318), (624, 318), (624, 94), (656, 94)])
-    c.arrow([(592, 350), (656, 350)])
-    c.arrow([(784, 132), (784, 184)])
-    c.label(784, 158, t("ghi", "writes", "写入"), side="right", ground=ZONE)
-    c.arrow([(784, 312), (784, 260)])
-    c.label(784, 286, t("đọc", "reads", "读取"), side="right", ground=ZONE)
-    c.arrow([(784, 388), (784, 440)])
-    c.label(784, 414, t("câu hỏi, đoạn", "query, passages", "问题、文本块"), side="right", ground=ZONE)
-    c.legend([("solid", t("Đã có code", "Built", "已实现")), ("plan", planned()),
+    c.arrow([(272, 476), (476, 476), (476, 448)], "link", True)
+    c.label(344, 476, "MCP HTTPS", True)
+    c.arrow([(156, 508), (156, 544)], "link", True)
+    c.label(156, 526, t("đăng nhập", "sign-in", "登录"), side="right", ground=ZONE)
+    c.arrow([(540, 448), (540, 574), (272, 574)], "link", True)
+    c.label(344, 574, t("khóa công khai", "public keys", "签名公钥"))
+    c.arrow([(592, 346), (624, 346), (624, 94), (656, 94)])
+    c.arrow([(592, 398), (656, 398)])
+    c.arrow([(784, 132), (784, 208)])
+    c.label(784, 170, t("ghi", "writes", "写入"), side="right", ground=ZONE)
+    c.arrow([(784, 360), (784, 284)])
+    c.label(784, 322, t("đọc", "reads", "读取"), side="right", ground=ZONE)
+    c.arrow([(784, 436), (784, 512)])
+    c.label(784, 474, t("câu hỏi, đoạn", "query, passages", "问题、文本块"), side="right", ground=ZONE)
+    c.legend([("solid", t("Đã có code", "Built", "已实现")), ("plan", untried()),
               ("focal", t("Mọi yêu cầu đều qua đây", "Every request passes here", "所有请求必经之处")),
               ("link", t("Đi qua mạng", "Crosses the network", "经过网络"))])
     return c, t("Kiến trúc tổng thể", "System overview", "总体架构"), t(
-        "Máy A và máy B gọi một Hub trong LAN qua HTTPS. Hub kiểm quyền ở một cổng chung, giữ tài liệu và chỉ mục trong SQLite. Embedding và reranker chạy trong Hub. ChatGPT Web là kế hoạch.",
-        "Machines A and B call one Hub in the LAN over HTTPS. The Hub checks access at a single entry point and keeps documents and index in SQLite. Embeddings and the reranker run inside the Hub. ChatGPT Web is planned.",
-        "机器 A 和 B 通过 HTTPS 调用局域网内的同一个 Hub。Hub 在统一入口检查权限，并在 SQLite 中保存文档与索引。嵌入与重排序在 Hub 内运行。ChatGPT Web 仍在计划中。")
+        "Máy A và máy B gọi một Hub trong LAN qua HTTPS. Hub kiểm quyền ở một cổng chung, giữ tài liệu và chỉ mục trong SQLite. Embedding và reranker chạy trong Hub. ChatGPT Web gọi MCP qua HTTPS, mỗi người đăng nhập ở máy chủ đăng nhập của tổ chức; đường này chưa thử với dịch vụ thật.",
+        "Machines A and B call one Hub in the LAN over HTTPS. The Hub checks access at a single entry point and keeps documents and index in SQLite. Embeddings and the reranker run inside the Hub. ChatGPT Web calls MCP over HTTPS and each person signs in at the organization's identity provider; this path has not been tried with the real services.",
+        "机器 A 和 B 通过 HTTPS 调用局域网内的同一个 Hub。Hub 在统一入口检查权限，并在 SQLite 中保存文档与索引。嵌入与重排序在 Hub 内运行。ChatGPT Web 通过 HTTPS 调用 MCP，每个人在组织的身份提供方登录；这条路径尚未用真实服务验证。")
 
 
 def ask():
@@ -417,50 +424,57 @@ def pairing():
 
 
 def crates():
-    c = Canvas(960, 628)
-    c.zone(24, 24, 616, 536, t("Tiến trình Hub trên máy H", "Hub process on machine H", "机器 H 上的 Hub 进程"))
-    c.zone(680, 24, 256, 536, t("Client trên máy B", "Client on machine B", "机器 B 上的客户端"))
+    c = Canvas(960, 672)
+    c.zone(24, 24, 616, 580, t("Tiến trình Hub trên máy H", "Hub process on machine H", "机器 H 上的 Hub 进程"))
+    c.zone(680, 24, 256, 336, t("Client trên máy B", "Client on machine B", "机器 B 上的客户端"))
+    c.zone(680, 384, 256, 220, t("Dùng chung cho Hub và client", "Shared by Hub and client", "Hub 与客户端共用"))
     n = lambda x, y, name, *subs, kind="solid", w=232: c.node(x, y, w, 72, name, subs, kind)
-    n(216, 56, "rag-hub", t("REST, TLS, trang React,", "REST, TLS, React pages,", "REST、TLS、React 页面、"), t("worker, Windows Service", "worker, Windows Service", "worker、Windows 服务"), kind="focal")
-    n(40, 56, "rag-models", t("Embedding, reranker", "Embeddings, reranker", "嵌入、重排序"), "ONNX Runtime CPU", w=152)
-    n(56, 180, "rag-documents", t("Nháp, công bố, rút lại,", "Drafts, publish, withdraw,", "草稿、发布、撤回、"), t("đồng bộ, quan hệ quy định", "sync, rule relations", "同步、规则关系"))
-    n(376, 180, "rag-search", t("Phạm vi, BM25, vector, RRF,", "Scope, BM25, vectors, RRF,", "范围、BM25、向量、RRF、"), t("nhóm, trích đoạn, cursor", "groups, excerpts, cursor", "成组、摘录、游标"))
-    n(56, 316, "rag-auth", t("Tài khoản, vai trò, phiên,", "Accounts, roles, sessions,", "账户、角色、会话、"), t("thiết bị, audit", "devices, audit", "设备、审计"))
-    n(376, 316, "rag-index", t("Chia đoạn, bỏ dấu, khóa tìm,", "Chunks, folding, search keys,", "切分、去除声调、检索键、"), t("đợt lập chỉ mục, dọn dữ liệu", "index runs, clean-up", "索引批次、清理"))
-    n(56, 440, "rag-store", "SQLite WAL, FTS5,", t("migration, một writer", "migrations, one writer", "迁移、单写入者"), kind="store")
-    n(376, 440, "rag-core", t("Data root, đường API,", "Data root, API paths,", "数据根目录、API 路径、"), t("mã lỗi, phiên bản", "error codes, version", "错误码、版本"))
-    n(696, 56, "rag-mcp", t("MCP stdio cho", "MCP stdio for", "MCP stdio，供"), "Claude Code", w=208)
-    n(696, 180, "rag-bridge", t("Ghép máy, DPAPI,", "Pairing, DPAPI,", "配对、DPAPI、"), t("client HTTPS", "HTTPS client", "HTTPS 客户端"), w=208)
-    n(696, 316, "rag-mcp-tools", t("Schema 3 công cụ,", "Schema of 3 tools,", "3 个工具的 schema、"), t("giới hạn 64 KiB", "64 KiB limit", "64 KiB 上限"), w=208)
-    c.arrow([(216, 92), (192, 92)])
-    c.arrow([(292, 128), (292, 154), (172, 154), (172, 180)])
-    c.arrow([(372, 128), (372, 154), (492, 154), (492, 180)])
-    c.arrow([(136, 252), (136, 316)])
-    c.arrow([(528, 252), (528, 316)])
-    c.arrow([(236, 252), (236, 274), (444, 274), (444, 316)])
-    c.arrow([(412, 252), (412, 294), (200, 294), (200, 316)], hop=274)
-    c.arrow([(136, 388), (136, 440)])
-    c.arrow([(492, 388), (492, 414), (212, 414), (212, 440)])
-    c.arrow([(288, 476), (376, 476)])
-    c.arrow([(800, 128), (800, 180)])
-    c.arrow([(904, 92), (920, 92), (920, 352), (904, 352)])
-    c.arrow([(696, 216), (660, 216), (660, 92), (448, 92)], "link")
-    c.label(550, 92, "HTTPS · REST", True, ground=ZONE)
-    for y, s in ((532, t("rag-models gọi rag-index, rag-store. rag-documents, rag-search còn gọi thẳng rag-store.",
+    n(216, 100, "rag-hub", t("REST, TLS, trang React,", "REST, TLS, React pages,", "REST、TLS、React 页面、"), t("worker, Windows Service", "worker, Windows Service", "worker、Windows 服务"), kind="focal")
+    n(40, 100, "rag-models", t("Embedding, reranker", "Embeddings, reranker", "嵌入、重排序"), "ONNX Runtime CPU", w=152)
+    n(472, 100, "rag-mcp-http", t("MCP qua HTTPS,", "MCP over HTTPS,", "基于 HTTPS 的 MCP、"), t("kiểm token OAuth", "OAuth token checks", "OAuth 令牌校验"), w=152)
+    n(56, 224, "rag-documents", t("Nháp, công bố, rút lại,", "Drafts, publish, withdraw,", "草稿、发布、撤回、"), t("đồng bộ, quan hệ quy định", "sync, rule relations", "同步、规则关系"))
+    n(376, 224, "rag-search", t("Phạm vi, BM25, vector, RRF,", "Scope, BM25, vectors, RRF,", "范围、BM25、向量、RRF、"), t("nhóm, trích đoạn, cursor", "groups, excerpts, cursor", "成组、摘录、游标"))
+    n(56, 360, "rag-auth", t("Tài khoản, vai trò, phiên,", "Accounts, roles, sessions,", "账户、角色、会话、"), t("thiết bị, client OAuth, audit", "devices, OAuth clients, audit", "设备、OAuth 客户端、审计"))
+    n(376, 360, "rag-index", t("Chia đoạn, bỏ dấu, khóa tìm,", "Chunks, folding, search keys,", "切分、去除声调、检索键、"), t("đợt lập chỉ mục, dọn dữ liệu", "index runs, clean-up", "索引批次、清理"))
+    n(56, 484, "rag-store", "SQLite WAL, FTS5,", t("migration, một writer", "migrations, one writer", "迁移、单写入者"), kind="store")
+    n(376, 484, "rag-core", t("Data root, đường API,", "Data root, API paths,", "数据根目录、API 路径、"), t("mã lỗi, phiên bản", "error codes, version", "错误码、版本"))
+    n(696, 100, "rag-mcp", t("MCP stdio cho", "MCP stdio for", "MCP stdio，供"), "Claude Code", w=208)
+    n(696, 224, "rag-bridge", t("Ghép máy, DPAPI,", "Pairing, DPAPI,", "配对、DPAPI、"), t("client HTTPS", "HTTPS client", "HTTPS 客户端"), w=208)
+    n(696, 424, "rag-mcp-tools", t("Máy chủ của 3 công cụ,", "Server of the 3 tools,", "3 个工具的服务端、"), t("schema, giới hạn 64 KiB", "schema, 64 KiB limit", "schema、64 KiB 上限"), w=208)
+    c.arrow([(216, 136), (192, 136)])
+    c.arrow([(448, 136), (472, 136)])
+    c.arrow([(292, 172), (292, 198), (172, 198), (172, 224)])
+    c.arrow([(372, 172), (372, 198), (492, 198), (492, 224)])
+    c.arrow([(136, 296), (136, 360)])
+    c.arrow([(528, 296), (528, 360)])
+    c.arrow([(236, 296), (236, 318), (444, 318), (444, 360)])
+    c.arrow([(412, 296), (412, 338), (200, 338), (200, 360)], hop=318)
+    c.arrow([(136, 432), (136, 484)])
+    c.arrow([(492, 432), (492, 458), (212, 458), (212, 484)])
+    c.arrow([(288, 520), (376, 520)])
+    c.arrow([(800, 172), (800, 224)])
+    c.arrow([(904, 136), (920, 136), (920, 460), (904, 460)])
+    c.arrow([(624, 136), (652, 136), (652, 460), (696, 460)])
+    c.arrow([(696, 260), (668, 260), (668, 72), (400, 72), (400, 100)], "link")
+    c.label(544, 72, "HTTPS · REST", True, ground=ZONE)
+    for y, s in ((576, t("rag-models gọi rag-index, rag-store. rag-documents, rag-search còn gọi thẳng rag-store.",
                          "rag-models calls rag-index, rag-store. rag-documents, rag-search also call rag-store.",
                          "rag-models 调用 rag-index、rag-store。rag-documents、rag-search 也直接调用 rag-store。")),
-                 (548, t("rag-hub còn gọi thẳng rag-index, rag-store, rag-auth, rag-core.",
-                         "rag-hub also calls rag-index, rag-store, rag-auth, rag-core.",
-                         "rag-hub 还直接调用 rag-index、rag-store、rag-auth、rag-core。"))):
+                 (592, t("rag-hub còn gọi thẳng rag-index, rag-store, rag-auth, rag-core, rag-mcp-tools.",
+                         "rag-hub also calls rag-index, rag-store, rag-auth, rag-core, rag-mcp-tools.",
+                         "rag-hub 还直接调用 rag-index、rag-store、rag-auth、rag-core、rag-mcp-tools。"))):
         c.nodes.append(c.text(56, y, s, 10, anchor="start"))
-    c.nodes.append(c.text(696, 420, t("Không DB, không model.", "No database, no model.", "无数据库、无模型。"), anchor="start"))
-    c.nodes.append(c.text(696, 438, t("Không link tới code Hub.", "No link to Hub code.", "不链接 Hub 代码。"), anchor="start"))
+    for y, s in ((322, t("Không DB, không model.", "No database, no model.", "无数据库、无模型。")),
+                 (340, t("Không link tới code Hub.", "No link to Hub code.", "不链接 Hub 代码。")),
+                 (524, t("Cùng công cụ, cùng câu trả lời", "Same tools, same replies", "工具相同，回复相同，")),
+                 (542, t("qua stdio và qua HTTPS.", "over stdio and over HTTPS.", "无论经 stdio 还是 HTTPS。"))):
+        c.nodes.append(c.text(696, y, s, anchor="start"))
     c.legend([("flow", t("Phụ thuộc khi biên dịch", "Compile-time dependency", "编译期依赖")),
               ("link", t("Gọi qua mạng", "Network call", "网络调用")), ("store", t("Nơi mở cơ sở dữ liệu", "Opens the database", "打开数据库之处"))])
     return c, t("Các crate Rust", "Rust crates", "Rust crate 结构"), t(
-        "Hub gồm rag-hub, models, documents, search, auth, index, store và core. Client gồm rag-mcp, rag-bridge và rag-mcp-tools, chỉ nối với Hub qua HTTPS.",
-        "The Hub is made of rag-hub, models, documents, search, auth, index, store and core. The client is rag-mcp, rag-bridge and rag-mcp-tools, joined to the Hub only by HTTPS.",
-        "Hub 由 rag-hub、models、documents、search、auth、index、store 和 core 组成。客户端为 rag-mcp、rag-bridge 和 rag-mcp-tools，仅通过 HTTPS 连接 Hub。")
+        "Hub gồm rag-hub, mcp-http, models, documents, search, auth, index, store và core. Client gồm rag-mcp và rag-bridge, chỉ nối với Hub qua HTTPS. rag-mcp-tools là máy chủ của ba công cụ, dùng chung cho cả hai bên.",
+        "The Hub is made of rag-hub, mcp-http, models, documents, search, auth, index, store and core. The client is rag-mcp and rag-bridge, joined to the Hub only by HTTPS. Both sides share rag-mcp-tools, the server of the three tools.",
+        "Hub 由 rag-hub、mcp-http、models、documents、search、auth、index、store 和 core 组成。客户端为 rag-mcp 和 rag-bridge，仅通过 HTTPS 连接 Hub。双方共用 rag-mcp-tools，即三个工具的服务端。")
 
 
 def data():
@@ -501,8 +515,8 @@ def data():
     c.columns(24, 392, 912, 116, [
         (t("Người và quyền", "People and access", "人员与权限"),
          ["users · groups", "group_members", "memberships · grants", "sessions · audit"]),
-        (t("Thiết bị AI", "AI devices", "AI 设备"),
-         ["pairings", "bindings", "tokens", t("chỉ lưu hash của token", "only token hashes are kept", "仅保存令牌哈希")]),
+        (t("Kết nối AI", "AI connections", "AI 连接"),
+         ["pairings · bindings", "oauth_identities", "tokens", t("chỉ lưu hash của token", "only token hashes are kept", "仅保存令牌哈希")]),
         (t("Quy trình và quy định", "Process and rules", "流程与规则"),
          ["drafts", "jobs · outbox · index_runs", "rule_versions", "rule_requires"]),
         (t("Vector và model", "Vectors and models", "向量与模型"),
