@@ -16,6 +16,7 @@ import {
   PENDING_JOB_STATES,
   newPublishKey,
 } from './libraryApi.ts';
+import { originText } from './labels.ts';
 import { MarkdownPreview } from './markdown.tsx';
 
 export type EditorTarget = { kind: 'new' } | { kind: 'existing'; document: ListedDocument };
@@ -406,6 +407,9 @@ export function Editor({
   };
 
   const title = target.kind === 'new' && documentId === null ? 'Tài liệu mới' : path;
+  // Plain text and source code have no other look than their own.
+  const plain = target.kind === 'existing' ? target.document.media_type !== 'text/markdown' : /\.txt$/i.test(path.trim());
+  const origin = draft === null ? null : originText(draft);
   const lost = target.kind === 'existing' && row === null && !offline;
 
   return (
@@ -419,6 +423,11 @@ export function Editor({
       {!canWrite && !lost && (
         <p role="alert" className="offline" data-testid="editor-readonly">
           Bạn không còn quyền sửa tài liệu này.
+        </p>
+      )}
+      {origin !== null && (
+        <p className="muted" data-testid="editor-origin">
+          Nháp này được {origin}. Nếu bạn sửa ở đây, máy gửi sẽ hỏi trước khi gửi đè.
         </p>
       )}
       {target.kind === 'new' && documentId === null && (
@@ -464,7 +473,14 @@ export function Editor({
           spellCheck={false}
         />
       )}
-      {view === 'preview' && <MarkdownPreview source={text} />}
+      {view === 'preview' &&
+        (plain ? (
+          <pre className="excerpt" data-testid="plain-preview">
+            {text}
+          </pre>
+        ) : (
+          <MarkdownPreview source={text} />
+        ))}
       {view === 'diff' && (
         <DiffView
           lines={diffLines(base, text)}

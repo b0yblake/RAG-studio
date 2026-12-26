@@ -16,7 +16,15 @@ export type JobState =
 
 export const PENDING_JOB_STATES: readonly JobState[] = ['queued', 'indexing', 'validating'];
 
-export interface Head {
+/** Where a text came from (L11). */
+export interface Origin {
+  /** `web`, `sync` (a folder of a person's machine) or `rollback`. */
+  source: string;
+  /** The commit it was sent from; `modified` when the file differed from it. */
+  git: { commit: string; modified: boolean | null } | null;
+}
+
+export interface Head extends Origin {
   revision_id: string;
   author_id: string;
   size: number;
@@ -30,7 +38,7 @@ export interface JobInfo {
   revision_id: string | null;
 }
 
-export interface DraftInfo {
+export interface DraftInfo extends Origin {
   id: string;
   document_id: string;
   base_revision_id: string | null;
@@ -108,15 +116,26 @@ export const JOB_STATES: readonly JobState[] = [
 ];
 const ROLES: readonly ProjectRole[] = ['project_admin', 'editor', 'reader'];
 
+function parseOrigin(value: Record<string, unknown>): Origin | null {
+  const { source, git } = value;
+  if (!str(source)) return null;
+  if (git === undefined || git === null) return { source, git: null };
+  if (!isRecord(git)) return null;
+  const { commit, modified } = git;
+  if (!str(commit) || (modified !== undefined && modified !== null && typeof modified !== 'boolean')) return null;
+  return { source, git: { commit, modified: modified ?? null } };
+}
+
 function parseHead(value: unknown): Head | null | undefined {
   if (value === null) return null;
   if (!isRecord(value)) return undefined;
   const { revision_id: revision, author_id: author, size } = value;
   const published = optStr(value['published_at']);
-  if (!str(revision) || !str(author) || typeof size !== 'number' || published === undefined) {
+  const origin = parseOrigin(value);
+  if (!str(revision) || !str(author) || typeof size !== 'number' || published === undefined || origin === null) {
     return undefined;
   }
-  return { revision_id: revision, author_id: author, size, published_at: published };
+  return { ...origin, revision_id: revision, author_id: author, size, published_at: published };
 }
 
 export function parseJob(value: unknown): JobInfo | null {
@@ -134,8 +153,9 @@ export function parseDraft(value: unknown): DraftInfo | null {
   if (!isRecord(value)) return null;
   const { id, document_id: documentId, etag, state } = value;
   const base = optStr(value['base_revision_id']);
-  if (!str(id) || !str(documentId) || !str(etag) || !str(state) || base === undefined) return null;
-  return { id, document_id: documentId, base_revision_id: base, etag, state };
+  const origin = parseOrigin(value);
+  if (!str(id) || !str(documentId) || !str(etag) || !str(state) || base === undefined || origin === null) return null;
+  return { ...origin, id, document_id: documentId, base_revision_id: base, etag, state };
 }
 
 export function parseDocument(value: unknown): DocumentInfo | null {

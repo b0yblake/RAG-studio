@@ -9,9 +9,11 @@
 // browser: the bridge on the device talks to the Hub itself. The command
 // shown never contains the code: the bridge asks for it.
 //
-// A device paired here reads status, search results and passages of its
-// project; it does not edit, publish or administer. There is no question
-// box and no chat here either (PLAN 4.6).
+// A device paired here for reading gets status, search results and passages
+// of its project; it does not edit, publish or administer. An Editor may
+// pair a device for one other thing, sending drafts from a folder (L11,
+// ADR 0013): that credential reads nothing and publishes nothing. There is
+// no question box and no chat here either (PLAN 4.6).
 
 import { type SyntheticEvent, useCallback, useEffect, useState } from 'react';
 
@@ -24,9 +26,10 @@ import type {
   ConnectionsClient,
   IssuedPairing,
   Pairing,
+  Purpose,
 } from './connectionsApi.ts';
 import { CHANNEL_LABELS, ROLE_LABELS, when } from './labels.ts';
-import type { ProjectSummary } from './session.ts';
+import type { ProjectRole, ProjectSummary } from './session.ts';
 
 /** How often an open pairing is checked while the page waits. */
 export const PAIRING_POLL_MS = 2000;
@@ -36,6 +39,12 @@ const STATUS_LABELS: Readonly<Record<string, string>> = {
   active: 'Đang dùng',
   revoked: 'Đã thu hồi',
   expired: 'Hết hạn',
+};
+
+/** The Windows app names these two when it asks for a code. */
+const PURPOSE_LABELS: Readonly<Record<Purpose, string>> = {
+  read: 'Cho AI đọc',
+  sync: 'Gửi nháp từ thư mục',
 };
 
 /** An AI client that is allowed is not yet one that works. */
@@ -52,7 +61,7 @@ const ERRORS: Readonly<Record<string, string>> = {
   project_mismatch: 'Thiết bị chờ một project khác. Mã đã bị hủy; hãy tạo mã mới.',
   pairing_closed: 'Mã đã hết hạn hoặc đã bị hủy. Hãy tạo mã mới.',
   pairing_not_claimed: 'Chưa có thiết bị nào nhập mã.',
-  role_required: 'Chỉ quản trị project làm được việc này.',
+  role_required: 'Vai trò của bạn trong project không làm được việc này.',
   identity_not_linked: 'Tài khoản của bạn chưa được liên kết với máy chủ đăng nhập của tổ chức.',
   invalid_client: 'Hub không còn đăng ký AI này.',
   mcp_off: 'Hub chưa bật MCP qua HTTPS.',
@@ -99,13 +108,15 @@ function moveForward(current: Active | null, next: Pairing): Active | null {
 interface PairDeviceProps {
   client: ConnectionsClient;
   projectId: string;
+  role: ProjectRole;
   pollMs: number;
   onSessionLost: () => void;
   onChanged: () => void;
 }
 
-function PairDevice({ client, projectId, pollMs, onSessionLost, onChanged }: PairDeviceProps) {
+function PairDevice({ client, projectId, role, pollMs, onSessionLost, onChanged }: PairDeviceProps) {
   const [channels, setChannels] = useState<ChannelsInfo | null>(null);
+  const [wanted, setWanted] = useState<Purpose>('read');
   const [channel, setChannel] = useState('internal');
   const [label, setLabel] = useState('');
   const [active, setActive] = useState<Active | null>(null);
@@ -139,6 +150,9 @@ function PairDevice({ client, projectId, pollMs, onSessionLost, onChanged }: Pai
   // project opened it. ChatGPT connects through OAuth (L09), never here.
   const offered = ['internal', ...(channels?.channels.filter((c) => c === 'claude_cloud') ?? [])];
   const picked = offered.includes(channel) ? channel : 'internal';
+  // Only those who may write can let a folder of theirs send drafts.
+  const canSend = role !== 'reader';
+  const purpose = canSend ? wanted : 'read';
 
   const state = active?.pairing?.state ?? (active === null ? null : 'issued');
   const open = state !== null && OPEN_STATES.includes(state);
@@ -170,7 +184,7 @@ function PairDevice({ client, projectId, pollMs, onSessionLost, onChanged }: Pai
     event.preventDefault();
     setBusy(true);
     setError(null);
-    const outcome = await client.issue(projectId, picked, label.trim());
+    const outcome = await client.issue(projectId, purpose, purpose === 'sync' ? 'internal' : picked, label.trim());
     setBusy(false);
     if (outcome.ok) {
       setActive({ issued: outcome.value, code: outcome.value.code, pairing: null });
@@ -221,22 +235,39 @@ function PairDevice({ client, projectId, pollMs, onSessionLost, onChanged }: Pai
       <h3>Ghép thiết bị mới</h3>
       {active === null || !open ? (
         <form className="toolbar" onSubmit={(event) => void onIssue(event)}>
-          <label>
-            Kênh
-            <select
-              data-testid="pair-channel"
-              value={picked}
-              onChange={(event) => {
-                setChannel(event.target.value);
-              }}
-            >
-              {offered.map((value) => (
-                <option key={value} value={value}>
-                  {CHANNEL_LABELS[value] ?? value}
-                </option>
-              ))}
-            </select>
-          </label>
+          {canSend && (
+            <label>
+              Dùng để
+              <select
+                data-testid="pair-purpose"
+                value={purpose}
+                onChange={(event) => {
+                  setWanted(event.target.value === 'sync' ? 'sync' : 'read');
+                }}
+              >
+                <option value="read">{PURPOSE_LABELS.read}</option>
+                <option value="sync">{PURPOSE_LABELS.sync}</option>
+              </select>
+            </label>
+          )}
+          {purpose === 'read' && (
+            <label>
+              Kênh
+              <select
+                data-testid="pair-channel"
+                value={picked}
+                onChange={(event) => {
+                  setChannel(event.target.value);
+                }}
+              >
+                {offered.map((value) => (
+                  <option key={value} value={value}>
+                    {CHANNEL_LABELS[value] ?? value}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label>
             Tên thiết bị
             <input
@@ -253,6 +284,12 @@ function PairDevice({ client, projectId, pollMs, onSessionLost, onChanged }: Pai
           <button type="submit" disabled={busy || label.trim() === ''}>
             Tạo mã ghép
           </button>
+          {purpose === 'sync' && (
+            <p className="muted" data-testid="pair-sync-note">
+              Ứng dụng RAG Studio trên Windows gửi các file bạn chọn thành nháp của bạn trong project này. Nó không đọc
+              kho và không công bố: bạn xem và công bố nháp ở Thư viện.
+            </p>
+          )}
         </form>
       ) : null}
       {error !== null && (
@@ -280,14 +317,16 @@ function PairingView({
 }) {
   const { issued, pairing, code } = active;
   const state = pairing?.state ?? 'issued';
-  const command = `rag-bridge pair --hub ${issued.hub_url} --project ${issued.project_id} --device-name "${issued.device_label}"`;
+  const sync = issued.purpose === 'sync';
+  const where = `--hub ${issued.hub_url} --project ${issued.project_id} --device-name "${issued.device_label}"`;
   return (
     <div className="pairing" data-testid="pairing" data-state={state}>
       {code !== null && (
         <>
           <p>
-            Mã ghép cho <strong>{issued.device_label}</strong> · {CHANNEL_LABELS[issued.channel] ?? issued.channel} · hết
-            hạn {when(issued.expires_at)}
+            Mã ghép cho <strong>{issued.device_label}</strong> ·{' '}
+            {sync ? PURPOSE_LABELS.sync : (CHANNEL_LABELS[issued.channel] ?? issued.channel)} · hết hạn{' '}
+            {when(issued.expires_at)}
           </p>
           <p>
             <output className="code" data-testid="pairing-code">
@@ -295,11 +334,13 @@ function PairingView({
             </output>
           </p>
           <p>
-            Trên máy dùng AI, chạy lệnh dưới đây rồi nhập mã khi bridge hỏi. Không đưa mã vào dòng lệnh. Địa chỉ Hub:{' '}
+            {sync
+              ? 'Trong ứng dụng RAG Studio trên máy có thư mục, mở Nguồn đồng bộ, dán dòng dưới đây rồi nhập mã. Địa chỉ Hub: '
+              : 'Trên máy dùng AI, chạy lệnh dưới đây rồi nhập mã khi bridge hỏi. Không đưa mã vào dòng lệnh. Địa chỉ Hub: '}
             <code data-testid="pairing-hub">{issued.hub_url}</code>
           </p>
           <pre className="excerpt" data-testid="pairing-command">
-            {command}
+            {sync ? where : `rag-bridge pair ${where}`}
           </pre>
         </>
       )}
@@ -519,6 +560,7 @@ function DeviceList({
             <tr>
               <th>Thiết bị hoặc AI</th>
               <th>Project</th>
+              <th>Dùng để</th>
               <th>Kênh</th>
               <th>Trạng thái</th>
               <th>Dùng gần nhất</th>
@@ -537,7 +579,8 @@ function DeviceList({
                   )}
                 </td>
                 <td>{binding.project_name ?? <span className="muted">(không còn quyền)</span>}</td>
-                <td>{CHANNEL_LABELS[binding.channel] ?? binding.channel}</td>
+                <td data-testid="device-purpose">{PURPOSE_LABELS[binding.purpose]}</td>
+                <td>{binding.purpose === 'sync' ? '—' : (CHANNEL_LABELS[binding.channel] ?? binding.channel)}</td>
                 <td>{statusLabel(binding)}</td>
                 <td>{when(binding.last_used_at)}</td>
                 <td>{when(binding.expires_at)}</td>
@@ -672,7 +715,7 @@ export function Connections({ client, projects, pollMs = PAIRING_POLL_MS, onSess
       <p className="muted">
         Ghép một thiết bị (bridge trên máy dùng AI) với một project. Thiết bị chỉ đọc trạng thái, kết quả tìm và trích
         đoạn của project đó; không sửa, không công bố, không quản trị. Mỗi thiết bị có thông tin xác thực riêng và thu
-        hồi được riêng.
+        hồi được riêng. Cho AI đọc không có nghĩa là gửi file trên máy lên Hub: việc đó cần một mã khác.
       </p>
       {project === null ? (
         <p data-testid="connections-no-project">Chưa có project nào được cấp quyền.</p>
@@ -698,6 +741,7 @@ export function Connections({ client, projects, pollMs = PAIRING_POLL_MS, onSess
             key={`pair-${project.id}`}
             client={client}
             projectId={project.id}
+            role={project.role}
             pollMs={pollMs}
             onSessionLost={onSessionLost}
             onChanged={changed}

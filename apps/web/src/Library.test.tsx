@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Library, fold, statusOf } from './Library.tsx';
 import type { LibraryData, ListResult } from './libraryApi.ts';
 import type { ProjectSummary } from './session.ts';
-import { deferred, fakeClient, job, lib, ok, row, setVisibility } from './testFakes.ts';
+import { deferred, draft, fakeClient, job, lib, ok, row, setVisibility } from './testFakes.ts';
 
 const P1: ProjectSummary = { id: 'p1', name: 'Thanh toán', role: 'reader' };
 const P2: ProjectSummary = { id: 'p2', name: 'Thanh toán', role: 'editor' };
@@ -155,7 +155,7 @@ describe('Library', () => {
 
     // A publishes 48 giờ: the row, the open document and the search follow.
     content.text = '# Đối soát\nALPHA731 xử lý sau 48 giờ.\n';
-    state.library = lib('p1', [row({ id: 'd1', path: 'business/payment.md', etag: 'etag-d1-2', head: { revision_id: 'rev-d1-2-bbbbbbbb', author_id: 'u-a', size: 11, published_at: '2026-12-19T11:00:00.000Z' } })]);
+    state.library = lib('p1', [row({ id: 'd1', path: 'business/payment.md', etag: 'etag-d1-2', head: { revision_id: 'rev-d1-2-bbbbbbbb', author_id: 'u-a', size: 11, published_at: '2026-12-19T11:00:00.000Z', source: 'web', git: null } })]);
     state.version = 2;
     await waitFor(() => {
       expect(screen.getByTestId('row-revision').textContent).toBe('rev-d1-2');
@@ -268,10 +268,30 @@ describe('Library', () => {
     expect(fold('Đối Soát')).toBe('doi soat');
   });
 
+  it('marks a draft that a folder sent and the commit of the published text', async () => {
+    const git = { commit: 'fedcba9876543210', modified: false };
+    const base = row({ id: 'd1', path: 'src/a.ts', can_write: true });
+    if (base.head === null) throw new Error('head');
+    const mine = { draft: draft({ id: 'dr', source: 'sync', git }), job: null };
+    const listed = { ...base, head: { ...base.head, source: 'sync', git }, my_draft: mine };
+    const client = fakeClient({
+      list: () => Promise.resolve({ kind: 'ok', etag: 'v1', library: lib('p1', [listed, row({ id: 'd2', path: 'b.md' })]) }),
+      open: () => Promise.resolve(ok({ document: listed, content: 'let a = 1;\n' })),
+    });
+    render(<Library client={client} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} onProjectLost={vi.fn()} />);
+    expect((await screen.findAllByTestId('row-draft-origin')).map((node) => node.textContent)).toEqual([
+      'Nháp gửi từ thư mục, commit fedcba98',
+    ]);
+    const [view] = screen.getAllByTestId('row-view');
+    if (view === undefined) throw new Error('view');
+    fireEvent.click(view);
+    expect((await screen.findByTestId('viewer-revision')).textContent).toContain('commit fedcba98');
+  });
+
   it('labels draft, indexing and conflict states', () => {
     const base = row({ id: 'd1', path: 'a.md' });
     const mine = (state: 'queued' | 'conflict' | 'failed') => ({
-      draft: { id: 'dr', document_id: 'd1', base_revision_id: null, etag: 'e', state: 'open' },
+      draft: draft({ id: 'dr', base_revision_id: null }),
       job: job({ id: 'j', state }),
     });
     expect(statusOf(base)).toBe('Đã công bố');

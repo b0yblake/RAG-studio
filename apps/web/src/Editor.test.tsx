@@ -18,7 +18,7 @@ function doc(over: Partial<DocumentInfo> = {}): DocumentInfo {
     restricted: false,
     state: 'active',
     etag: 'e1',
-    head: { revision_id: 'rev-d1-1-aaaaaaaa', author_id: 'u-a', size: V1.length, published_at: null },
+    head: { revision_id: 'rev-d1-1-aaaaaaaa', author_id: 'u-a', size: V1.length, published_at: null, source: 'web', git: null },
     updated_at: '2026-12-19T10:00:00Z',
     ...over,
   };
@@ -48,6 +48,27 @@ const type = (text: string) => {
 };
 
 describe('Editor', () => {
+  it('says that a draft came from a folder, and shows code as its own text', async () => {
+    const git = { commit: '0123456789abcdef', modified: true };
+    const mine = draft({ id: 'dr1', base_revision_id: 'rev-d1-1-aaaaaaaa', source: 'sync', git });
+    const code = 'export const a = <b>1</b>;\n# not a heading\n';
+    const over = { path: 'src/a.tsx', media_type: 'text/plain' };
+    const client = fakeClient({
+      open: () => Promise.resolve(ok({ document: doc(over), content: V1 })),
+      openDraft: () => Promise.resolve(ok({ draft: mine, content: code })),
+    });
+    setup(client, row({ id: 'd1', ...over, can_write: true, my_draft: { draft: mine, job: null } }));
+    await waitFor(() => {
+      expect(textarea().value).toBe(code);
+    });
+    const origin = screen.getByTestId('editor-origin').textContent;
+    expect(origin).toContain('commit 01234567');
+    expect(origin).toContain('chưa commit');
+    fireEvent.click(screen.getByRole('tab', { name: 'Xem trước' }));
+    expect(screen.getByTestId('plain-preview').textContent).toBe(code);
+    expect(screen.queryByRole('heading', { name: 'not a heading' })).toBeNull();
+  });
+
   it('starts a draft on first save and then saves with the draft ETag', async () => {
     const startDraft = vi.fn(() => Promise.resolve(ok(draft({ id: 'dr1', etag: 'de1' }))));
     const saveDraft = vi.fn(() => Promise.resolve(ok(draft({ id: 'dr1', etag: 'de2' }))));
@@ -138,7 +159,7 @@ describe('Editor', () => {
   it('shows who published first, compares and carries the text onto the new head', async () => {
     const heads = [
       { document: doc(), content: V1 },
-      { document: doc({ etag: 'e2', head: { revision_id: 'rev-d1-2-eeeeeeee', author_id: 'u-e', size: 1, published_at: null } }), content: V1.replace('24 giờ', '36 giờ') },
+      { document: doc({ etag: 'e2', head: { revision_id: 'rev-d1-2-eeeeeeee', author_id: 'u-e', size: 1, published_at: null, source: 'web', git: null } }), content: V1.replace('24 giờ', '36 giờ') },
     ];
     let current = { document: doc(), content: V1 };
     const startDraft = vi.fn(() => Promise.resolve(ok(draft({ id: 'dr2', base_revision_id: 'rev-d1-2-eeeeeeee' }))));

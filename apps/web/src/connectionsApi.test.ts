@@ -42,6 +42,7 @@ const ISSUED = {
   code: 'AB2CD-3EF4G',
   project_id: 'p1',
   channel: 'internal',
+  purpose: 'read',
   device_label: 'Laptop B',
   state: 'issued',
   expires_at: '2026-12-19T10:05:00Z',
@@ -54,6 +55,7 @@ const BINDING = {
   project_id: 'p1',
   project_name: 'Thanh toán',
   channel: 'internal',
+  purpose: 'read',
   device_label: 'Laptop B',
   device_name: 'B-PC',
   status: 'active',
@@ -75,7 +77,7 @@ const CLIENTS = {
 describe('connections client', () => {
   it('asks for a code with the project, channel and label, sending the CSRF token', async () => {
     const { client, calls } = hub([json(201, { pairing: ISSUED })]);
-    const issued = await client.issue('p1', 'internal', 'Laptop B');
+    const issued = await client.issue('p1', 'read', 'internal', 'Laptop B');
     expect(issued).toMatchObject({
       ok: true,
       value: { id: 'pr1', code: 'AB2CD-3EF4G', project_id: 'p1', hub_url: 'https://hub.lab.internal:8443' },
@@ -83,7 +85,7 @@ describe('connections client', () => {
     expect(calls[0]?.path).toBe('/api/v1/pairings');
     expect(calls[0]?.init?.method).toBe('POST');
     expect(header(calls[0], 'X-CSRF-Token')).toBe(CSRF);
-    expect(sent(calls[0])).toEqual({ project_id: 'p1', channel: 'internal', device_label: 'Laptop B' });
+    expect(sent(calls[0])).toEqual({ project_id: 'p1', purpose: 'read', channel: 'internal', device_label: 'Laptop B' });
   });
 
   it('confirms with the project the page shows', async () => {
@@ -139,9 +141,9 @@ describe('connections client', () => {
       new Error('down'),
       json(201, { pairing: { ...ISSUED, code: 'not-a-code' } }),
     ]);
-    expect(await client.issue('p1', 'internal', 'B')).toMatchObject({ ok: false, status: 429, code: 'rate_limited' });
-    expect(await client.issue('p1', 'internal', 'B')).toMatchObject({ ok: false, status: 0, code: 'network' });
-    expect(await client.issue('p1', 'internal', 'B')).toMatchObject({ ok: false, code: 'bad_reply' });
+    expect(await client.issue('p1', 'read', 'internal', 'B')).toMatchObject({ ok: false, status: 429, code: 'rate_limited' });
+    expect(await client.issue('p1', 'read', 'internal', 'B')).toMatchObject({ ok: false, status: 0, code: 'network' });
+    expect(await client.issue('p1', 'read', 'internal', 'B')).toMatchObject({ ok: false, code: 'bad_reply' });
   });
 });
 
@@ -153,6 +155,12 @@ describe('parsers', () => {
     expect(parseBinding({ ...BINDING, status: 'unknown' })).toBeNull();
     expect(parseBinding({ ...BINDING, last_used_at: 5 })).toBeNull();
     expect(parseBinding({ ...BINDING, kind: undefined })).toBeNull();
+    // A device that sends must never be shown as one that reads.
+    for (const purpose of [undefined, 'write']) {
+      expect(parseIssued({ ...ISSUED, purpose })).toBeNull();
+      expect(parsePairing({ ...ISSUED, purpose })).toBeNull();
+      expect(parseBinding({ ...BINDING, purpose })).toBeNull();
+    }
     expect(parseAiClients({ ...CLIENTS, identity_linked: 'yes' })).toBeNull();
     expect(parseAiClients({ ...CLIENTS, clients: [{ ...CLIENTS.clients[0], permission: { id: 'b1' } }] })).toBeNull();
     expect(parseAiClients({ enabled: false, identity_linked: false, clients: [] })).toEqual({

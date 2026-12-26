@@ -13,6 +13,8 @@ export function row(over: Partial<ListedDocument> & { id: string; path: string }
       revision_id: `rev-${over.id}-1-aaaaaaaa`,
       author_id: 'u-a',
       size: 10,
+      source: 'web',
+      git: null,
       published_at: '2026-12-19T10:00:00.000Z',
     },
     updated_at: '2026-12-19T10:00:00.000Z',
@@ -29,7 +31,7 @@ export function lib(projectId: string, documents: ListedDocument[], over: Partia
 }
 
 export function draft(over: Partial<DraftInfo> & { id: string }): DraftInfo {
-  return { document_id: 'd1', base_revision_id: 'rev-d1-1-aaaaaaaa', etag: `detag-${over.id}`, state: 'open', ...over };
+  return { document_id: 'd1', base_revision_id: 'rev-d1-1-aaaaaaaa', etag: `detag-${over.id}`, state: 'open', source: 'web', git: null, ...over };
 }
 
 export function job(over: Partial<JobInfo> & { id: string }): JobInfo {

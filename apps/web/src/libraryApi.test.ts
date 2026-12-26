@@ -40,14 +40,14 @@ const LIBRARY = {
       restricted: false,
       state: 'active',
       etag: 'e1',
-      head: { revision_id: 'r1', author_id: 'u1', sha256: 'x', size: 3, published_at: '2026-12-19T10:00:00Z' },
+      head: { revision_id: 'r1', author_id: 'u1', sha256: 'x', size: 3, published_at: '2026-12-19T10:00:00Z', source: 'web' },
       created_at: '2026-12-19T10:00:00Z',
       updated_at: '2026-12-19T10:00:00Z',
       head_author_name: 'A',
       can_write: true,
       can_withdraw: false,
       my_draft: {
-        draft: { id: 'dr1', document_id: 'd1', base_revision_id: 'r1', author_id: 'u1', sha256: 'y', size: 3, etag: 'de1', state: 'open', created_at: 'x', updated_at: 'x' },
+        draft: { id: 'dr1', document_id: 'd1', base_revision_id: 'r1', author_id: 'u1', sha256: 'y', size: 3, etag: 'de1', state: 'open', created_at: 'x', updated_at: 'x', source: 'sync', git: { commit: '0123456789abcdef', modified: true } },
         job: { id: 'j1', kind: 'publish', state: 'conflict', document_id: 'd1', draft_id: 'dr1', base_revision_id: 'r1', revision_id: null, snapshot_id: null, error_code: 'base_changed', attempt: 1, created_at: 'x', updated_at: 'x' },
       },
     },
@@ -88,14 +88,14 @@ describe('library client', () => {
   });
 
   it('saves with If-Match and publishes with If-Match, Idempotency-Key and CSRF', async () => {
-    const draft = { id: 'dr1', document_id: 'd1', base_revision_id: 'r1', etag: 'de2', state: 'open' };
+    const draft = { id: 'dr1', document_id: 'd1', base_revision_id: 'r1', etag: 'de2', state: 'open', source: 'web' };
     const { client, calls } = hub([
       json(200, { draft }),
       json(202, { job: { id: 'j1', state: 'queued', error_code: null, revision_id: null } }, { Location: '/x' }),
       json(409, { error: { code: 'base_changed', head_revision_id: 'r2' } }),
     ]);
     const saved = await client.saveDraft('p1', 'dr1', 'de1', 'nội dung');
-    expect(saved).toEqual({ ok: true, value: draft });
+    expect(saved).toEqual({ ok: true, value: { ...draft, git: null } });
     expect(calls[0]?.init?.method).toBe('PUT');
     expect(header(calls[0], 'If-Match')).toBe('"de1"');
     expect(header(calls[0], 'X-CSRF-Token')).toBe(CSRF);
@@ -131,6 +131,18 @@ describe('parsers', () => {
     const [doc] = LIBRARY.documents;
     expect(parseLibrary({ ...LIBRARY, documents: [{ ...doc, can_write: 'yes' }] })).toBeNull();
     expect(parseLibrary({ ...LIBRARY, role: 'superuser' })).toBeNull();
+  });
+
+  it('read where a text came from', () => {
+    const [doc] = parseLibrary(LIBRARY)?.documents ?? [];
+    expect(doc?.head).toMatchObject({ source: 'web', git: null });
+    expect(doc?.my_draft?.draft).toMatchObject({ source: 'sync', git: { commit: '0123456789abcdef', modified: true } });
+    const [raw] = LIBRARY.documents;
+    const from = (origin: object) => ({ ...LIBRARY, documents: [{ ...raw, head: { ...raw?.head, ...origin } }] });
+    expect(parseLibrary(from({ git: { commit: 'abc' } }))?.documents[0]?.head?.git).toEqual({ commit: 'abc', modified: null });
+    for (const origin of [{ source: 4 }, { git: 'abc' }, { git: { commit: 1 } }, { git: { commit: 'a', modified: 'no' } }]) {
+      expect(parseLibrary(from(origin))).toBeNull();
+    }
   });
 
   it('read search hits with their locator', () => {

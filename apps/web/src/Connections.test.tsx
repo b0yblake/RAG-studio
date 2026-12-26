@@ -26,6 +26,7 @@ const ISSUED: IssuedPairing = {
   code: 'AB2CD-3EF4G',
   project_id: 'p1',
   channel: 'internal',
+  purpose: 'read',
   device_label: 'Laptop B',
   expires_at: '2026-12-19T10:05:00Z',
   hub_url: 'https://hub.lab.internal:8443',
@@ -36,6 +37,7 @@ function pairing(state: Pairing['state'], over: Partial<Pairing> = {}): Pairing 
     id: 'pr1',
     project_id: 'p1',
     channel: 'internal',
+    purpose: 'read',
     device_label: 'Laptop B',
     state,
     device_name: state === 'issued' ? null : 'B-PC',
@@ -52,6 +54,7 @@ function binding(over: Partial<Binding> & { id: string }): Binding {
     project_id: 'p1',
     project_name: 'Thanh toán',
     channel: 'internal',
+    purpose: 'read',
     device_label: 'Laptop B',
     device_name: 'B-PC',
     status: 'active',
@@ -133,7 +136,7 @@ describe('Connections', () => {
     typeLabel('Laptop B');
     fireEvent.click(screen.getByRole('button', { name: 'Tạo mã ghép' }));
     expect((await screen.findByTestId('pairing-code')).textContent).toBe('AB2CD-3EF4G');
-    expect(issue).toHaveBeenCalledWith('p1', 'internal', 'Laptop B');
+    expect(issue).toHaveBeenCalledWith('p1', 'read', 'internal', 'Laptop B');
     expect(screen.getByTestId('pairing-hub').textContent).toBe('https://hub.lab.internal:8443');
     // The command names the Hub, the project and the device; never the code.
     const command = screen.getByTestId('pairing-command').textContent;
@@ -336,7 +339,7 @@ describe('Connections', () => {
     typeLabel('Cloud B');
     fireEvent.click(screen.getByRole('button', { name: 'Tạo mã ghép' }));
     await waitFor(() => {
-      expect(issue).toHaveBeenCalledWith('p1', 'claude_cloud', 'Cloud B');
+      expect(issue).toHaveBeenCalledWith('p1', 'read', 'claude_cloud', 'Cloud B');
     });
   });
 
@@ -494,5 +497,39 @@ describe('Connections', () => {
       // The name of a product is not a chat box.
       expect(button.textContent.replaceAll('ChatGPT', '')).not.toMatch(/chat|ask|hỏi/i);
     }
+  });
+
+  it('lets an editor pair a folder that sends drafts, apart from reading', async () => {
+    const issue = vi.fn(() => Promise.resolve(ok<IssuedPairing>({ ...ISSUED, purpose: 'sync' })));
+    const client = fake({
+      issue,
+      channels: () => Promise.resolve(ok<ChannelsInfo>({ channels: ['claude_cloud'], available: ['claude_cloud'] })),
+      pairing: () => Promise.resolve(ok(pairing('issued', { purpose: 'sync' }))),
+      bindings: () =>
+        Promise.resolve(ok([binding({ id: 'b1' }), binding({ id: 'b2', purpose: 'sync', device_label: 'Thư mục A' })])),
+    });
+    render(<Connections client={client} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} />);
+    expect((await screen.findAllByTestId('device-purpose')).map((cell) => cell.textContent)).toEqual([
+      'Cho AI đọc',
+      'Gửi nháp từ thư mục',
+    ]);
+    // Reading stays the default; a folder is never offered an AI channel.
+    expect(screen.getByTestId<HTMLSelectElement>('pair-purpose').value).toBe('read');
+    fireEvent.change(screen.getByTestId('pair-purpose'), { target: { value: 'sync' } });
+    expect(screen.queryByTestId('pair-channel')).toBeNull();
+    expect(screen.getByTestId('pair-sync-note').textContent).toContain('không công bố');
+    typeLabel('Laptop B');
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo mã ghép' }));
+    const command = await screen.findByTestId('pairing-command');
+    expect(issue).toHaveBeenCalledWith('p1', 'sync', 'internal', 'Laptop B');
+    expect(command.textContent).toBe('--hub https://hub.lab.internal:8443 --project p1 --device-name "Laptop B"');
+    expect(command.textContent).not.toContain(ISSUED.code);
+  });
+
+  it('offers a reader only what reads', async () => {
+    const reader: ProjectSummary = { ...P1, role: 'reader' };
+    render(<Connections client={fake()} projects={[reader]} pollMs={POLL} onSessionLost={vi.fn()} />);
+    expect(await screen.findByTestId('pair-channel')).toBeTruthy();
+    expect(screen.queryByTestId('pair-purpose')).toBeNull();
   });
 });

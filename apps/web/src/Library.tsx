@@ -16,7 +16,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { Editor, type EditorTarget } from './Editor.tsx';
 import type { Outcome } from './api.ts';
-import { ROLE_LABELS, when } from './labels.ts';
+import { originText, ROLE_LABELS, when } from './labels.ts';
 import type { LibraryClient, LibraryData, ListedDocument, Opened, SearchData } from './libraryApi.ts';
 import { PENDING_JOB_STATES } from './libraryApi.ts';
 import type { ProjectSummary } from './session.ts';
@@ -91,11 +91,14 @@ function Viewer({
     target.lineStart !== null && target.lineEnd !== null && n >= target.lineStart && n <= target.lineEnd;
   const moved =
     target.revision !== null && opened.document.head !== null && opened.document.head.revision_id !== target.revision;
+  const { head } = opened.document;
+  const origin = head === null ? null : originText(head);
   return (
     <div className="viewer" data-testid="viewer">
       <h3>{opened.document.path}</h3>
-      <p className="muted">
-        Revision {opened.document.head?.revision_id.slice(0, 8) ?? '—'} · cập nhật {when(opened.document.updated_at)}
+      <p className="muted" data-testid="viewer-revision">
+        Revision {head?.revision_id.slice(0, 8) ?? '—'} · cập nhật {when(opened.document.updated_at)}
+        {origin !== null && ` · ${origin}`}
       </p>
       {moved && (
         <p role="status" className="offline" data-testid="viewer-moved">
@@ -423,7 +426,14 @@ function ProjectLibrary({ client, projectId, pollMs, onSessionLost, onProjectLos
                     </td>
                     <td>{row.head_author_name ?? '—'}</td>
                     <td>{when(row.head?.published_at ?? null)}</td>
-                    <td data-testid="row-status">{statusOf(row)}</td>
+                    <td data-testid="row-status">
+                      {statusOf(row)}
+                      {row.my_draft !== null && row.my_draft.draft.source === 'sync' && (
+                        <div className="muted" data-testid="row-draft-origin">
+                          Nháp {originText(row.my_draft.draft)}
+                        </div>
+                      )}
+                    </td>
                     <td className="row-actions">
                       {row.head !== null && row.state === 'active' && (
                         <button
