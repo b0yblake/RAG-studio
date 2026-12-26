@@ -6,7 +6,7 @@
 
 # RAG Studio LAN
 
-**Một kho tri thức cho mỗi dự án. Cả đội hỏi trong Claude Code hoặc ChatGPT<br>và tra cùng phiên bản tài liệu đã được duyệt.**
+**Một kho tri thức cho mỗi dự án. Cả đội hỏi trong Claude Code<br>và tra cùng phiên bản tài liệu đã được duyệt.**
 
 [![Trạng thái: đang phát triển](https://img.shields.io/badge/tr%E1%BA%A1ng%20th%C3%A1i-%C4%91ang%20ph%C3%A1t%20tri%E1%BB%83n-orange)](docs/implementation/STATUS.md)
 ![Nền tảng: Windows](https://img.shields.io/badge/n%E1%BB%81n%20t%E1%BA%A3ng-Windows-0078D4)
@@ -23,8 +23,9 @@
 > **Đang phát triển, chưa có bản cài đặt và chưa đạt MVP.** Trạng thái ngày 2026-12-26.
 >
 > - ✅ **Đã đạt cổng ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** môi trường Windows, Hub Rust và giao diện Web dùng chung, HTTPS với người dùng và phân quyền, tài liệu có phiên bản (nháp, công bố, rút lại) và tìm kiếm BM25. Tiêu chí [K02](PLAN.md#k02) và [K03](PLAN.md#k03) đạt ở mức tìm theo từ khóa.
-> - 🧪 **Đã code, chờ thử trên máy thật và với ChatGPT thật ([L04](PLAN.md#l04)–[L09](PLAN.md#l09)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code, embedding và tìm kiếm hybrid có xếp hạng lại chạy trên Hub, tái sử dụng chỉ mục cùng trang Chỉ mục và giới hạn dữ liệu AI phải đọc, và chính 3 công cụ đó qua HTTPS, mỗi người đăng nhập bằng OAuth. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách, Claude Code thật trên máy B và một workspace ChatGPT.
-> - ⏳ **Tiếp theo:** chạy [các bước nghiệm thu MVP LAN](docs/uat/lan-mvp.md) trên máy thật và [các bước thử ChatGPT](docs/uat/chatgpt.md) trong workspace thật, rồi tới ứng dụng Windows cho máy khách ([L10](PLAN.md#l10)). Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
+> - 🧪 **Đã code, chờ thử trên máy thật ([L04](PLAN.md#l04)–[L10](PLAN.md#l10)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code, embedding và tìm kiếm hybrid có xếp hạng lại chạy trên Hub, tái sử dụng chỉ mục cùng trang Chỉ mục và giới hạn dữ liệu AI phải đọc, chính 3 công cụ đó qua HTTPS với đăng nhập OAuth, và ứng dụng Windows tùy chọn để ghép máy và nối thư mục với Claude Code. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách và Claude Code thật trên máy B.
+> - 🎯 **Bản đầu chỉ hỗ trợ Claude Code.** Phần Hub dành cho ChatGPT đã có code và tắt theo mặc định. Phần này chưa thử với ChatGPT thật và không thuộc bản đầu.
+> - ⏳ **Tiếp theo:** chạy [các bước nghiệm thu MVP LAN](docs/uat/lan-mvp.md) và [các bước thử ứng dụng Windows](docs/uat/desktop.md) trên máy thật, rồi tới đồng bộ tài liệu từ thư mục ([L11](PLAN.md#l11)). Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -36,7 +37,7 @@ Ba máy, ba vai trò:
 
 | 📝 Máy A · Người biên tập | 🖥️ Máy H · Hub | 💬 Máy B · Người dùng AI |
 |---|---|---|
-| Sửa nháp và công bố trên trình duyệt, hoặc ứng dụng Tauri tùy chọn. | Windows Service viết bằng Rust, giữ tài liệu, phiên bản, quyền, chỉ mục và embedding. | Hỏi trong **Claude Code** hoặc **ChatGPT**. AI gọi công cụ chỉ đọc trên Hub. |
+| Sửa nháp và công bố trên trình duyệt. | Windows Service viết bằng Rust, giữ tài liệu, phiên bản, quyền, chỉ mục và embedding. | Hỏi trong **Claude Code**. AI gọi công cụ chỉ đọc trên Hub. Có ứng dụng Windows tùy chọn giúp cài đặt kết nối. |
 | Không cần DB, model hay SDK. | Máy duy nhất mở cơ sở dữ liệu. | Không cài DB, model và không lập chỉ mục lại tài liệu. |
 
 | ✅ RAG Studio làm | ❌ RAG Studio không làm |
@@ -65,9 +66,9 @@ Trong kiến trúc [Retrieval-Augmented Generation](https://arxiv.org/abs/2005.1
 
 ### Toàn cảnh hệ thống
 
-Ba máy, một Hub. Nét liền là phần đã có code. Nét đứt là đường dành cho ChatGPT ([L09](PLAN.md#l09)): phần Hub đã có và đã thử trong lab, nhưng chưa có ChatGPT, tunnel hay máy chủ đăng nhập thật nào dùng đường này.
+Ba máy, một Hub. Nét liền là phần đã có code. Nét đứt là đường dành cho ChatGPT ([L09](PLAN.md#l09)), không thuộc bản đầu: phần Hub đã có và đã thử trong lab, nhưng chưa có ChatGPT, tunnel hay máy chủ đăng nhập thật nào dùng đường này.
 
-![Máy A và máy B gọi một Hub trong LAN qua HTTPS. Hub kiểm quyền ở một cổng chung, giữ tài liệu và chỉ mục trong SQLite. Embedding và reranker chạy trong Hub. ChatGPT Web gọi MCP qua HTTPS, mỗi người đăng nhập ở máy chủ đăng nhập của tổ chức; đường này chưa thử với dịch vụ thật.](docs/assets/diagrams/system.vi.png)
+![Máy A và máy B gọi một Hub trong LAN qua HTTPS. Hub kiểm quyền ở một cổng chung, giữ tài liệu và chỉ mục trong SQLite. Embedding và reranker chạy trong Hub. Ứng dụng rag-studio.exe là tùy chọn, dùng để ghép máy và nối thư mục; Claude Code đọc kho qua rag-mcp.exe, không qua ứng dụng. ChatGPT Web gọi MCP qua HTTPS và mỗi người đăng nhập ở máy chủ của tổ chức; đường này nằm ngoài bản đầu và chưa thử với dịch vụ thật.](docs/assets/diagrams/system.vi.png)
 
 ### Từ công bố đến câu trả lời
 
@@ -97,16 +98,18 @@ Ba máy, một Hub. Nét liền là phần đã có code. Nét đứt là đư�
 
 **Hai đường vào, một bộ công cụ.** Claude Code gọi công cụ qua `rag-mcp` bằng stdio. Ứng dụng AI đăng nhập bằng OAuth, chẳng hạn ChatGPT, gọi MCP của Hub qua HTTPS. Đường HTTPS tắt cho tới khi người vận hành cấu hình máy chủ đăng nhập. Người vận hành cũng liên kết danh tính đăng nhập của từng người với tài khoản trên Hub, còn mỗi người tự cho phép ứng dụng AI đọc từng project ở trang **Kết nối AI**. Quyền này có hạn 30 ngày và thu hồi được bất cứ lúc nào tại đó. [Thiết kế](docs/adr/0003-oauth.md)
 
+**Ứng dụng Windows tùy chọn.** `rag-studio.exe` giúp cài đặt kết nối trên máy khách: kiểm tra chứng chỉ của Hub, ghép máy, nối một thư mục với Claude Code và thu hồi quyền. Ứng dụng không sửa và không lưu tài liệu. AI không đọc kho qua ứng dụng, nên đóng ứng dụng thì Claude Code vẫn đọc được. Trang Web và `rag-bridge.exe` làm được cùng việc đó khi không có ứng dụng. [Hướng dẫn](docs/user/desktop.md) · [Thiết kế](docs/adr/0012-desktop-app.md)
+
 <details>
 <summary><b>Sơ đồ chi tiết: ghép thiết bị, crate Rust, mô hình dữ liệu</b></summary>
 
-**Ghép thiết bị và thu hồi.** Mã ghép không đủ để lấy quyền: máy B còn phải giữ bí mật riêng và người dùng phải xác nhận trên Web.
+**Ghép thiết bị và thu hồi.** Mã ghép không đủ để lấy quyền: máy B còn phải giữ bí mật riêng và người dùng phải xác nhận trên Web. Trên máy B, việc này chạy bằng lệnh `rag-bridge` hoặc trong ứng dụng Windows.
 
 ![Người dùng xin mã, máy B nhận mã, người dùng xác nhận, máy B đổi lấy token chỉ đọc. Sau khi thu hồi, lượt gọi kế tiếp bị từ chối.](docs/assets/diagrams/pairing.vi.png)
 
-**Các crate Rust.** Máy khách không chứa code Hub, cơ sở dữ liệu hay model. Hai bên dùng chung máy chủ công cụ `rag-mcp-tools`.
+**Các crate Rust.** Máy khách không chứa code Hub, cơ sở dữ liệu hay model. Ứng dụng Windows dùng lại mã của `rag-bridge`. Hai bên dùng chung máy chủ công cụ `rag-mcp-tools`.
 
-![Hub gồm rag-hub, mcp-http, models, documents, search, auth, index, store và core. Client gồm rag-mcp và rag-bridge, chỉ nối với Hub qua HTTPS. rag-mcp-tools là máy chủ của ba công cụ, dùng chung cho cả hai bên.](docs/assets/diagrams/crates.vi.png)
+![Hub gồm rag-hub, mcp-http, models, documents, search, auth, index, store và core. Client gồm rag-mcp, rag-bridge và ứng dụng tùy chọn (rag-desktop, rag-desktop-core), chỉ nối với Hub qua HTTPS. rag-mcp-tools là máy chủ của ba công cụ, dùng chung cho cả hai bên.](docs/assets/diagrams/crates.vi.png)
 
 **Mô hình dữ liệu.** Mỗi lượt tìm chỉ đọc snapshot đang hiệu lực.
 
@@ -207,7 +210,25 @@ Phép đo thứ tư, trên một máy qua loopback, với dữ liệu giả lậ
 | Máy chủ đăng nhập ngừng chạy và Hub không còn khóa hợp lệ | Từ chối mọi lần gọi, không chuyển sang ẩn danh |
 | Cố ý làm sai 19 chỗ trong phần kiểm token, danh tính, quyền và hạn mức | Test phát hiện cả 19 |
 
-Kết quả này không cho biết ChatGPT sẽ chọn công cụ nào hay dùng nội dung nhận được ra sao. ChatGPT, tunnel và máy chủ đăng nhập của tổ chức chưa được thử; điều kiện và các bước nằm trong [chatgpt.md](docs/uat/chatgpt.md).
+Kết quả này không cho biết ChatGPT sẽ chọn công cụ nào hay dùng nội dung nhận được ra sao. ChatGPT, tunnel và máy chủ đăng nhập của tổ chức không thuộc bản đầu và chưa được thử; điều kiện và các bước nằm trong [chatgpt.md](docs/uat/chatgpt.md).
+
+<a id="desktop"></a>
+
+### Ứng dụng Windows tùy chọn
+
+Phép đo thứ năm, trên một máy qua loopback: `rag-studio.exe` thật và Hub HTTPS, với dữ liệu giả lập và một chương trình đóng thế lệnh Claude Code. Đạt cả 24 kiểm tra. Các kiểm tra chính:
+
+| Phép thử | Kết quả đo |
+|---|---|
+| Đóng ứng dụng khi ba phiên `rag-mcp.exe` đang mở | Hub và cả ba phiên vẫn trả lời |
+| Công bố phiên bản mới khi ứng dụng đang tắt | Cả hai máy mô phỏng đọc được phiên bản mới |
+| Nối hai thư mục trùng tên với hai project trùng tên | Mỗi phiên chỉ đọc project của mình |
+| Thu hồi một kết nối trong ứng dụng | Phiên đó bị từ chối, các kết nối khác vẫn dùng được |
+| Thêm một Hub có chứng chỉ không được tin cậy | Từ chối, không có cách bỏ qua |
+| Những gì ứng dụng lưu trên máy khách | 5 file, khoảng 2 KB, chưa kể file làm việc của WebView2. Không có tài liệu, vector, model hay token dạng rõ |
+| Cố ý làm sai 7 chỗ trong phần xử lý của ứng dụng | Test phát hiện cả 7 |
+
+Chưa thử trên hai máy thật và với Claude Code thật. Biểu tượng ở khay hệ thống, hộp chọn thư mục và màn hình 150% còn cần người xem trực tiếp. Các bước nằm trong [desktop.md](docs/uat/desktop.md).
 
 <a id="run"></a>
 
@@ -247,7 +268,7 @@ $r.payload
 - **Thu hồi chặn lần lấy tiếp theo.** Thu hồi không xóa được bản đã gửi.
 - **Tài liệu là dữ liệu, không phải lệnh.** Nội dung trong tài liệu truy xuất không bao giờ được coi là chỉ dẫn.
 - **Không mở ra Internet.** Hub không public ra Internet và không cần port forwarding.
-- **Mỗi client AI được kiểm riêng.** Claude Code dùng bridge trên máy khách; bridge đã có code nhưng chưa thử với Claude Code thật trên máy B. ChatGPT Web cần một tunnel được tổ chức cho phép và mỗi người đăng nhập bằng tài khoản của mình; phần Hub đã có code nhưng chưa thử với ChatGPT thật. RAG Studio không giả định ChatGPT truy cập trực tiếp địa chỉ LAN.
+- **Mỗi client AI được kiểm riêng.** Claude Code dùng bridge trên máy khách; bridge đã có code nhưng chưa thử với Claude Code thật trên máy B. ChatGPT Web cần một tunnel được tổ chức cho phép và mỗi người đăng nhập bằng tài khoản của mình; phần Hub đã có code nhưng chưa thử với ChatGPT thật và không thuộc bản đầu. RAG Studio không giả định ChatGPT truy cập trực tiếp địa chỉ LAN.
 
 Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều kiện từng kênh AI](PLAN.md#clients)
 
@@ -255,14 +276,14 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 
 ## 🗺️ Lộ trình
 
-17 phase chính (L00–L16) chia thành 5 mốc. Bốn nhánh mở rộng E01–E04 chỉ làm khi được chọn. Trạng thái ngày 2026-12-26 · [tiến độ thực tế](docs/implementation/STATUS.md). 🧪 nghĩa là đã code và qua kiểm thử tự động trên một máy, cổng còn chờ bằng chứng từ máy thật hoặc ChatGPT thật.
+17 phase chính (L00–L16) chia thành 5 mốc. Bốn nhánh mở rộng E01–E04 chỉ làm khi được chọn. Trạng thái ngày 2026-12-26 · [tiến độ thực tế](docs/implementation/STATUS.md). 🧪 nghĩa là đã code và qua kiểm thử tự động trên một máy, cổng còn chờ bằng chứng từ máy thật.
 
 | Mốc | Kết quả phải thấy trên máy khác | Phase | Trạng thái |
 |---|---|---|---|
 | **M1** | Hai máy xem, sửa và xuất bản qua trình duyệt với phân quyền. | L00–L04 | 🧪 L00–L03 ✅ · L04 chờ thử hai máy |
 | **M2** | Claude Code trên máy B dùng MCP stdio để lấy bản vừa công bố. | L05–L06 | 🧪 Chờ thử Claude Code trên máy B |
 | **M3 · MVP LAN** | Hub tái dùng chỉ mục. B mở phiên Claude Code mới, lấy đúng nguồn trong ngân sách. Đo riêng khi ngắt WAN. | L07–L08 | 🧪 Chờ thử trên máy thật |
-| **M4** | MCP HTTP, kiểm thử ChatGPT theo quyền, Tauri client, đồng bộ có duyệt và đo nhiều người. | L09–L13 | 🧪 L09 chờ thử với ChatGPT thật · L10–L13 ⏳ |
+| **M4** | MCP qua HTTPS, ứng dụng Windows tùy chọn, đồng bộ có duyệt và đo nhiều người. ChatGPT không thuộc bản đầu. | L09–L13 | 🧪 L09, L10 chờ thử trên máy thật · L11–L13 ⏳ |
 | **M5 · Phát hành nội bộ** | Bộ cài, restore và pilot thực tế đạt cổng nghiệm thu. | L14–L16 | ⏳ Kế hoạch |
 
 <details>
@@ -279,8 +300,8 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 | [L06](PLAN.md#l06) | Kết nối AI trên máy B qua MCP stdio | 🧪 Chờ thử trên máy thật |
 | [L07](PLAN.md#l07) | Embedding và tìm kiếm hybrid tập trung | 🧪 Chờ thử trên máy thật |
 | [L08](PLAN.md#l08) | Tái sử dụng chỉ mục và giới hạn ngữ cảnh AI | 🧪 Chờ thử trên máy thật |
-| [L09](PLAN.md#l09) | MCP qua HTTPS và kết nối ChatGPT Web | 🧪 Chờ thử với ChatGPT thật |
-| [L10](PLAN.md#l10) | Ứng dụng Windows cho máy khách | ⏳ |
+| [L09](PLAN.md#l09) | MCP qua HTTPS và kết nối ChatGPT Web | 🧪 Chờ thử Claude Code trên máy B · ChatGPT không thuộc bản đầu |
+| [L10](PLAN.md#l10) | Ứng dụng Windows cho máy khách | 🧪 Chờ thử trên máy thật |
 | [L11](PLAN.md#l11) | Đồng bộ tài liệu từ thư mục và nguồn code | ⏳ |
 | [L12](PLAN.md#l12) | Quản trị tri thức, lịch sử và khôi phục phiên bản | ⏳ |
 | [L13](PLAN.md#l13) | Chất lượng và tải nhiều máy | ⏳ |
@@ -352,7 +373,7 @@ Cập nhật sổ sau từng task và dừng ở cổng nghiệm thu của phase
 - [STATUS.md](docs/implementation/STATUS.md) giữ vị trí đọc, bằng chứng và việc tiếp theo.
 - [PLAN.md](PLAN.md#roadmap) quy định thứ tự và tiêu chí hoàn tất.
 
-Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04](PLAN.md#l04), khi máy A công bố và máy B đọc đúng bản. [L06](PLAN.md#l06) đưa nguồn vào Claude Code. [L08](PLAN.md#l08) kiểm tra tái sử dụng chỉ mục giữa các phiên. [L09](PLAN.md#l09) kiểm chứng ChatGPT theo quyền của tổ chức.
+Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04](PLAN.md#l04), khi máy A công bố và máy B đọc đúng bản. [L06](PLAN.md#l06) đưa nguồn vào Claude Code. [L08](PLAN.md#l08) kiểm tra tái sử dụng chỉ mục giữa các phiên. [L10](PLAN.md#l10) cho phép cài đặt kết nối bằng ứng dụng Windows.
 
 <a id="docs"></a>
 
@@ -366,9 +387,12 @@ Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04
 | [CLAUDE.md](CLAUDE.md) | Quy tắc làm việc cho Claude Code | Tiếng Việt |
 | [ADR 0001](docs/adr/0001-lan.md) | Quyết định: một Hub trong LAN, máy khách không giữ kho, AI chỉ đọc | Tiếng Việt |
 | [ADR 0003](docs/adr/0003-oauth.md) | Quyết định: MCP qua HTTPS, đăng nhập OAuth và những gì Hub kiểm ở mỗi yêu cầu | Tiếng Việt |
+| [ADR 0012](docs/adr/0012-desktop-app.md) | Quyết định: ứng dụng Windows tùy chọn, việc nó được làm và dữ liệu nó lưu trên máy khách | Tiếng Việt |
 | [eval-spec.md](docs/quality/eval-spec.md) | Đặc tả đánh giá truy xuất và các ca mẫu (K01) | Tiếng Việt |
 | [Báo cáo K05](docs/quality/reports/l07-t04-k05.md) | Kết quả đo tìm kiếm hybrid trên 45 câu phát triển và cách chạy lại | Tiếng Việt |
+| [Hướng dẫn ứng dụng Windows](docs/user/desktop.md) | Cách thêm Hub, ghép máy, nối thư mục và thu hồi quyền | Tiếng Việt |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | Các bước nghiệm thu MVP LAN trên máy thật (LAN01–LAN11) | Tiếng Việt |
+| [desktop.md](docs/uat/desktop.md) | Các bước nghiệm thu ứng dụng Windows: một máy (W1–W7) và hai máy (X1–X8) | Tiếng Việt |
 | [chatgpt.md](docs/uat/chatgpt.md) | Điều kiện và các bước nghiệm thu ChatGPT Web (G1–G14), cùng danh sách client AI đã thử | Tiếng Việt |
 | [docs/diagrams](docs/diagrams/) | Nguồn của 7 sơ đồ kiến trúc, dạng HTML mở được trong trình duyệt | Việt · Anh · Trung |
 | [benchmarks/fts5](benchmarks/fts5/) | Phép thử FTS5 chạy được, dữ liệu và kết quả | Python · JSON |
