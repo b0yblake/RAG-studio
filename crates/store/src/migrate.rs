@@ -47,6 +47,11 @@ pub static MIGRATIONS: &[Migration] = &[
         name: "index_runs",
         sql: include_str!("../migrations/0007_index_runs.sql"),
     },
+    Migration {
+        version: 8,
+        name: "oauth",
+        sql: include_str!("../migrations/0008_oauth.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {
