@@ -2,6 +2,8 @@
 
 Hướng dẫn này dành cho người muốn hỏi kho kiến thức trong Claude Code trên máy của mình. Ứng dụng giúp chọn Hub, ghép máy, chọn thư mục và thu hồi quyền.
 
+Muốn gửi tài liệu từ thư mục lên Hub, xem [Gửi nháp từ thư mục](folder-sync.md). Kết nối AI không gửi file nào của bạn.
+
 Ứng dụng là tùy chọn. Trang Web của Hub và `rag-bridge.exe` làm được cùng việc đó ([hướng dẫn](claude.md)). Bạn hỏi trong Claude Code, không hỏi trong ứng dụng.
 
 ## 1. Cần có
@@ -60,6 +62,6 @@ Bạn có thể đóng ứng dụng. Claude Code vẫn đọc được kho. Mu�
 
 ## 6. Dữ liệu trên máy bạn
 
-Ứng dụng lưu danh sách Hub, danh sách kết nối và quyền đọc đã mã hóa theo tài khoản Windows, trong `%LOCALAPPDATA%\RAGStudio`. Nó không lưu tài liệu, không giữ mật khẩu Hub, và không đọc file trong thư mục bạn chọn.
+Ứng dụng lưu danh sách Hub, danh sách kết nối và quyền đọc đã mã hóa theo tài khoản Windows, trong `%LOCALAPPDATA%\RAGStudio`. Nó không lưu tài liệu, không giữ mật khẩu Hub, và không đọc file trong thư mục bạn kết nối với AI. Chỉ thư mục bạn thêm ở **Nguồn đồng bộ** mới được đọc.
 
 Trước khi bỏ ứng dụng khỏi máy, hãy thu hồi các kết nối.

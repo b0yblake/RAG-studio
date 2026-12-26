@@ -19,9 +19,9 @@ Thiết kế: [ADR 0012](../adr/0012-desktop-app.md). Cách dùng: [hướng d�
 
 | Bước | Thao tác | Mong đợi |
 |---|---|---|
-| W1 | Đặt màn hình ở 150% trong Windows, mở ứng dụng. Kéo cửa sổ nhỏ nhất và lớn nhất, đi qua ba mục và wizard. | Chữ rõ, không bị cắt, không có thanh cuộn ngang. |
+| W1 | Đặt màn hình ở 150% trong Windows, mở ứng dụng. Kéo cửa sổ nhỏ nhất và lớn nhất, đi qua các mục và wizard. | Chữ rõ, không bị cắt, không có thanh cuộn ngang. |
 | W2 | Chỉ dùng bàn phím từ lúc mở tới lúc kết nối xong một thư mục. | Luôn thấy đang đứng ở đâu. Không bị kẹt. |
-| W3 | Bật Narrator, đi qua ba mục và gây một lỗi (sai địa chỉ Hub). | Đọc đúng tên nút, ô nhập, và đọc lỗi khi nó xuất hiện. |
+| W3 | Bật Narrator, đi qua các mục và gây một lỗi (sai địa chỉ Hub). | Đọc đúng tên nút, ô nhập, và đọc lỗi khi nó xuất hiện. |
 | W4 | Dùng **Chọn thư mục…** và **Chọn file CA…**, gồm một thư mục có dấu tiếng Việt và khoảng trắng. | Hộp chọn của Windows mở trước cửa sổ. Đường dẫn vào đúng ô. Bấm hủy thì không đổi gì. |
 | W5 | Bật tùy chọn khay, đóng cửa sổ. Tìm biểu tượng ở khay, mở lại, rồi thoát từ menu của biểu tượng. | Biểu tượng rõ. Mở lại đúng cửa sổ. Thoát thì biểu tượng biến mất. |
 | W6 | Bấm **Mở Web**. | Trình duyệt mặc định mở trang của Hub. Trang đăng nhập nằm trong trình duyệt, không nằm trong ứng dụng. |
