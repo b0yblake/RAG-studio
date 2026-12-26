@@ -13,6 +13,7 @@ pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L06
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L07 (needs the real models, see scripts/eval.ps1)
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L08 (the same models, and Microsoft Edge)
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L09 (also `npm.cmd ci --ignore-scripts` in scripts/lab-mcp)
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L10 (also WebView2; opens the desktop app for about half a minute)
 
 A gate also runs the required tests of every earlier implemented gate
 (regression).
@@ -41,7 +42,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
 # Gates whose suites exist. Extend phase by phase; never add a gate here
 # before its checks are written.
-$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09')
+$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09', 'L10')
 
 function Exit-Usage([string]$Message) {
     [Console]::Error.WriteLine("verify: $Message")
@@ -59,11 +60,14 @@ catch { Exit-Usage "manifest is not valid JSON: scripts/verify/$Gate.manifest.js
 foreach ($key in 'gate', 'rust', 'web') {
     if (-not $Manifest.PSObject.Properties[$key]) { Exit-Usage "manifest has no '$key'" }
 }
+$HasDesktop = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L10')
+if ($HasDesktop -and -not $Manifest.PSObject.Properties['desktop']) { Exit-Usage "manifest has no 'desktop'" }
 if ($Manifest.gate -ne $Gate) { Exit-Usage "manifest is for gate $($Manifest.gate), not $Gate" }
 
 # Earlier gates stay green: their required tests join this gate's list.
 $RequiredRust = [System.Collections.Generic.List[string]]::new()
 $RequiredWeb = [System.Collections.Generic.List[string]]::new()
+$RequiredDesktop = [System.Collections.Generic.List[string]]::new()
 foreach ($earlier in $ImplementedGates[0..([array]::IndexOf($ImplementedGates, $Gate))]) {
     $path = Join-Path $PSScriptRoot "verify/$earlier.manifest.json"
     if (-not (Test-Path -LiteralPath $path)) { Exit-Usage "manifest missing: scripts/verify/$earlier.manifest.json" }
@@ -71,6 +75,7 @@ foreach ($earlier in $ImplementedGates[0..([array]::IndexOf($ImplementedGates, $
     catch { Exit-Usage "manifest is not valid JSON: scripts/verify/$earlier.manifest.json" }
     foreach ($name in @($m.rust.required)) { if (-not $RequiredRust.Contains($name)) { $RequiredRust.Add($name) } }
     foreach ($name in @($m.web.required)) { if (-not $RequiredWeb.Contains($name)) { $RequiredWeb.Add($name) } }
+    if ($m.PSObject.Properties['desktop']) { foreach ($name in @($m.desktop.required)) { if (-not $RequiredDesktop.Contains($name)) { $RequiredDesktop.Add($name) } } }
 }
 
 if (-not $RunId) { $RunId = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 6) }
@@ -268,10 +273,10 @@ Invoke-Step 'web-typecheck' { Step-Native 'web-typecheck' 'npm.cmd' @('--prefix'
 Invoke-Step 'web-lint' { Step-Native 'web-lint' 'npm.cmd' @('--prefix', 'apps/web', 'run', 'lint') }
 
 function Invoke-Vitest {
-    param([string]$LogName, [string[]]$Extra = @(), [hashtable]$Environment = @{})
+    param([string]$LogName, [string[]]$Extra = @(), [hashtable]$Environment = @{}, [string]$App = 'apps/web')
     $jsonPath = Join-Path $LogDir "$LogName.vitest.json"
     Remove-Item -LiteralPath $jsonPath -ErrorAction SilentlyContinue
-    $arguments = @('--prefix', 'apps/web', 'run', 'test', '--', '--reporter=default', '--reporter=json', "--outputFile.json=$jsonPath") + $Extra
+    $arguments = @('--prefix', $App, 'run', 'test', '--', '--reporter=default', '--reporter=json', "--outputFile.json=$jsonPath") + $Extra
     $run = Invoke-Native -LogName $LogName -Command 'npm.cmd' -Arguments $arguments -Environment $Environment
     $parsed = Read-VitestJson -Path $jsonPath
     [pscustomobject]@{ Run = $run; Parsed = $parsed }
@@ -293,6 +298,29 @@ Invoke-Step 'web-test' {
     }
 }
 Invoke-Step 'web-build' { Step-Native 'web-build' 'npm.cmd' @('--prefix', 'apps/web', 'run', 'build') }
+
+# ------------------------------------------------------- desktop app (L10)
+$DesktopDir = Join-Path $RepoRoot 'apps/desktop'
+if ($HasDesktop) {
+    Invoke-Step 'desktop-ci' { Step-Native 'desktop-ci' 'npm.cmd' @('--prefix', 'apps/desktop', 'ci', '--ignore-scripts') }
+    Invoke-Step 'desktop-typecheck' { Step-Native 'desktop-typecheck' 'npm.cmd' @('--prefix', 'apps/desktop', 'run', 'typecheck') }
+    Invoke-Step 'desktop-lint' { Step-Native 'desktop-lint' 'npm.cmd' @('--prefix', 'apps/desktop', 'run', 'lint') }
+    Invoke-Step 'desktop-test' {
+        $vitest = Invoke-Vitest -LogName 'desktop-test' -App 'apps/desktop'
+        $verdict = Test-SuiteResult -ExitCode $vitest.Run.ExitCode -Passed $vitest.Parsed.Passed -Failed $vitest.Parsed.Failed `
+            -Results $vitest.Parsed.Results -MinTests ([int]$Manifest.desktop.min_tests) -Required @($RequiredDesktop) -OkValue 'passed'
+        $problems = @($verdict.Problems)
+        if (-not $vitest.Parsed.Found) { $problems += 'vitest JSON report not produced' }
+        $Counts.desktop_tests_passed = $vitest.Parsed.Passed
+        $Counts.desktop_tests_failed = $vitest.Parsed.Failed
+        [pscustomobject]@{
+            Status = if ($problems) { 'FAIL' } else { 'PASS' }; Command = 'npm run test (vitest run)'; ExitCode = $vitest.Run.ExitCode
+            Log = $vitest.Run.Log; Counts = [ordered]@{ passed = $vitest.Parsed.Passed; failed = $vitest.Parsed.Failed; total = $vitest.Parsed.Total }; Detail = $problems
+        }
+    }
+    # The UI, then the programs with that UI built in.
+    Invoke-Step 'desktop-build' { Step-Native 'desktop-build' 'npm.cmd' @('--prefix', 'apps/desktop', 'run', 'build') }
+}
 
 # ------------------------------------------------------- static contracts
 Invoke-Step 'contract-static' {
@@ -658,6 +686,62 @@ Invoke-Step 'contract-static' {
         $checks.Add('ADR 0003, UAT chatgpt.md and smoke-http-mcp.ps1 present and harmless, no real AI service or tunnel in the lab; rag-mcp-http has no TLS or token bypass; lab packages stay in scripts/lab-mcp')
     }
 
+    if ($HasDesktop) {
+        # L10: the decision, the guide and the acceptance are written down;
+        # the smoke is present and harmless; the window has its own commands
+        # and nothing else, loads only what is built in and has no network;
+        # the desktop app holds no library, model or browser storage and
+        # never lists a folder.
+        foreach ($doc in 'docs/adr/0012-desktop-app.md', 'docs/user/desktop.md', 'docs/uat/desktop.md') {
+            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $doc))) { $problems.Add("$doc missing") }
+        }
+        $smoke = Join-Path $RepoRoot 'scripts/smoke-desktop.ps1'
+        if (-not (Test-Path -LiteralPath $smoke)) { $problems.Add('scripts/smoke-desktop.ps1 missing') }
+        else {
+            $tokens = $null; $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($smoke, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { $problems.Add("scripts/smoke-desktop.ps1 has $($parseErrors.Count) parse error(s)") }
+            $text = Get-Content -LiteralPath $smoke -Raw
+            if ($text -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b|New-Service|sc(\.exe)?\s+create|SkipCertificateCheck|ignore-certificate-errors|Invoke-WebRequest|Start-BitsTransfer|Set-ExecutionPolicy|-ExecutionPolicy') {
+                $problems.Add('smoke-desktop.ps1 touches the firewall, a certificate store, a service, TLS checks or a script policy, or downloads')
+            }
+            foreach ($own in 'RAG_DESKTOP_HOME', 'RAG_BRIDGE_HOME', 'RAG_DESKTOP_TEST_OPEN_LOG', '$FakeDir;') { if (-not $text.Contains($own)) { $problems.Add("smoke-desktop.ps1 does not set $own and could reach the person's own files") } }
+        }
+        $shell = Join-Path $DesktopDir 'src-tauri'
+        $commands = @([regex]::Matches(([regex]::Match((Get-Content -LiteralPath (Join-Path $shell 'build.rs') -Raw), '(?s)const COMMANDS[^=]*=\s*&\[(.*?)\];')).Groups[1].Value, '"([a-z_]+)"') | ForEach-Object { 'allow-' + $_.Groups[1].Value.Replace('_', '-') } | Sort-Object)
+        $capabilityFiles = @(Get-ChildItem -LiteralPath (Join-Path $shell 'capabilities') -File -Recurse)
+        if ($capabilityFiles.Count -ne 1 -or $capabilityFiles[0].Name -ne 'main.json') { $problems.Add('the desktop app has another capability file than capabilities/main.json') }
+        $capability = Get-Content -LiteralPath (Join-Path $shell 'capabilities/main.json') -Raw | ConvertFrom-Json -AsHashtable
+        if ($commands.Count -eq 0 -or (@($capability.permissions | ForEach-Object { "$_" } | Sort-Object) -join ' ') -cne ($commands -join ' ')) { $problems.Add('capabilities/main.json does not grant exactly the commands of build.rs') }
+        if ($capability.ContainsKey('remote') -or (@($capability.windows) -join ' ') -cne 'main') { $problems.Add('capabilities/main.json reaches a remote page or another window') }
+        $config = Get-Content -LiteralPath (Join-Path $shell 'tauri.conf.json') -Raw | ConvertFrom-Json -AsHashtable
+        if ($config.build.ContainsKey('devUrl') -or $config.build.frontendDist -cne '../dist') { $problems.Add('the desktop window does not load only the built-in files') }
+        if ($config.app.withGlobalTauri -or @($config.app.windows).Count) { $problems.Add('tauri.conf.json exposes the Tauri global or opens a window of its own') }
+        $csp = "$($config.app.security.csp)"
+        if (-not $csp.StartsWith("default-src 'none';") -or -not $csp.Contains('connect-src ipc: http://ipc.localhost;') -or $csp -match "unsafe|https:|\*") { $problems.Add('the desktop content policy is wider than the built-in files and commands') }
+        $main = Get-Content -LiteralPath (Join-Path $shell 'src/main.rs') -Raw
+        foreach ($guard in '--proxy-server=http://127.0.0.1:1 --proxy-bypass-list=<-loopback>', '.additional_browser_args(WEB_VIEW_SWITCHES)', '.on_navigation(|url| is_own_page(', 'NewWindowResponse::Deny', '.incognito(true)') {
+            if (-not $main.Contains($guard)) { $problems.Add("the desktop window lost its guard $guard") }
+        }
+        $desktopPackage = Get-Content -LiteralPath (Join-Path $DesktopDir 'package.json') -Raw | ConvertFrom-Json -AsHashtable
+        foreach ($section in 'dependencies', 'devDependencies') {
+            foreach ($dep in $desktopPackage[$section].GetEnumerator()) { if ($dep.Value -notmatch '^\d+\.\d+\.\d+$') { $problems.Add("desktop dependency not pinned exactly: $($dep.Key)@$($dep.Value)") } }
+        }
+        $ui = @(Get-ChildItem -LiteralPath (Join-Path $DesktopDir 'src'), (Join-Path $RepoRoot 'packages/ui/src') -Recurse -File -Include *.ts, *.tsx | Where-Object { $_.Name -notmatch '\.test\.tsx?$|^testFakes\.ts$' })
+        if ($ui.Count -eq 0) { $problems.Add('the desktop UI has no source') }
+        foreach ($hit in ($ui | Select-String -Pattern '\b(localStorage|sessionStorage|indexedDB|XMLHttpRequest|WebSocket|EventSource)\b|\bfetch\(|document\.cookie|dangerouslySetInnerHTML|<textarea|contentEditable|<iframe|/ask\b|/chat\b')) {
+            $problems.Add("browser storage, network, a free text field or a chat route in the desktop UI: $(Get-RelativePath $hit.Path):$($hit.LineNumber)")
+        }
+        $native = @(Get-ChildItem -LiteralPath (Join-Path $DesktopDir 'core/src'), (Join-Path $shell 'src') -Recurse -File -Filter *.rs)
+        foreach ($hit in ($native | Select-String -Pattern '(?i)\bread_dir\b|\bWalkDir\b|\bnotify::|WebviewUrl::External|dangerous\(\)|NoCertificateVerification|danger_accept_invalid')) {
+            $problems.Add("the desktop app lists a folder, opens a remote page or bypasses TLS: $(Get-RelativePath $hit.Path):$($hit.LineNumber)")
+        }
+        $tree = @(& cargo tree --manifest-path (Join-Path $RepoRoot 'Cargo.toml') -p rag-desktop -e normal --prefix none --locked --offline 2>$null | ForEach-Object { ("$_" -split ' ')[0] } | Sort-Object -Unique)
+        if ($LASTEXITCODE -ne 0 -or $tree -notcontains 'rag-desktop-core') { $problems.Add("cargo tree of rag-desktop exited $LASTEXITCODE") }
+        foreach ($crate in ($tree | Where-Object { $_ -match '^(rusqlite|libsqlite3-sys|ort|ort-sys|tokenizers|tantivy|notify|reqwest|axum)$' -or ($_ -match '^rag-' -and $_ -notin 'rag-desktop', 'rag-desktop-core', 'rag-bridge') })) { $problems.Add("the desktop app ships $crate") }
+        $checks.Add('ADR 0012, desktop guide, UAT desktop.md and smoke-desktop.ps1 present and harmless; the window has exactly its own commands, only built-in files, a closed content policy and no network; dependencies pinned; no database, model, folder listing, browser storage, chat or TLS bypass in the desktop app')
+    }
+
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
 }
 
@@ -822,13 +906,30 @@ if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L09')) {
     }
 }
 
+# --------------------------------- the desktop app next to a machine without it (L10)
+if ($HasDesktop) {
+    Invoke-Step 'desktop-smoke' {
+        $smokeId = "gate-$RunId"
+        $smokeId = $smokeId.Substring(0, [Math]::Min(64, $smokeId.Length))
+        $run = Invoke-Native -LogName 'desktop-smoke' -Command 'pwsh.exe' -Arguments @('-NoProfile', '-File', (Join-Path $RepoRoot 'scripts/smoke-desktop.ps1'), '-Profile', 'lab', '-RunId', $smokeId)
+        $resultFile = Join-Path $RepoRoot "artifacts/checks/L10-smoke/$smokeId/result.json"
+        $data = if (Test-Path -LiteralPath $resultFile) { Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json -Depth 10 } else { $null }
+        $problems = [System.Collections.Generic.List[string]]::new()
+        if ($run.ExitCode -ne 0) { $problems.Add("smoke-desktop.ps1 exited $($run.ExitCode)") }
+        if (-not $data -or $data.result -ne 'PASS' -or $data.total -lt 24 -or $data.passed -ne $data.total) { $problems.Add('no complete result of at least 24 checks') }
+        if ($data) { foreach ($check in $data.checks) { if ($check.status -ne 'PASS') { $problems.Add("$($check.name): $($check.detail)") } } }
+        $figures = if ($data) { "$($data.passed)/$($data.total) checks" } else { 'none' }
+        [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @("the real desktop app next to a machine without it, one Hub: $figures; two machines, Claude Code itself and a person's check of the screen NOT_RUN"); Detail = @($problems) }
+    }
+}
+
 # ------------------------------------------------- verifier self-test (L01-T05)
 Invoke-Step 'verifier-self-test' {
     $checks = [System.Collections.Generic.List[string]]::new()
     $problems = [System.Collections.Generic.List[string]]::new()
 
     # 1. Unknown or not-yet-implemented gates are errors, never PASS.
-    foreach ($bad in 'L99', 'L10', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'l08', 'l09', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L08;whoami', 'L09;whoami', 'L00') {
+    foreach ($bad in 'L99', 'L11', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'l08', 'l09', 'l10', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L08;whoami', 'L09;whoami', 'L10;whoami', 'L00') {
         $global:LASTEXITCODE = -999
         $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
         if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }
@@ -885,7 +986,7 @@ $exitCode = if ($failed.Count -eq 0) { 0 } else { 1 }
 $reportPath = Write-Report -Result $result -ExitCode $exitCode
 
 Write-Host ''
-Write-Host ("{0} {1}: {2}/{3} steps passed · rust {4} · web {5}" -f $Gate, $result, ($Steps.Count - $failed.Count), $Steps.Count, $Counts['rust_tests_passed'], $Counts['web_tests_passed'])
+Write-Host ("{0} {1}: {2}/{3} steps passed · rust {4} · web {5}{6}" -f $Gate, $result, ($Steps.Count - $failed.Count), $Steps.Count, $Counts['rust_tests_passed'], $Counts['web_tests_passed'], $(if ($HasDesktop) { " · desktop $($Counts['desktop_tests_passed'])" } else { '' }))
 Write-Host "report: $(Get-RelativePath $reportPath)"
 if ($failed.Count -gt 0) { Write-Host ("failed: " + (($failed | ForEach-Object { $_.name }) -join ', ')) -ForegroundColor Red }
 Write-Host 'AUTO_PASS covers automated checks only; manual and network checks of the gate are recorded in STATUS.md.'

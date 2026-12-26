@@ -1,0 +1,53 @@
+{
+  "gate": "L10",
+  "note": "Required tests added by L10 (the Windows desktop app: trusted Hubs, device bindings, folder connections, the packaged window). verify.ps1 also requires every test of the earlier gates' manifests (L01-L09). Renaming or removing one requires updating this manifest in the same change. From this gate on, verify.ps1 also builds and tests apps/desktop and runs scripts/smoke-desktop.ps1 -Profile lab: the real rag-studio.exe in a window on this machine, next to a second set of folders that plays the machine without it, with a FAKE Claude Code CLI. Not part of this manifest: two real machines, a real Claude Code, and a person's check of the tray icon, the native pickers and a monitor set to 150% (docs/uat/desktop.md).",
+  "rust": {
+    "min_tests": 363,
+    "required": [
+      "desktop::a_hub_is_trusted_only_when_its_certificate_can_be_checked",
+      "desktop::two_machines_share_a_project_and_same_named_folders_keep_theirs",
+      "desktop::a_code_for_another_channel_or_a_cancelled_wait_leaves_no_credential",
+      "rag_desktop_core::settings::tests::a_ca_file_must_hold_certificates_and_no_key",
+      "rag_desktop_core::settings::tests::damaged_settings_are_reported_and_never_replaced",
+      "rag_desktop_core::settings::tests::settings_start_empty_and_survive_a_restart",
+      "rag_desktop_core::tests::a_hub_address_is_https_or_this_machine_and_nothing_else",
+      "rag_desktop_core::tests::a_hub_with_a_binding_here_stays_on_the_list",
+      "rag_desktop_core::tests::a_new_ca_reaches_the_bindings_that_used_our_copy_only",
+      "rag_desktop_core::tests::an_untrusted_or_silent_address_is_not_added",
+      "rag_desktop_core::tests::checking_a_connection_needs_the_program_and_the_folder",
+      "rag_desktop_core::tests::folders_with_the_same_name_keep_their_own_project",
+      "rag_desktop_core::tests::only_a_trusted_hub_is_opened_asked_or_paired_with",
+      "rag_desktop_core::tests::pairing_input_is_checked_before_anything_is_sent"
+    ]
+  },
+  "web": {
+    "min_tests": 122,
+    "required": []
+  },
+  "desktop": {
+    "min_tests": 21,
+    "required": [
+      "Tổng quan asks for a Hub first and invents nothing",
+      "Tổng quan shows the health of the trusted Hub and opens the Web in the browser only",
+      "Tổng quan switches between projects of the same name without mixing their answers",
+      "Tổng quan drops a late answer to an earlier project",
+      "Tổng quan replaces figures with the reason once the Hub or the right is gone",
+      "Tổng quan says so when the settings cannot be read",
+      "Khu vực làm việc moves between the tabs with the arrow keys",
+      "Khu vực làm việc has no question box, chat or document editor on any tab",
+      "Hub tin cậy shows the fingerprint before the person trusts a Hub",
+      "Hub tin cậy offers no way around a certificate this machine does not trust",
+      "Hub tin cậy forgets what was checked once the address changes",
+      "Kết nối AI says what a check proved and leaves Claude Code unverified",
+      "Kết nối AI revokes only after a second question and tells what happened",
+      "Kết nối AI keeps a connection on the list when the Hub could not revoke it",
+      "Thêm kết nối pairs, previews, connects and checks one folder of the right project",
+      "Thêm kết nối reuses a project this machine already reads, without a new code",
+      "Thêm kết nối shows a command to run by hand when no Claude Code CLI is there",
+      "Thêm kết nối gives a waiting pairing up when the person leaves",
+      "Thêm kết nối keeps ChatGPT apart: conditions, no folder, no key, never \"connected\"",
+      "words reads the command of the pairing page",
+      "words has a sentence for a known code and shows an unknown one"
+    ]
+  }
+}
