@@ -1,0 +1,61 @@
+{
+  "gate": "L12",
+  "note": "Required tests added by L12 (profiles that an admin approves, K03 on the screens' own routes with a test clock, history by today's rights, an earlier text as a new revision, a bug that becomes an approved note). verify.ps1 also requires every test of the earlier gates' manifests (L01-L11). Renaming or removing one requires updating this manifest in the same change. This gate also runs scripts/smoke-knowledge.ps1 -Profile lab.",
+  "rust": {
+    "min_tests": 444,
+    "required": [
+      "history::a_restored_text_that_was_edited_is_an_ordinary_change",
+      "history::an_earlier_text_comes_back_as_a_third_revision_under_the_rights_of_today",
+      "history::history_tells_writers_who_changed_what_and_readers_nothing",
+      "history::restoring_never_sets_a_draft_aside_unasked",
+      "knowledge_http::k03_profiles_decide_what_a_search_finds_at_every_instant",
+      "knowledge_http::profiles_and_history_follow_the_rights_of_today",
+      "profiles::a_replacement_keeps_its_key_and_what_a_person_cannot_see_is_kept_not_shown",
+      "profiles::a_source_that_changed_since_it_was_checked_stops_the_approval",
+      "profiles::a_writer_proposes_an_admin_approves_and_everyone_sees_their_part",
+      "profiles::codes_intervals_and_missing_facts_are_refused",
+      "profiles::nothing_is_published_before_its_profile_is_approved",
+      "profiles::owners_and_two_people_at_once",
+      "rag_documents::profiles::tests::codes_are_short_plain_names",
+      "rag_documents::profiles::tests::texts_are_composed_and_hold_no_control_characters",
+      "workflow::a_bug_becomes_an_approved_note_that_a_new_session_finds",
+      "workflow::an_earlier_text_returns_without_the_rights_it_had",
+      "workflow::k03_approved_profiles_decide_for_both_transports"
+    ]
+  },
+  "web": {
+    "min_tests": 153,
+    "required": [
+      "Editor names a refusal about the profile instead of a change by somebody else",
+      "Editor opens a restored draft on its comparison and says what stays as it is",
+      "Editor starts a new document from a template and says what it waits for",
+      "Library opens a restored text in the editor, on its comparison with the published one",
+      "Library says on each row how the document stands and opens its profile",
+      "history brings an earlier text back as a draft and asks before giving one up",
+      "history opens no text of a withdrawn document",
+      "history shows who turned 24 into 48 hours",
+      "knowledge client gives up a draft only when it is named",
+      "knowledge client has a template for each kind, with a title and no commands for an AI",
+      "knowledge client lists only active members to hand a document to",
+      "knowledge client names what the person saw with If-Match on every decision",
+      "knowledge client takes the text of a revision as it is, and an error as an error",
+      "knowledge client treats a reply it cannot read as no answer",
+      "management opens one channel without closing the other",
+      "management withdraws only with a reason, after saying what else is hidden",
+      "profile keeps an open form when the profile changes and says so",
+      "profile lets an admin decide on the proposal shown, with a reason to reject",
+      "profile proposes in UTC with documents picked by path, and keeps the form on a refusal",
+      "profile warns before an approval that lets a replaced document be in effect again",
+      "profile shows what replaces the document, since when, and what must go with it",
+      "tabs follow what the Hub allows the person",
+      "tabs say which revision an AI must cite, without a question box",
+      "times goes to UTC and back to the second, whatever the zone of the machine",
+      "times refuses what is not a day of the calendar or not a time",
+      "times shows both clocks"
+    ]
+  },
+  "desktop": {
+    "min_tests": 35,
+    "required": []
+  }
+}

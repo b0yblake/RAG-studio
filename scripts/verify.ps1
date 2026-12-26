@@ -15,6 +15,7 @@ pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L08 (the same models, and M
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L09 (also `npm.cmd ci --ignore-scripts` in scripts/lab-mcp)
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L10 (also WebView2; opens the desktop app for about half a minute)
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L11 (also Git; opens the desktop app once more, for about a minute)
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L12
 
 A gate also runs the required tests of every earlier implemented gate
 (regression).
@@ -43,7 +44,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
 # Gates whose suites exist. Extend phase by phase; never add a gate here
 # before its checks are written.
-$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09', 'L10', 'L11')
+$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09', 'L10', 'L11', 'L12')
 
 function Exit-Usage([string]$Message) {
     [Console]::Error.WriteLine("verify: $Message")
@@ -61,6 +62,7 @@ catch { Exit-Usage "manifest is not valid JSON: scripts/verify/$Gate.manifest.js
 foreach ($key in 'gate', 'rust', 'web') {
     if (-not $Manifest.PSObject.Properties[$key]) { Exit-Usage "manifest has no '$key'" }
 }
+$HasKnowledge = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L12')
 $HasSync = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L11')
 $HasDesktop = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L10')
 if ($HasDesktop -and -not $Manifest.PSObject.Properties['desktop']) { Exit-Usage "manifest has no 'desktop'" }
@@ -799,6 +801,47 @@ Invoke-Step 'contract-static' {
         $checks.Add('ADR 0013, folder guide, UAT folder-sync.md and smoke-sync.ps1 present and harmless; the uploader only compares and stores drafts, changes no file of its own accord, runs only Git and codegraph callees; no folder watcher in the Hub or rag-mcp; no CodeGraph index made')
     }
 
+    if ($HasKnowledge) {
+        # L12: the decision, the interface, the guide and the acceptance are
+        # written down; the smoke is present and harmless; a template is a
+        # body only (what governs a document is its profile, which a person
+        # approves); no route puts an earlier revision back without a draft;
+        # the screens ask nothing and keep no text of their own.
+        foreach ($doc in 'docs/adr/0014-knowledge-profiles.md', 'docs/api/knowledge.md', 'docs/user/knowledge.md', 'docs/uat/knowledge.md') {
+            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $doc))) { $problems.Add("$doc missing") }
+        }
+        $smoke = Join-Path $RepoRoot 'scripts/smoke-knowledge.ps1'
+        if (-not (Test-Path -LiteralPath $smoke)) { $problems.Add('scripts/smoke-knowledge.ps1 missing') }
+        else {
+            $tokens = $null; $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($smoke, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { $problems.Add("scripts/smoke-knowledge.ps1 has $($parseErrors.Count) parse error(s)") }
+            $text = Get-Content -LiteralPath $smoke -Raw
+            if ($text -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b|New-Service|sc(\.exe)?\s+create|SkipCertificateCheck|NODE_TLS_REJECT_UNAUTHORIZED|rejectUnauthorized|Invoke-WebRequest|Start-BitsTransfer|Set-ExecutionPolicy|-ExecutionPolicy|claude(\.exe|\.cmd)?\s+mcp|tunnel-client|openai\.com|chatgpt\.com|claude\.ai') {
+                $problems.Add('smoke-knowledge.ps1 touches the firewall, a certificate store, a service, TLS checks or a script policy, or downloads')
+            }
+            if ($text -notmatch 'PATH\s*=\s*\$Empty;\s*USERPROFILE\s*=\s*\$Empty') { $problems.Add('smoke-knowledge.ps1 may run a real Claude Code CLI (no empty PATH and profile)') }
+        }
+        $templates = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'templates') -File -Recurse -ErrorAction SilentlyContinue)
+        if ((@($templates.Name | Sort-Object) -join ' ') -cne 'adr.md api.md bug.md business.md uat.md') { $problems.Add("templates/ does not hold exactly the five kinds: $(@($templates.Name) -join ', ')") }
+        foreach ($template in $templates) {
+            $body = Get-Content -LiteralPath $template.FullName -Raw
+            if (-not $body.StartsWith('# ')) { $problems.Add("templates/$($template.Name) does not begin with its title") }
+            if ($body -match '(?im)^\s*(effective_(from|to)|supersedes|requires|owner|status|revision)\s*:') { $problems.Add("templates/$($template.Name) states what only an approved profile decides") }
+        }
+        $hubSource = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'apps/hub/src') -Recurse -File -Filter *.rs)
+        foreach ($hit in ($hubSource | Select-String -Pattern 'request_rollback|"[^"]*/rollback"|\brules::approve\b')) {
+            $problems.Add("a route restores a revision without a draft, or approves a rule without a proposal: $(Get-RelativePath $hit.Path):$($hit.LineNumber)")
+        }
+        $screens = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'apps/web/src/knowledge') -File | Where-Object { $_.Name -notmatch '\.test\.tsx?$' })
+        if ($screens.Count -lt 10) { $problems.Add('apps/web/src/knowledge is incomplete') }
+        foreach ($screen in $screens) { if ($screen.BaseName -match '(?i)chat|ask|answer|conversation|prompt') { $problems.Add("$($screen.Name) looks like a chat or an answer page") } }
+        foreach ($hit in ($screens | Select-String -Pattern '<textarea|contentEditable|dangerouslySetInnerHTML|/ask\b|/chat\b')) {
+            $problems.Add("a free text field, raw HTML or a chat route in the knowledge screens: $(Get-RelativePath $hit.Path):$($hit.LineNumber)")
+        }
+        $checks.Add('ADR 0014, interface, guide, UAT knowledge.md and smoke-knowledge.ps1 present and harmless; five templates that are bodies only; no route that restores without a draft or approves without a proposal; no free text field or chat route in the knowledge screens')
+    }
+
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
 }
 
@@ -997,13 +1040,30 @@ if ($HasSync) {
     }
 }
 
+# ------------- rules with a profile, history and the way from a bug to a note (L12)
+if ($HasKnowledge) {
+    Invoke-Step 'knowledge-smoke' {
+        $smokeId = "gate-$RunId"
+        $smokeId = $smokeId.Substring(0, [Math]::Min(64, $smokeId.Length))
+        $run = Invoke-Native -LogName 'knowledge-smoke' -Command 'pwsh.exe' -Arguments @('-NoProfile', '-File', (Join-Path $RepoRoot 'scripts/smoke-knowledge.ps1'), '-Profile', 'lab', '-RunId', $smokeId)
+        $resultFile = Join-Path $RepoRoot "artifacts/checks/L12-smoke/$smokeId/result.json"
+        $data = if (Test-Path -LiteralPath $resultFile) { Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json -Depth 10 } else { $null }
+        $problems = [System.Collections.Generic.List[string]]::new()
+        if ($run.ExitCode -ne 0) { $problems.Add("smoke-knowledge.ps1 exited $($run.ExitCode)") }
+        if (-not $data -or $data.result -ne 'PASS' -or $data.total -lt 26 -or $data.passed -ne $data.total) { $problems.Add('no complete result of at least 26 checks') }
+        if ($data) { foreach ($check in $data.checks) { if ($check.status -ne 'PASS') { $problems.Add("$($check.name): $($check.detail)") } } }
+        $figures = if ($data) { "$($data.passed)/$($data.total) checks" } else { 'none' }
+        [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @("profiles, approval, history, an earlier text and a bug note over the web, REST and MCP of one Hub: $figures; several machines, Claude Code itself and a person's check of the screens NOT_RUN"); Detail = @($problems) }
+    }
+}
+
 # ------------------------------------------------- verifier self-test (L01-T05)
 Invoke-Step 'verifier-self-test' {
     $checks = [System.Collections.Generic.List[string]]::new()
     $problems = [System.Collections.Generic.List[string]]::new()
 
     # 1. Unknown or not-yet-implemented gates are errors, never PASS.
-    foreach ($bad in 'L99', 'L12', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'l08', 'l09', 'l10', 'l11', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L08;whoami', 'L09;whoami', 'L10;whoami', 'L11;whoami', 'L00') {
+    foreach ($bad in 'L99', 'L13', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'l08', 'l09', 'l10', 'l11', 'l12', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L08;whoami', 'L09;whoami', 'L10;whoami', 'L11;whoami', 'L12;whoami', 'L00') {
         $global:LASTEXITCODE = -999
         $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
         if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }
