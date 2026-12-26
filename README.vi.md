@@ -23,9 +23,9 @@
 > **Đang phát triển, chưa có bản cài đặt và chưa đạt MVP.** Trạng thái ngày 2026-12-26.
 >
 > - ✅ **Đã đạt cổng ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** môi trường Windows, Hub Rust và giao diện Web dùng chung, HTTPS với người dùng và phân quyền, tài liệu có phiên bản (nháp, công bố, rút lại) và tìm kiếm BM25. Tiêu chí [K02](PLAN.md#k02) và [K03](PLAN.md#k03) đạt ở mức tìm theo từ khóa.
-> - 🧪 **Đã code, chờ thử trên máy thật ([L04](PLAN.md#l04)–[L10](PLAN.md#l10)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code, embedding và tìm kiếm hybrid có xếp hạng lại chạy trên Hub, tái sử dụng chỉ mục cùng trang Chỉ mục và giới hạn dữ liệu AI phải đọc, chính 3 công cụ đó qua HTTPS với đăng nhập OAuth, và ứng dụng Windows tùy chọn để ghép máy và nối thư mục với Claude Code. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách và Claude Code thật trên máy B.
+> - 🧪 **Đã code, chờ thử trên máy thật ([L04](PLAN.md#l04)–[L11](PLAN.md#l11)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code, embedding và tìm kiếm hybrid có xếp hạng lại chạy trên Hub, tái sử dụng chỉ mục cùng trang Chỉ mục và giới hạn dữ liệu AI phải đọc, chính 3 công cụ đó qua HTTPS với đăng nhập OAuth, ứng dụng Windows tùy chọn để ghép máy và nối thư mục với Claude Code, và gửi nháp từ thư mục, gồm cả mã nguồn TypeScript và JavaScript. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách và Claude Code thật trên máy B.
 > - 🎯 **Bản đầu chỉ hỗ trợ Claude Code.** Phần Hub dành cho ChatGPT đã có code và tắt theo mặc định. Phần này chưa thử với ChatGPT thật và không thuộc bản đầu.
-> - ⏳ **Tiếp theo:** chạy [các bước nghiệm thu MVP LAN](docs/uat/lan-mvp.md) và [các bước thử ứng dụng Windows](docs/uat/desktop.md) trên máy thật, rồi tới đồng bộ tài liệu từ thư mục ([L11](PLAN.md#l11)). Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
+> - ⏳ **Tiếp theo:** thử trên máy thật [MVP LAN](docs/uat/lan-mvp.md), [ứng dụng Windows](docs/uat/desktop.md) và [nháp từ thư mục](docs/uat/folder-sync.md), rồi tới lịch sử và khôi phục phiên bản tài liệu ([L12](PLAN.md#l12)). Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -37,7 +37,7 @@ Ba máy, ba vai trò:
 
 | 📝 Máy A · Người biên tập | 🖥️ Máy H · Hub | 💬 Máy B · Người dùng AI |
 |---|---|---|
-| Sửa nháp và công bố trên trình duyệt. | Windows Service viết bằng Rust, giữ tài liệu, phiên bản, quyền, chỉ mục và embedding. | Hỏi trong **Claude Code**. AI gọi công cụ chỉ đọc trên Hub. Có ứng dụng Windows tùy chọn giúp cài đặt kết nối. |
+| Sửa nháp và công bố trên trình duyệt. Có thể gửi các file được chọn trong thư mục thành nháp bằng ứng dụng Windows tùy chọn. | Windows Service viết bằng Rust, giữ tài liệu, phiên bản, quyền, chỉ mục và embedding. | Hỏi trong **Claude Code**. AI gọi công cụ chỉ đọc trên Hub. Có ứng dụng Windows tùy chọn giúp cài đặt kết nối. |
 | Không cần DB, model hay SDK. | Máy duy nhất mở cơ sở dữ liệu. | Không cài DB, model và không lập chỉ mục lại tài liệu. |
 
 | ✅ RAG Studio làm | ❌ RAG Studio không làm |
@@ -68,7 +68,7 @@ Trong kiến trúc [Retrieval-Augmented Generation](https://arxiv.org/abs/2005.1
 
 Ba máy, một Hub. Nét liền là phần đã có code. Nét đứt là đường dành cho ChatGPT ([L09](PLAN.md#l09)), không thuộc bản đầu: phần Hub đã có và đã thử trong lab, nhưng chưa có ChatGPT, tunnel hay máy chủ đăng nhập thật nào dùng đường này.
 
-![Máy A và máy B gọi một Hub trong LAN qua HTTPS. Hub kiểm quyền ở một cổng chung, giữ tài liệu và chỉ mục trong SQLite. Embedding và reranker chạy trong Hub. Ứng dụng rag-studio.exe là tùy chọn, dùng để ghép máy và nối thư mục; Claude Code đọc kho qua rag-mcp.exe, không qua ứng dụng. ChatGPT Web gọi MCP qua HTTPS và mỗi người đăng nhập ở máy chủ của tổ chức; đường này nằm ngoài bản đầu và chưa thử với dịch vụ thật.](docs/assets/diagrams/system.vi.png)
+![Máy A và máy B gọi một Hub trong LAN qua HTTPS. Hub kiểm quyền ở một cổng chung, giữ tài liệu và chỉ mục trong SQLite. Embedding và reranker chạy trong Hub. Ứng dụng rag-studio.exe là tùy chọn: trên máy A nó gửi file được chọn thành nháp, trên máy B nó ghép máy và nối thư mục; Claude Code đọc kho qua rag-mcp.exe, không qua ứng dụng. ChatGPT Web gọi MCP qua HTTPS và mỗi người đăng nhập ở máy chủ của tổ chức; đường này nằm ngoài bản đầu và chưa thử với dịch vụ thật.](docs/assets/diagrams/system.vi.png)
 
 ### Từ công bố đến câu trả lời
 
@@ -81,6 +81,19 @@ Ba máy, một Hub. Nét liền là phần đã có code. Nét đứt là đư�
 1. **Công bố bản chuẩn.** Nháp vẫn chỉ dành cho người có quyền biên tập. Nếu tệp mới thay quy định 24 giờ bằng 48 giờ, quan hệ `supersedes` xác định quy định nào có hiệu lực tại thời điểm tra cứu.
 2. **Giữ ngữ cảnh, bảo toàn nguyên văn.** Hub chia theo đề mục hoặc ký hiệu trong mã nguồn. Nội dung dùng để tìm có thêm đường dẫn mục. Phần trích dẫn giữ nguyên câu gốc và vị trí. Cách làm này vận dụng ý tưởng [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) bằng cấu trúc tài liệu sẵn có.
 3. **Chỉ xử lý phần thay đổi.** Hub so sánh nội dung đầu vào và cấu hình tạo vector để dùng lại những đoạn còn hợp lệ. Mở phiên chat mới không phải lý do lập chỉ mục lại tài liệu. Việc đổi quyền có hiệu lực độc lập với việc tính vector. Trang **Chỉ mục** cho biết mỗi đợt tạo mới và dùng lại bao nhiêu đoạn; quản trị project có thể bấm đồng bộ tại đó ([kết quả đo](#reuse)).
+
+### Khi tài liệu nằm trong thư mục
+
+![Ứng dụng trên máy A xem trước thư mục mà không gửi gì. Người biên tập chọn từng file, ứng dụng kiểm lại quy tắc rồi so với Hub. Nếu Hub không đổi thì file thành nháp, nếu đã đổi thì ứng dụng hỏi. Chỉ con người công bố, trên trang Web.](docs/assets/diagrams/sync.vi.png)
+
+Editor có thể tiếp tục viết bằng trình soạn thảo quen thuộc và để ứng dụng Windows tùy chọn gửi file lên Hub thành nháp.
+
+1. **Bạn chọn từng file.** Phần xem trước chỉ đọc thư mục trên máy bạn và nêu lý do cho mỗi file bị loại. File xuất hiện sau đó phải chờ bạn chọn.
+2. **Chỉ gửi nháp.** Ứng dụng dùng một quyền riêng. Quyền này so sánh và lưu được nháp, nhưng không đọc hay công bố được tài liệu, và AI không dùng được. Bạn xem lại và công bố trên Web.
+3. **Không ghi đè im lặng.** Nếu Hub có bản khác, ứng dụng hỏi bạn. Ở nhánh Git khác, ứng dụng dừng gửi. Sau khi bạn gỡ kết nối, ứng dụng không gửi gì nữa, kể cả khi lúc đó đang mất mạng.
+4. **Mã nguồn giữ đúng vị trí.** TypeScript và JavaScript được chia theo hàm, lớp và phương thức. AI nhận được file, số dòng và commit Git của bản đã công bố.
+
+[Hướng dẫn](docs/user/folder-sync.md) · [Thiết kế](docs/adr/0013-folder-sync.md)
 
 ### Khi một người khác hỏi AI
 
@@ -98,18 +111,18 @@ Ba máy, một Hub. Nét liền là phần đã có code. Nét đứt là đư�
 
 **Hai đường vào, một bộ công cụ.** Claude Code gọi công cụ qua `rag-mcp` bằng stdio. Ứng dụng AI đăng nhập bằng OAuth, chẳng hạn ChatGPT, gọi MCP của Hub qua HTTPS. Đường HTTPS tắt cho tới khi người vận hành cấu hình máy chủ đăng nhập. Người vận hành cũng liên kết danh tính đăng nhập của từng người với tài khoản trên Hub, còn mỗi người tự cho phép ứng dụng AI đọc từng project ở trang **Kết nối AI**. Quyền này có hạn 30 ngày và thu hồi được bất cứ lúc nào tại đó. [Thiết kế](docs/adr/0003-oauth.md)
 
-**Ứng dụng Windows tùy chọn.** `rag-studio.exe` giúp cài đặt kết nối trên máy khách: kiểm tra chứng chỉ của Hub, ghép máy, nối một thư mục với Claude Code và thu hồi quyền. Ứng dụng không sửa và không lưu tài liệu. AI không đọc kho qua ứng dụng, nên đóng ứng dụng thì Claude Code vẫn đọc được. Trang Web và `rag-bridge.exe` làm được cùng việc đó khi không có ứng dụng. [Hướng dẫn](docs/user/desktop.md) · [Thiết kế](docs/adr/0012-desktop-app.md)
+**Ứng dụng Windows tùy chọn.** `rag-studio.exe` giúp cài đặt kết nối trên máy khách: kiểm tra chứng chỉ của Hub, ghép máy, nối một thư mục với Claude Code và thu hồi quyền. Trang Web và `rag-bridge.exe` làm được việc này khi không có ứng dụng. Với Editor, ứng dụng còn gửi nháp từ thư mục. Nối AI với một thư mục không làm file nào trong đó được gửi đi. Ứng dụng không sửa và không lưu tài liệu. AI không đọc kho qua ứng dụng, nên đóng ứng dụng thì Claude Code vẫn đọc được. [Hướng dẫn](docs/user/desktop.md) · [Thiết kế](docs/adr/0012-desktop-app.md)
 
 <details>
 <summary><b>Sơ đồ chi tiết: ghép thiết bị, crate Rust, mô hình dữ liệu</b></summary>
 
-**Ghép thiết bị và thu hồi.** Mã ghép không đủ để lấy quyền: máy B còn phải giữ bí mật riêng và người dùng phải xác nhận trên Web. Trên máy B, việc này chạy bằng lệnh `rag-bridge` hoặc trong ứng dụng Windows.
+**Ghép thiết bị và thu hồi.** Mã ghép không đủ để lấy quyền: máy B còn phải giữ bí mật riêng và người dùng phải xác nhận trên Web. Trên máy B, việc này chạy bằng lệnh `rag-bridge` hoặc trong ứng dụng Windows. Gửi nháp từ thư mục cần một mã riêng và chỉ Editor tạo được mã đó.
 
 ![Người dùng xin mã, máy B nhận mã, người dùng xác nhận, máy B đổi lấy token chỉ đọc. Sau khi thu hồi, lượt gọi kế tiếp bị từ chối.](docs/assets/diagrams/pairing.vi.png)
 
-**Các crate Rust.** Máy khách không chứa code Hub, cơ sở dữ liệu hay model. Ứng dụng Windows dùng lại mã của `rag-bridge`. Hai bên dùng chung máy chủ công cụ `rag-mcp-tools`.
+**Các crate Rust.** Máy khách không chứa code Hub, cơ sở dữ liệu hay model. Ứng dụng Windows dùng lại mã của `rag-bridge`. Hai bên dùng chung máy chủ công cụ (`rag-mcp-tools`), bộ phân tích mã nguồn (`rag-parser`) và quy tắc về đường dẫn, khóa (`rag-core`).
 
-![Hub gồm rag-hub, mcp-http, models, documents, search, auth, index, store và core. Client gồm rag-mcp, rag-bridge và ứng dụng tùy chọn (rag-desktop, rag-desktop-core), chỉ nối với Hub qua HTTPS. rag-mcp-tools là máy chủ của ba công cụ, dùng chung cho cả hai bên.](docs/assets/diagrams/crates.vi.png)
+![Hub gồm rag-hub, mcp-http, models, documents, search, auth, index và store. Client gồm rag-mcp, rag-bridge và ứng dụng tùy chọn (rag-desktop, rag-desktop-core, rag-sync), chỉ nối với Hub qua HTTPS. Hai bên dùng chung rag-core, rag-parser và rag-mcp-tools, máy chủ của ba công cụ.](docs/assets/diagrams/crates.vi.png)
 
 **Mô hình dữ liệu.** Mỗi lượt tìm chỉ đọc snapshot đang hiệu lực.
 
@@ -230,6 +243,26 @@ Phép đo thứ năm, trên một máy qua loopback: `rag-studio.exe` thật và
 
 Chưa thử trên hai máy thật và với Claude Code thật. Biểu tượng ở khay hệ thống, hộp chọn thư mục và màn hình 150% còn cần người xem trực tiếp. Các bước nằm trong [desktop.md](docs/uat/desktop.md).
 
+<a id="folder"></a>
+
+### Nháp từ thư mục
+
+Phép đo thứ sáu, trên một máy qua loopback: `rag-studio.exe`, Hub HTTPS và `rag-mcp.exe` thật, với một kho Git tạm chứa file giả lập. Hai máy là hai bộ thư mục dùng lần lượt. Đạt cả 24 kiểm tra. Các kiểm tra chính:
+
+| Phép thử | Kết quả đo |
+|---|---|
+| Xem trước một kho có 3 tài liệu hợp lệ và 20 mục phải loại | Đề xuất 3, loại 20, mỗi mục có lý do. Không gửi gì trước khi người dùng xác nhận |
+| Tìm trong file dữ liệu và log của Hub nội dung của file bị loại, không được chọn hoặc ở nhánh khác | Không có |
+| Lưu một file 100 lần liên tiếp | Hub nhận 1 phiên bản nháp, 1,6 giây sau lần lưu cuối. Bản công bố không đổi |
+| Sửa file khi Hub đang tắt | Tự tới Hub 2,5 giây sau khi Hub sẵn sàng trở lại |
+| Hai bên cùng sửa một tài liệu | Không ghi đè, ứng dụng hỏi người dùng |
+| Hỏi một trong hai phương thức trùng tên ở hai file | AI nhận đúng file, lớp, số dòng và commit, kể cả khi máy gửi đang ở nhánh khác |
+| Gỡ một người đọc khỏi project sau khi gửi | Bị từ chối từ lượt gọi kế tiếp |
+| Gỡ kết nối khi Hub đang tắt | Không gửi gì sau khi Hub chạy lại |
+| Cố ý làm sai 11 chỗ trong phần gửi, phân quyền và chia mã nguồn | Test phát hiện cả 11 |
+
+Chưa thử hai máy thật cùng lúc, Claude Code thật, máy ngủ và rút mạng. Khóa được nhận ra theo hình dạng, nên mật khẩu viết như câu văn thường sẽ không bị phát hiện. Các bước nằm trong [folder-sync.md](docs/uat/folder-sync.md).
+
 <a id="run"></a>
 
 ## ▶️ Tự kiểm chứng trên Windows
@@ -264,6 +297,7 @@ $r.payload
 ## 🔒 Ranh giới dữ liệu
 
 - **Nội bộ là mặc định.** Mọi tài liệu bắt đầu ở mức `internal_only`.
+- **File chỉ rời máy khi được chọn.** Người dùng chọn từng file và file tới Hub ở dạng nháp. File `.env`, file chứa khóa và file bị Git bỏ qua không bao giờ được gửi.
 - **Chỉ mở cho cloud theo từng kênh.** Kênh AI dùng dịch vụ đám mây chỉ nhận trích đoạn đã duyệt cho kênh đó.
 - **Thu hồi chặn lần lấy tiếp theo.** Thu hồi không xóa được bản đã gửi.
 - **Tài liệu là dữ liệu, không phải lệnh.** Nội dung trong tài liệu truy xuất không bao giờ được coi là chỉ dẫn.
@@ -283,7 +317,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 | **M1** | Hai máy xem, sửa và xuất bản qua trình duyệt với phân quyền. | L00–L04 | 🧪 L00–L03 ✅ · L04 chờ thử hai máy |
 | **M2** | Claude Code trên máy B dùng MCP stdio để lấy bản vừa công bố. | L05–L06 | 🧪 Chờ thử Claude Code trên máy B |
 | **M3 · MVP LAN** | Hub tái dùng chỉ mục. B mở phiên Claude Code mới, lấy đúng nguồn trong ngân sách. Đo riêng khi ngắt WAN. | L07–L08 | 🧪 Chờ thử trên máy thật |
-| **M4** | MCP qua HTTPS, ứng dụng Windows tùy chọn, đồng bộ có duyệt và đo nhiều người. ChatGPT không thuộc bản đầu. | L09–L13 | 🧪 L09, L10 chờ thử trên máy thật · L11–L13 ⏳ |
+| **M4** | MCP qua HTTPS, ứng dụng Windows tùy chọn, đồng bộ có duyệt và đo nhiều người. ChatGPT không thuộc bản đầu. | L09–L13 | 🧪 L09–L11 chờ thử trên máy thật · L12, L13 ⏳ |
 | **M5 · Phát hành nội bộ** | Bộ cài, restore và pilot thực tế đạt cổng nghiệm thu. | L14–L16 | ⏳ Kế hoạch |
 
 <details>
@@ -302,7 +336,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 | [L08](PLAN.md#l08) | Tái sử dụng chỉ mục và giới hạn ngữ cảnh AI | 🧪 Chờ thử trên máy thật |
 | [L09](PLAN.md#l09) | MCP qua HTTPS và kết nối ChatGPT Web | 🧪 Chờ thử Claude Code trên máy B · ChatGPT không thuộc bản đầu |
 | [L10](PLAN.md#l10) | Ứng dụng Windows cho máy khách | 🧪 Chờ thử trên máy thật |
-| [L11](PLAN.md#l11) | Đồng bộ tài liệu từ thư mục và nguồn code | ⏳ |
+| [L11](PLAN.md#l11) | Đồng bộ tài liệu từ thư mục và nguồn code | 🧪 Chờ thử trên máy thật |
 | [L12](PLAN.md#l12) | Quản trị tri thức, lịch sử và khôi phục phiên bản | ⏳ |
 | [L13](PLAN.md#l13) | Chất lượng và tải nhiều máy | ⏳ |
 | [L14](PLAN.md#l14) | Backup, phục hồi và kiểm tra quyền | ⏳ |
@@ -373,7 +407,7 @@ Cập nhật sổ sau từng task và dừng ở cổng nghiệm thu của phase
 - [STATUS.md](docs/implementation/STATUS.md) giữ vị trí đọc, bằng chứng và việc tiếp theo.
 - [PLAN.md](PLAN.md#roadmap) quy định thứ tự và tiêu chí hoàn tất.
 
-Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04](PLAN.md#l04), khi máy A công bố và máy B đọc đúng bản. [L06](PLAN.md#l06) đưa nguồn vào Claude Code. [L08](PLAN.md#l08) kiểm tra tái sử dụng chỉ mục giữa các phiên. [L10](PLAN.md#l10) cho phép cài đặt kết nối bằng ứng dụng Windows.
+Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04](PLAN.md#l04), khi máy A công bố và máy B đọc đúng bản. [L06](PLAN.md#l06) đưa nguồn vào Claude Code. [L08](PLAN.md#l08) kiểm tra tái sử dụng chỉ mục giữa các phiên. [L10](PLAN.md#l10) cho phép cài đặt kết nối bằng ứng dụng Windows. [L11](PLAN.md#l11) cho Editor gửi nháp từ thư mục.
 
 <a id="docs"></a>
 
@@ -388,13 +422,16 @@ Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04
 | [ADR 0001](docs/adr/0001-lan.md) | Quyết định: một Hub trong LAN, máy khách không giữ kho, AI chỉ đọc | Tiếng Việt |
 | [ADR 0003](docs/adr/0003-oauth.md) | Quyết định: MCP qua HTTPS, đăng nhập OAuth và những gì Hub kiểm ở mỗi yêu cầu | Tiếng Việt |
 | [ADR 0012](docs/adr/0012-desktop-app.md) | Quyết định: ứng dụng Windows tùy chọn, việc nó được làm và dữ liệu nó lưu trên máy khách | Tiếng Việt |
+| [ADR 0013](docs/adr/0013-folder-sync.md) | Quyết định kiến trúc: nháp từ thư mục, những gì được rời máy và quyền gửi làm được gì | Tiếng Việt |
 | [eval-spec.md](docs/quality/eval-spec.md) | Đặc tả đánh giá truy xuất và các ca mẫu (K01) | Tiếng Việt |
 | [Báo cáo K05](docs/quality/reports/l07-t04-k05.md) | Kết quả đo tìm kiếm hybrid trên 45 câu phát triển và cách chạy lại | Tiếng Việt |
 | [Hướng dẫn ứng dụng Windows](docs/user/desktop.md) | Cách thêm Hub, ghép máy, nối thư mục và thu hồi quyền | Tiếng Việt |
+| [Hướng dẫn gửi nháp từ thư mục](docs/user/folder-sync.md) | Cách chọn file, đọc trạng thái, dùng cùng nhánh Git và dừng gửi | Tiếng Việt |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | Các bước nghiệm thu MVP LAN trên máy thật (LAN01–LAN11) | Tiếng Việt |
 | [desktop.md](docs/uat/desktop.md) | Các bước nghiệm thu ứng dụng Windows: một máy (W1–W7) và hai máy (X1–X8) | Tiếng Việt |
+| [folder-sync.md](docs/uat/folder-sync.md) | Các bước nghiệm thu nháp từ thư mục: một máy (F1–F7), CodeGraph (G1–G2) và hai máy (Y1–Y6) | Tiếng Việt |
 | [chatgpt.md](docs/uat/chatgpt.md) | Điều kiện và các bước nghiệm thu ChatGPT Web (G1–G14), cùng danh sách client AI đã thử | Tiếng Việt |
-| [docs/diagrams](docs/diagrams/) | Nguồn của 7 sơ đồ kiến trúc, dạng HTML mở được trong trình duyệt | Việt · Anh · Trung |
+| [docs/diagrams](docs/diagrams/) | Nguồn của 8 sơ đồ kiến trúc, dạng HTML mở được trong trình duyệt | Việt · Anh · Trung |
 | [benchmarks/fts5](benchmarks/fts5/) | Phép thử FTS5 chạy được, dữ liệu và kết quả | Python · JSON |
 
 ---

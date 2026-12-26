@@ -23,9 +23,9 @@
 > **Early development. Nothing to install yet, and not at MVP.** Status as of 2026-12-26.
 >
 > - ✅ **Gates passed ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** the Windows environment, the Rust Hub and shared web UI, HTTPS with users and permissions, versioned documents (draft, publish, withdraw) and BM25 search. Criteria [K02](PLAN.md#k02) and [K03](PLAN.md#k03) pass at the keyword-search level.
-> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L10](PLAN.md#l10)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio, embeddings with reranked hybrid search on the Hub, index reuse with an index page and limits on what the AI reads, the same 3 tools over HTTPS with OAuth sign-in, and an optional Windows app that pairs a machine and connects folders to Claude Code. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
+> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L11](PLAN.md#l11)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio, embeddings with reranked hybrid search on the Hub, index reuse with an index page and limits on what the AI reads, the same 3 tools over HTTPS with OAuth sign-in, an optional Windows app that pairs a machine and connects folders to Claude Code, and drafts sent from a folder, including TypeScript and JavaScript source. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
 > - 🎯 **The first release supports Claude Code only.** The Hub's side of the ChatGPT connection is built and off by default. It has not been tried with a real ChatGPT and is not part of the first release.
-> - ⏳ **Next:** the [LAN MVP checks](docs/uat/lan-mvp.md) and the [Windows app checks](docs/uat/desktop.md) on real machines, then syncing documents from folders ([L11](PLAN.md#l11)). See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
+> - ⏳ **Next:** the checks on real machines for the [LAN MVP](docs/uat/lan-mvp.md), the [Windows app](docs/uat/desktop.md) and [drafts from a folder](docs/uat/folder-sync.md), then document history and version restore ([L12](PLAN.md#l12)). See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -37,7 +37,7 @@ Three machines, three roles:
 
 | 📝 Machine A · Editor | 🖥️ Machine H · Hub | 💬 Machine B · AI user |
 |---|---|---|
-| Edits drafts and publishes them in a browser. | A Rust Windows Service that owns documents, versions, permissions, the index and embeddings. | Asks in **Claude Code**. The AI calls read-only tools on the Hub. An optional Windows app helps set up the connection. |
+| Edits drafts and publishes them in a browser. Can also send chosen files of a folder as drafts from the optional Windows app. | A Rust Windows Service that owns documents, versions, permissions, the index and embeddings. | Asks in **Claude Code**. The AI calls read-only tools on the Hub. An optional Windows app helps set up the connection. |
 | Needs no database, model or SDK. | The only machine that opens the database. | Installs no database or model and never re-indexes documents. |
 
 | ✅ RAG Studio does | ❌ RAG Studio does not |
@@ -68,7 +68,7 @@ In a [Retrieval-Augmented Generation](https://arxiv.org/abs/2005.11401) system, 
 
 Three machines, one Hub. Solid lines are built. The dashed path is for ChatGPT ([L09](PLAN.md#l09)) and is not part of the first release: the Hub's side is built and tested in a lab, but no real ChatGPT, tunnel or company sign-in has used it yet.
 
-![Machines A and B call one Hub in the LAN over HTTPS. The Hub checks access at a single entry point and keeps documents and index in SQLite. Embeddings and the reranker run inside the Hub. The rag-studio.exe app is optional and is used to pair the machine and connect folders; Claude Code reads through rag-mcp.exe, not through the app. ChatGPT Web calls MCP over HTTPS and each person signs in at the organization's identity provider; this path is not in the first release and has not been tried with the real services.](docs/assets/diagrams/system.en.png)
+![Machines A and B call one Hub in the LAN over HTTPS. The Hub checks access at a single entry point and keeps documents and index in SQLite. Embeddings and the reranker run inside the Hub. The rag-studio.exe app is optional: on machine A it sends chosen files as drafts, on machine B it pairs the machine and connects folders; Claude Code reads through rag-mcp.exe, not through the app. ChatGPT Web calls MCP over HTTPS and each person signs in at the organization's identity provider; this path is not in the first release and has not been tried with the real services.](docs/assets/diagrams/system.en.png)
 
 ### From publishing to an answer
 
@@ -81,6 +81,19 @@ Three machines, one Hub. Solid lines are built. The dashed path is for ChatGPT (
 1. **Publish an approved version.** Drafts stay visible to editors only. If a new file replaces a 24-hour rule with 48 hours, a `supersedes` relation decides which rule is in force at lookup time.
 2. **Keep the context, preserve the wording.** The Hub splits documents by heading, or by symbol in source code, and adds the section path to the text used for search. The quoted excerpt keeps the original sentence and its position. This applies the idea behind [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) using the document's own structure.
 3. **Process only what changed.** The Hub compares input content and embedding settings, so chunks that are still valid get reused. Opening a new chat is never a reason to re-index. Permission changes take effect independently of vector computation. The **Index** page shows how many chunks each run created and reused, and a project admin can start a sync there ([measured results](#reuse)).
+
+### When the documents live in a folder
+
+![The app on machine A previews a folder without sending anything. The editor chooses file by file, the app checks the rules again and compares with the Hub. If the Hub has not changed, the file becomes a draft; if it has, the app asks. Only a person publishes, on the Web.](docs/assets/diagrams/sync.en.png)
+
+An Editor can keep writing in their usual text editor and let the optional Windows app send the files to the Hub as drafts.
+
+1. **You choose every file.** The preview reads the folder on your machine only and gives a reason for each file it leaves out. A file that appears later waits for your choice.
+2. **Drafts only.** The app uses a credential of its own. It can compare and store drafts, but it cannot read documents or publish them, and an AI cannot use it. You review and publish on the Web.
+3. **No silent overwrite.** If the Hub has a different version, the app asks you. On another Git branch it stops. After you end the connection it sends nothing more, even if you were offline at that moment.
+4. **Source code keeps its place.** TypeScript and JavaScript are split by function, class and method. The AI gets the file, the lines and the Git commit of the published version.
+
+[User guide (Vietnamese)](docs/user/folder-sync.md) · [Design (Vietnamese)](docs/adr/0013-folder-sync.md)
 
 ### When someone else asks the AI
 
@@ -98,18 +111,18 @@ Three machines, one Hub. Solid lines are built. The dashed path is for ChatGPT (
 
 **Two ways in, one set of tools.** Claude Code reaches the tools through `rag-mcp` over stdio. An AI app that signs in with OAuth, such as ChatGPT, calls the Hub over HTTPS. The HTTPS way stays off until an operator configures a sign-in server. The operator also links each person's sign-in to their Hub account, and each person allows the AI app, one project at a time, on the **AI connections** page. That permission lasts 30 days and can be revoked there at any time. [Design (Vietnamese)](docs/adr/0003-oauth.md)
 
-**An optional Windows app.** `rag-studio.exe` sets up the connection on a client machine. It checks the Hub's certificate, pairs the machine, connects a folder to Claude Code and revokes access. It neither edits nor stores documents. The AI does not read through it, so Claude Code keeps working when the app is closed. The web UI and `rag-bridge.exe` can do the same job without it. [User guide (Vietnamese)](docs/user/desktop.md) · [Design (Vietnamese)](docs/adr/0012-desktop-app.md)
+**An optional Windows app.** `rag-studio.exe` sets up the connection on a client machine. It checks the Hub's certificate, pairs the machine, connects a folder to Claude Code and revokes access. The web UI and `rag-bridge.exe` can do that job without it. For an Editor, it also sends drafts from a folder. Connecting an AI to a folder sends none of its files. The app neither edits nor stores documents. The AI does not read through it, so Claude Code keeps working when the app is closed. [User guide (Vietnamese)](docs/user/desktop.md) · [Design (Vietnamese)](docs/adr/0012-desktop-app.md)
 
 <details>
 <summary><b>Detailed diagrams: device pairing, Rust crates, data model</b></summary>
 
-**Pairing and revoking a device.** The pairing code alone grants nothing: machine B must also hold its own secret, and the person must confirm on the Web. On machine B, this runs from the `rag-bridge` command line or from the Windows app.
+**Pairing and revoking a device.** The pairing code alone grants nothing: machine B must also hold its own secret, and the person must confirm on the Web. On machine B, this runs from the `rag-bridge` command line or from the Windows app. Sending drafts from a folder needs a separate code, and only an Editor can create one.
 
 ![A person asks for a code, machine B claims it, the person confirms, and machine B redeems a read-only token. After a revoke the next call is refused.](docs/assets/diagrams/pairing.en.png)
 
-**Rust crates.** The client contains no Hub code, no database and no model. The Windows app reuses the code of `rag-bridge`. Both sides use the same tool server, `rag-mcp-tools`.
+**Rust crates.** The client contains no Hub code, no database and no model. The Windows app reuses the code of `rag-bridge`. Both sides use the same tool server (`rag-mcp-tools`), the same source code parser (`rag-parser`) and the same path and key rules (`rag-core`).
 
-![The Hub is made of rag-hub, mcp-http, models, documents, search, auth, index, store and core. The client is rag-mcp, rag-bridge and the optional app (rag-desktop, rag-desktop-core), joined to the Hub only by HTTPS. Both sides share rag-mcp-tools, the server of the three tools.](docs/assets/diagrams/crates.en.png)
+![The Hub is made of rag-hub, mcp-http, models, documents, search, auth, index and store. The client is rag-mcp, rag-bridge and the optional app (rag-desktop, rag-desktop-core, rag-sync), joined to the Hub only by HTTPS. Both sides share rag-core, rag-parser and rag-mcp-tools, the server of the three tools.](docs/assets/diagrams/crates.en.png)
 
 **Data model.** Each search reads only the active snapshot.
 
@@ -230,6 +243,26 @@ A fifth measurement, on one machine over loopback: the real `rag-studio.exe` and
 
 Two real machines and a real Claude Code have not been tried yet. The tray icon, the folder picker and a display at 150% still need a person to look at them. [desktop.md](docs/uat/desktop.md) lists the steps.
 
+<a id="folder"></a>
+
+### Drafts from a folder
+
+A sixth measurement, on one machine over loopback: the real `rag-studio.exe`, an HTTPS Hub and `rag-mcp.exe`, with a temporary Git repository of synthetic files. The two machines are two sets of folders used one after the other. All 24 checks pass. The main ones:
+
+| Check | Measured |
+|---|---|
+| Previewing a repository with 3 allowed documents and 20 entries that must stay out | 3 offered, 20 left out, each with a reason. Nothing sent before the person confirms |
+| Searching the Hub's data files and logs for text of files that were left out, not chosen or on another branch | Not found |
+| Saving a file 100 times in a row | The Hub receives 1 draft version, 1.6 s after the last save. The published version does not change |
+| Changing a file while the Hub is off | It arrives by itself 2.5 s after the Hub is ready again |
+| Both sides changed the same document | Nothing is overwritten, the app asks |
+| Asking for one of two methods with the same name in two files | The AI gets the right file, class, lines and commit, even while the sending machine is on another branch |
+| Removing a reader from the project after the upload | Refused from the next call |
+| Ending the connection while the Hub is off | Nothing is sent after the Hub is back |
+| 11 faults planted in the sending, permission and code-splitting logic | The tests catch all 11 |
+
+Two real machines at the same time, a real Claude Code, a sleeping computer and an unplugged network have not been tried yet. Keys are recognized by their shape, so a password written as an ordinary sentence is not detected. [folder-sync.md](docs/uat/folder-sync.md) lists the steps.
+
 <a id="run"></a>
 
 ## ▶️ Try it yourself (Windows)
@@ -264,6 +297,7 @@ $r.payload
 ## 🔒 Data boundaries
 
 - **Internal by default.** Every document starts as `internal_only`.
+- **Files leave a machine only when chosen.** A person picks each file, and it arrives as a draft. Files with `.env` names, keys or ignored by Git are never sent.
 - **Cloud access is opt-in, per channel.** An AI channel that uses a cloud service only receives excerpts approved for that channel.
 - **Revocation blocks the next call.** It cannot take back what was already sent.
 - **Documents are data, not instructions.** Text inside retrieved documents is never treated as a command.
@@ -283,7 +317,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 | **M1** | Two machines view, edit and publish through the browser, with permissions. | L00–L04 | 🧪 L00–L03 ✅ · L04 awaits two machines |
 | **M2** | Claude Code on machine B fetches the just-published version over MCP stdio. | L05–L06 | 🧪 Awaits Claude Code on machine B |
 | **M3 · LAN MVP** | The Hub reuses its index. A new Claude Code session gets the right sources within budget. Measured separately with the WAN disconnected. | L07–L08 | 🧪 Awaits real machines |
-| **M4** | MCP over HTTPS, the optional Windows app, reviewed sync and multi-user load. ChatGPT is outside the first release. | L09–L13 | 🧪 L09, L10 await real machines · L11–L13 ⏳ |
+| **M4** | MCP over HTTPS, the optional Windows app, reviewed sync and multi-user load. ChatGPT is outside the first release. | L09–L13 | 🧪 L09–L11 await real machines · L12, L13 ⏳ |
 | **M5 · Internal release** | Installer, restore and a real pilot pass the acceptance gates. | L14–L16 | ⏳ Planned |
 
 <details>
@@ -302,7 +336,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 | [L08](PLAN.md#l08) | Index reuse and AI context limits | 🧪 Awaits real machines |
 | [L09](PLAN.md#l09) | MCP over HTTPS and ChatGPT Web | 🧪 Awaits Claude Code on machine B · ChatGPT outside the first release |
 | [L10](PLAN.md#l10) | Windows client app | 🧪 Awaits real machines |
-| [L11](PLAN.md#l11) | Sync documents from folders and source code | ⏳ |
+| [L11](PLAN.md#l11) | Sync documents from folders and source code | 🧪 Awaits real machines |
 | [L12](PLAN.md#l12) | Knowledge governance, history and version restore | ⏳ |
 | [L13](PLAN.md#l13) | Quality and multi-machine load | ⏳ |
 | [L14](PLAN.md#l14) | Backup, recovery and permission checks | ⏳ |
@@ -373,7 +407,7 @@ Update the ledger after each task and stop at that phase's acceptance gate.
 - [STATUS.md](docs/implementation/STATUS.md) keeps the current position, the evidence and the next step.
 - [PLAN.md](PLAN.md#roadmap) sets the order of work and the definition of done.
 
-The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A publishes and machine B reads the right version. [L06](PLAN.md#l06) brings sources into Claude Code, [L08](PLAN.md#l08) checks index reuse across sessions, and [L10](PLAN.md#l10) lets people set up the connection in a Windows app.
+The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A publishes and machine B reads the right version. [L06](PLAN.md#l06) brings sources into Claude Code, [L08](PLAN.md#l08) checks index reuse across sessions, [L10](PLAN.md#l10) lets people set up the connection in a Windows app, and [L11](PLAN.md#l11) lets an Editor send drafts from a folder.
 
 > [!NOTE]
 > The planning documents are written in Vietnamese, and `CLAUDE.md` asks Claude Code to work in Vietnamese.
@@ -391,13 +425,16 @@ The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A
 | [ADR 0001](docs/adr/0001-lan.md) | Decision record: one Hub in the LAN, clients keep no store, AI is read-only | Vietnamese |
 | [ADR 0003](docs/adr/0003-oauth.md) | Decision record: MCP over HTTPS, OAuth sign-in and what the Hub checks on every request | Vietnamese |
 | [ADR 0012](docs/adr/0012-desktop-app.md) | Decision record: the optional Windows app, what it may do and what it keeps on the client | Vietnamese |
+| [ADR 0013](docs/adr/0013-folder-sync.md) | Decision record: drafts from a folder, what may leave the machine and what the sending credential can do | Vietnamese |
 | [eval-spec.md](docs/quality/eval-spec.md) | Retrieval evaluation spec and seed cases (K01) | Vietnamese |
 | [K05 report](docs/quality/reports/l07-t04-k05.md) | Hybrid search results on the 45 development questions and how to rerun them | Vietnamese |
 | [Windows app guide](docs/user/desktop.md) | How to add a Hub, pair a machine, connect a folder and revoke access | Vietnamese |
+| [Folder guide](docs/user/folder-sync.md) | How to choose files, read their state, work with Git branches and stop sending | Vietnamese |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | Acceptance steps of the LAN MVP on real machines (LAN01–LAN11) | Vietnamese |
 | [desktop.md](docs/uat/desktop.md) | Acceptance steps of the Windows app: one machine (W1–W7) and two machines (X1–X8) | Vietnamese |
+| [folder-sync.md](docs/uat/folder-sync.md) | Acceptance steps of drafts from a folder: one machine (F1–F7), CodeGraph (G1–G2) and two machines (Y1–Y6) | Vietnamese |
 | [chatgpt.md](docs/uat/chatgpt.md) | Conditions and acceptance steps for ChatGPT Web (G1–G14), and which AI clients have been tried | Vietnamese |
-| [docs/diagrams](docs/diagrams/) | Source of the 7 architecture diagrams, as HTML you can open in a browser | Vietnamese · English · Chinese |
+| [docs/diagrams](docs/diagrams/) | Source of the 8 architecture diagrams, as HTML you can open in a browser | Vietnamese · English · Chinese |
 | [benchmarks/fts5](benchmarks/fts5/) | The runnable FTS5 experiment, its data and results | Python · JSON |
 
 ---

@@ -23,9 +23,9 @@
 > **早期开发阶段，暂无可安装版本，尚未达到 MVP。** 状态截至 2026-12-26。
 >
 > - ✅ **已通过关口（[L00](PLAN.md#l00)–[L03](PLAN.md#l03)）：** Windows 环境、Rust Hub 与共享 Web 界面、带用户与权限的 HTTPS、带版本的文档（草稿、发布、撤回）以及 BM25 检索。标准 [K02](PLAN.md#k02) 和 [K03](PLAN.md#k03) 在关键词检索层面通过。
-> - 🧪 **已实现，待真实机器验证（[L04](PLAN.md#l04)–[L10](PLAN.md#l10)）：** 两台机器通过 Web 读取和编辑、AI 设备配对与只读 REST API，以及 `rag-mcp`：通过 MCP stdio 为 Claude Code 提供 3 个只读工具；还有在 Hub 上运行的嵌入与带重排序的混合检索，索引复用、索引页面和对 AI 读取量的限制，通过 HTTPS 提供的同样 3 个工具（用 OAuth 登录），以及一个可选的 Windows 应用，用于配对机器并把文件夹连接到 Claude Code。自动化测试已在单台机器的回环地址（loopback）上通过。这些关口需等到有 Hub 机器、客户端机器以及机器 B 上真实的 Claude Code 后再验收。
+> - 🧪 **已实现，待真实机器验证（[L04](PLAN.md#l04)–[L11](PLAN.md#l11)）：** 两台机器通过 Web 读取和编辑、AI 设备配对与只读 REST API，以及 `rag-mcp`：通过 MCP stdio 为 Claude Code 提供 3 个只读工具；还有在 Hub 上运行的嵌入与带重排序的混合检索，索引复用、索引页面和对 AI 读取量的限制，通过 HTTPS 提供的同样 3 个工具（用 OAuth 登录），一个可选的 Windows 应用，用于配对机器并把文件夹连接到 Claude Code，以及从文件夹发送草稿（包括 TypeScript 和 JavaScript 源代码）。自动化测试已在单台机器的回环地址（loopback）上通过。这些关口需等到有 Hub 机器、客户端机器以及机器 B 上真实的 Claude Code 后再验收。
 > - 🎯 **首个版本仅支持 Claude Code。** Hub 端的 ChatGPT 接入已实现，默认关闭。它尚未用真实的 ChatGPT 试过，不属于首个版本。
-> - ⏳ **下一步：** 在真实机器上执行[局域网 MVP 验收步骤](docs/uat/lan-mvp.md)和 [Windows 应用验收步骤](docs/uat/desktop.md)，然后是从文件夹同步文档（[L11](PLAN.md#l11)）。参见[路线图](#roadmap)和[实时进度](docs/implementation/STATUS.md)。
+> - ⏳ **下一步：** 在真实机器上验收[局域网 MVP](docs/uat/lan-mvp.md)、[Windows 应用](docs/uat/desktop.md)和[文件夹草稿](docs/uat/folder-sync.md)，然后是文档历史记录与版本恢复（[L12](PLAN.md#l12)）。参见[路线图](#roadmap)和[实时进度](docs/implementation/STATUS.md)。
 
 <a id="overview"></a>
 
@@ -37,7 +37,7 @@ RAG Studio 将团队的文档和检索索引集中在**局域网内的一台 Win
 
 | 📝 机器 A · 编辑者 | 🖥️ 机器 H · Hub | 💬 机器 B · AI 用户 |
 |---|---|---|
-| 在浏览器中编辑草稿并发布。 | 用 Rust 编写的 Windows 服务，负责文档、版本、权限、索引和嵌入向量。 | 在 **Claude Code** 中提问。AI 调用 Hub 上的只读工具。可选的 Windows 应用可帮助设置连接。 |
+| 在浏览器中编辑草稿并发布。也可以用可选的 Windows 应用，把文件夹中选定的文件作为草稿发送。 | 用 Rust 编写的 Windows 服务，负责文档、版本、权限、索引和嵌入向量。 | 在 **Claude Code** 中提问。AI 调用 Hub 上的只读工具。可选的 Windows 应用可帮助设置连接。 |
 | 无需数据库、模型或 SDK。 | 唯一打开数据库的机器。 | 不安装数据库或模型，也不重新索引文档。 |
 
 | ✅ RAG Studio 负责 | ❌ RAG Studio 不做 |
@@ -68,7 +68,7 @@ RAG Studio 将团队的文档和检索索引集中在**局域网内的一台 Win
 
 三台机器，一个 Hub。实线为已实现部分。虚线是供 ChatGPT 使用的路径（[L09](PLAN.md#l09)），不属于首个版本：Hub 端已实现并在实验环境中测试过，但尚无真实的 ChatGPT、隧道或组织登录服务使用过它。
 
-![机器 A 和 B 通过 HTTPS 调用局域网内的同一个 Hub。Hub 在统一入口检查权限，并在 SQLite 中保存文档与索引。嵌入与重排序在 Hub 内运行。rag-studio.exe 应用是可选的，用于配对机器和连接文件夹；Claude Code 通过 rag-mcp.exe 读取，不经过该应用。ChatGPT Web 通过 HTTPS 调用 MCP，每个人在组织的身份提供方登录；这条路径不在首个版本内，也尚未用真实服务验证。](docs/assets/diagrams/system.zh-CN.png)
+![机器 A 和 B 通过 HTTPS 调用局域网内的同一个 Hub。Hub 在统一入口检查权限，并在 SQLite 中保存文档与索引。嵌入与重排序在 Hub 内运行。rag-studio.exe 应用是可选的：在机器 A 上把选定的文件作为草稿发送，在机器 B 上配对机器并连接文件夹；Claude Code 通过 rag-mcp.exe 读取，不经过该应用。ChatGPT Web 通过 HTTPS 调用 MCP，每个人在组织的身份提供方登录；这条路径不在首个版本内，也尚未用真实服务验证。](docs/assets/diagrams/system.zh-CN.png)
 
 ### 从发布到回答
 
@@ -81,6 +81,19 @@ RAG Studio 将团队的文档和检索索引集中在**局域网内的一台 Win
 1. **发布审核后的版本。** 草稿只对有编辑权限的人可见。如果新文件把 24 小时的规定改为 48 小时，`supersedes` 关系会决定查询时哪条规定生效。
 2. **保留上下文，保持原文。** Hub 按标题（源代码则按符号）切分文档，并在用于检索的文本中加入章节路径；引用的摘录保留原句和位置。这是借助文档自身结构来实践 [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) 的思路。
 3. **只处理变更部分。** Hub 比较输入内容和嵌入配置，复用仍然有效的文本块。打开新对话绝不是重新索引的理由。权限变更的生效与向量计算相互独立。**索引**页面显示每个批次新建和复用了多少文本块，项目管理员可以在那里启动同步（[测量结果](#reuse)）。
+
+### 文档保存在文件夹中时
+
+![机器 A 上的应用预览文件夹，不发送任何内容。编辑者逐个选择文件，应用再次检查规则并与 Hub 比较。Hub 未变化时，文件成为草稿；已变化时，应用会询问。只有人能在 Web 上发布。](docs/assets/diagrams/sync.zh-CN.png)
+
+编辑者可以继续使用熟悉的文本编辑器写作，由可选的 Windows 应用把文件作为草稿发送到 Hub。
+
+1. **每个文件都由你选择。** 预览只在你的机器上读取文件夹，并为每个被排除的文件说明原因。之后新出现的文件会等待你选择。
+2. **只发送草稿。** 应用使用单独的凭据。它可以比较和保存草稿，但不能读取或发布文档，AI 也无法使用它。你在 Web 上审阅并发布。
+3. **不会静默覆盖。** 如果 Hub 上有不同的版本，应用会询问你。切换到其他 Git 分支时停止发送。解除连接后不再发送任何内容，即使当时处于离线状态。
+4. **源代码保留位置信息。** TypeScript 和 JavaScript 按函数、类和方法切分。AI 会得到文件、行号以及已发布版本的 Git commit。
+
+[使用指南（越南语）](docs/user/folder-sync.md) · [设计（越南语）](docs/adr/0013-folder-sync.md)
 
 ### 有人向 AI 提问时
 
@@ -98,18 +111,18 @@ RAG Studio 将团队的文档和检索索引集中在**局域网内的一台 Win
 
 **两条入口，同一套工具。** Claude Code 通过 `rag-mcp` 以 stdio 调用这些工具。使用 OAuth 登录的 AI 应用（例如 ChatGPT）则通过 HTTPS 调用 Hub。在运维人员配置好登录服务之前，HTTPS 入口保持关闭。运维人员还要把每个人的登录身份与其 Hub 账户关联，而每个人要在 **AI 连接**页面上逐个项目允许该 AI 应用读取。该许可有效期为 30 天，可随时在同一页面撤销。[设计（越南语）](docs/adr/0003-oauth.md)
 
-**可选的 Windows 应用。** `rag-studio.exe` 用于在客户端机器上设置连接：检查 Hub 的证书、配对机器、把文件夹连接到 Claude Code，以及撤销权限。它不编辑也不保存文档。AI 不经过该应用读取知识库，因此关闭应用后 Claude Code 仍可读取。没有该应用时，用 Web 页面和 `rag-bridge.exe` 也能完成同样的工作。[使用指南（越南语）](docs/user/desktop.md) · [设计（越南语）](docs/adr/0012-desktop-app.md)
+**可选的 Windows 应用。** `rag-studio.exe` 用于在客户端机器上设置连接：检查 Hub 的证书、配对机器、把文件夹连接到 Claude Code，以及撤销权限。没有该应用时，用 Web 页面和 `rag-bridge.exe` 也能完成这项工作。对于编辑者，它还能从文件夹发送草稿。把 AI 连接到文件夹不会发送其中的任何文件。该应用不编辑也不保存文档。AI 不经过它读取知识库，因此关闭应用后 Claude Code 仍可读取。[使用指南（越南语）](docs/user/desktop.md) · [设计（越南语）](docs/adr/0012-desktop-app.md)
 
 <details>
 <summary><b>详细图：设备配对、Rust crate、数据模型</b></summary>
 
-**设备配对与撤销。** 仅凭配对码无法获得权限：机器 B 还须持有自己的密钥，并由用户在 Web 上确认。在机器 B 上，可通过 `rag-bridge` 命令或 Windows 应用完成。
+**设备配对与撤销。** 仅凭配对码无法获得权限：机器 B 还须持有自己的密钥，并由用户在 Web 上确认。在机器 B 上，可通过 `rag-bridge` 命令或 Windows 应用完成。从文件夹发送草稿需要单独的配对码，且只有编辑者才能创建。
 
 ![用户申请配对码，机器 B 领取，用户确认，机器 B 换取只读令牌。撤销后，下一次调用即被拒绝。](docs/assets/diagrams/pairing.zh-CN.png)
 
-**Rust crate 结构。** 客户端不包含 Hub 代码、数据库或模型。Windows 应用复用 `rag-bridge` 的代码。双方共用同一个工具服务端 `rag-mcp-tools`。
+**Rust crate 结构。** 客户端不包含 Hub 代码、数据库或模型。Windows 应用复用 `rag-bridge` 的代码。双方共用同一个工具服务端（`rag-mcp-tools`）、源代码解析器（`rag-parser`）以及路径与密钥规则（`rag-core`）。
 
-![Hub 由 rag-hub、mcp-http、models、documents、search、auth、index、store 和 core 组成。客户端为 rag-mcp、rag-bridge 和可选应用（rag-desktop、rag-desktop-core），仅通过 HTTPS 连接 Hub。双方共用 rag-mcp-tools，即三个工具的服务端。](docs/assets/diagrams/crates.zh-CN.png)
+![Hub 由 rag-hub、mcp-http、models、documents、search、auth、index 和 store 组成。客户端为 rag-mcp、rag-bridge 和可选应用（rag-desktop、rag-desktop-core、rag-sync），仅通过 HTTPS 连接 Hub。双方共用 rag-core、rag-parser 和 rag-mcp-tools，即三个工具的服务端。](docs/assets/diagrams/crates.zh-CN.png)
 
 **数据模型。** 每次检索只读取当前生效的快照。
 
@@ -230,6 +243,26 @@ MRR@5 反映第一个正确来源通常排在多靠前的位置。阈值是在�
 
 尚未在两台真实机器上或用真实的 Claude Code 试过。托盘图标、文件夹选择框和 150% 缩放的显示器仍需人工查看。步骤见 [desktop.md](docs/uat/desktop.md)。
 
+<a id="folder"></a>
+
+### 从文件夹发送草稿
+
+第六项测量：在单台机器上通过回环地址运行真实的 `rag-studio.exe`、HTTPS Hub 和 `rag-mcp.exe`，使用一个包含模拟文件的临时 Git 仓库。两台机器由先后使用的两组文件夹代表。24 项检查全部通过，主要包括：
+
+| 测试 | 测量结果 |
+|---|---|
+| 预览一个含 3 个可用文档和 20 个必须排除的条目的仓库 | 提供 3 个，排除 20 个并逐一说明原因。用户确认之前不发送任何内容 |
+| 在 Hub 的数据文件和日志中查找被排除、未选择或位于其他分支的文件内容 | 未发现 |
+| 连续保存一个文件 100 次 | Hub 收到 1 个草稿版本，在最后一次保存后 1.6 秒到达。已发布版本不变 |
+| 在 Hub 关闭期间修改文件 | Hub 恢复就绪 2.5 秒后自动送达 |
+| 双方都修改了同一文档 | 不覆盖，应用询问用户 |
+| 查询两个文件中同名方法之一 | AI 得到正确的文件、类、行号和 commit，即使发送方机器正处于其他分支 |
+| 发送之后把一名读者移出项目 | 从下一次调用起被拒绝 |
+| 在 Hub 关闭期间解除连接 | Hub 恢复后不发送任何内容 |
+| 在发送、权限和代码切分逻辑中故意植入 11 处错误 | 测试全部发现 |
+
+尚未试过两台真实机器同时工作、真实的 Claude Code、计算机睡眠以及拔掉网线。密钥是按形态识别的，因此写成普通句子的密码不会被发现。步骤见 [folder-sync.md](docs/uat/folder-sync.md)。
+
 <a id="run"></a>
 
 ## ▶️ 自行验证（Windows）
@@ -264,6 +297,7 @@ $r.payload
 ## 🔒 数据边界
 
 - **默认仅限内部。** 所有文档默认标记为 `internal_only`。
+- **文件只有被选中才会离开机器。** 用户逐个选择文件，文件以草稿形式到达 Hub。`.env` 文件、含密钥的文件和被 Git 忽略的文件绝不会发送。
 - **云端访问按渠道单独开启。** 使用云服务的 AI 渠道只会收到已为该渠道审核的摘录。
 - **撤销权限会阻止下一次调用。** 但无法收回已经发送的内容。
 - **文档是数据，不是指令。** 检索到的文档内容绝不会被当作命令执行。
@@ -283,7 +317,7 @@ $r.payload
 | **M1** | 两台机器通过浏览器查看、编辑和发布，并有权限控制。 | L00–L04 | 🧪 L00–L03 ✅ · L04 待两台机器验证 |
 | **M2** | 机器 B 上的 Claude Code 通过 MCP stdio 获取刚发布的版本。 | L05–L06 | 🧪 待在机器 B 上用 Claude Code 验证 |
 | **M3 · 局域网 MVP** | Hub 复用索引。新的 Claude Code 会话在预算内取得正确来源。断开外网（WAN）时单独测量。 | L07–L08 | 🧪 待真实机器验证 |
-| **M4** | 基于 HTTPS 的 MCP、可选的 Windows 应用、经审核的同步以及多用户负载。ChatGPT 不属于首个版本。 | L09–L13 | 🧪 L09、L10 待真实机器验证 · L11–L13 ⏳ |
+| **M4** | 基于 HTTPS 的 MCP、可选的 Windows 应用、经审核的同步以及多用户负载。ChatGPT 不属于首个版本。 | L09–L13 | 🧪 L09–L11 待真实机器验证 · L12、L13 ⏳ |
 | **M5 · 内部发布** | 安装包、恢复流程和真实试点通过验收关口。 | L14–L16 | ⏳ 计划中 |
 
 <details>
@@ -302,7 +336,7 @@ $r.payload
 | [L08](PLAN.md#l08) | 索引复用与 AI 上下文限制 | 🧪 待真实机器验证 |
 | [L09](PLAN.md#l09) | 基于 HTTPS 的 MCP 与 ChatGPT Web 接入 | 🧪 待在机器 B 上用 Claude Code 验证 · ChatGPT 不属于首个版本 |
 | [L10](PLAN.md#l10) | Windows 客户端应用 | 🧪 待真实机器验证 |
-| [L11](PLAN.md#l11) | 从文件夹和源代码同步文档 | ⏳ |
+| [L11](PLAN.md#l11) | 从文件夹和源代码同步文档 | 🧪 待真实机器验证 |
 | [L12](PLAN.md#l12) | 知识治理、历史记录与版本恢复 | ⏳ |
 | [L13](PLAN.md#l13) | 质量与多机负载 | ⏳ |
 | [L14](PLAN.md#l14) | 备份、恢复与权限检查 | ⏳ |
@@ -373,7 +407,7 @@ RAG Studio 是一个独立项目，参考了斯坦福大学公开的课程资料
 - [STATUS.md](docs/implementation/STATUS.md) 记录当前位置、证据和下一步。
 - [PLAN.md](PLAN.md#roadmap) 规定工作顺序和完成标准。
 
-第一个向用户证明价值的检查点是 [L04](PLAN.md#l04)：机器 A 发布，机器 B 读到正确版本。[L06](PLAN.md#l06) 把来源接入 Claude Code，[L08](PLAN.md#l08) 检查跨会话的索引复用，[L10](PLAN.md#l10) 让用户通过 Windows 应用设置连接。
+第一个向用户证明价值的检查点是 [L04](PLAN.md#l04)：机器 A 发布，机器 B 读到正确版本。[L06](PLAN.md#l06) 把来源接入 Claude Code，[L08](PLAN.md#l08) 检查跨会话的索引复用，[L10](PLAN.md#l10) 让用户通过 Windows 应用设置连接，[L11](PLAN.md#l11) 让编辑者从文件夹发送草稿。
 
 > [!NOTE]
 > 规划文档使用越南语编写，且 `CLAUDE.md` 要求 Claude Code 使用越南语工作。
@@ -391,13 +425,16 @@ RAG Studio 是一个独立项目，参考了斯坦福大学公开的课程资料
 | [ADR 0001](docs/adr/0001-lan.md) | 架构决策：局域网内一个 Hub，客户端不保存知识库，AI 只读 | 越南语 |
 | [ADR 0003](docs/adr/0003-oauth.md) | 架构决策：基于 HTTPS 的 MCP、OAuth 登录以及 Hub 对每个请求的检查 | 越南语 |
 | [ADR 0012](docs/adr/0012-desktop-app.md) | 架构决策：可选的 Windows 应用、它可以做什么以及在客户端保存什么 | 越南语 |
+| [ADR 0013](docs/adr/0013-folder-sync.md) | 架构决策：从文件夹发送草稿、哪些内容可以离开机器以及发送凭据的权限 | 越南语 |
 | [eval-spec.md](docs/quality/eval-spec.md) | 检索评估规范与种子用例（K01） | 越南语 |
 | [K05 报告](docs/quality/reports/l07-t04-k05.md) | 45 道开发题上的混合检索结果与复现方法 | 越南语 |
 | [Windows 应用指南](docs/user/desktop.md) | 如何添加 Hub、配对机器、连接文件夹和撤销权限 | 越南语 |
+| [文件夹草稿指南](docs/user/folder-sync.md) | 如何选择文件、查看状态、配合 Git 分支使用以及停止发送 | 越南语 |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | 在真实机器上验收局域网 MVP 的步骤（LAN01–LAN11） | 越南语 |
 | [desktop.md](docs/uat/desktop.md) | Windows 应用的验收步骤：单台机器（W1–W7）与两台机器（X1–X8） | 越南语 |
+| [folder-sync.md](docs/uat/folder-sync.md) | 文件夹草稿的验收步骤：单台机器（F1–F7）、CodeGraph（G1–G2）与两台机器（Y1–Y6） | 越南语 |
 | [chatgpt.md](docs/uat/chatgpt.md) | ChatGPT Web 的条件与验收步骤（G1–G14），以及已试过的 AI 客户端清单 | 越南语 |
-| [docs/diagrams](docs/diagrams/) | 7 张架构图的源文件，可在浏览器中打开的 HTML | 越南语 · 英语 · 中文 |
+| [docs/diagrams](docs/diagrams/) | 8 张架构图的源文件，可在浏览器中打开的 HTML | 越南语 · 英语 · 中文 |
 | [benchmarks/fts5](benchmarks/fts5/) | 可运行的 FTS5 实验及其数据和结果 | Python · JSON |
 
 ---
