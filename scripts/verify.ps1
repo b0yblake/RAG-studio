@@ -14,6 +14,7 @@ pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L07 (needs the real models,
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L08 (the same models, and Microsoft Edge)
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L09 (also `npm.cmd ci --ignore-scripts` in scripts/lab-mcp)
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L10 (also WebView2; opens the desktop app for about half a minute)
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L11 (also Git; opens the desktop app once more, for about a minute)
 
 A gate also runs the required tests of every earlier implemented gate
 (regression).
@@ -42,7 +43,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
 # Gates whose suites exist. Extend phase by phase; never add a gate here
 # before its checks are written.
-$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09', 'L10')
+$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09', 'L10', 'L11')
 
 function Exit-Usage([string]$Message) {
     [Console]::Error.WriteLine("verify: $Message")
@@ -60,6 +61,7 @@ catch { Exit-Usage "manifest is not valid JSON: scripts/verify/$Gate.manifest.js
 foreach ($key in 'gate', 'rust', 'web') {
     if (-not $Manifest.PSObject.Properties[$key]) { Exit-Usage "manifest has no '$key'" }
 }
+$HasSync = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L11')
 $HasDesktop = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L10')
 if ($HasDesktop -and -not $Manifest.PSObject.Properties['desktop']) { Exit-Usage "manifest has no 'desktop'" }
 if ($Manifest.gate -ne $Gate) { Exit-Usage "manifest is for gate $($Manifest.gate), not $Gate" }
@@ -701,7 +703,8 @@ Invoke-Step 'contract-static' {
             $tokens = $null; $parseErrors = $null
             $null = [System.Management.Automation.Language.Parser]::ParseFile($smoke, [ref]$tokens, [ref]$parseErrors)
             if ($parseErrors.Count) { $problems.Add("scripts/smoke-desktop.ps1 has $($parseErrors.Count) parse error(s)") }
-            $text = Get-Content -LiteralPath $smoke -Raw
+            # With the part it shares with smoke-sync.ps1 (L11).
+            $text = (Get-Content -LiteralPath $smoke -Raw) + (Get-Content -LiteralPath (Join-Path $RepoRoot 'scripts/lib/DesktopLab.ps1') -Raw)
             if ($text -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b|New-Service|sc(\.exe)?\s+create|SkipCertificateCheck|ignore-certificate-errors|Invoke-WebRequest|Start-BitsTransfer|Set-ExecutionPolicy|-ExecutionPolicy') {
                 $problems.Add('smoke-desktop.ps1 touches the firewall, a certificate store, a service, TLS checks or a script policy, or downloads')
             }
@@ -738,8 +741,62 @@ Invoke-Step 'contract-static' {
         }
         $tree = @(& cargo tree --manifest-path (Join-Path $RepoRoot 'Cargo.toml') -p rag-desktop -e normal --prefix none --locked --offline 2>$null | ForEach-Object { ("$_" -split ' ')[0] } | Sort-Object -Unique)
         if ($LASTEXITCODE -ne 0 -or $tree -notcontains 'rag-desktop-core') { $problems.Add("cargo tree of rag-desktop exited $LASTEXITCODE") }
-        foreach ($crate in ($tree | Where-Object { $_ -match '^(rusqlite|libsqlite3-sys|ort|ort-sys|tokenizers|tantivy|notify|reqwest|axum)$' -or ($_ -match '^rag-' -and $_ -notin 'rag-desktop', 'rag-desktop-core', 'rag-bridge') })) { $problems.Add("the desktop app ships $crate") }
+        # From L11 on it carries rag-sync, which watches and reads the folders a
+        # person chose (its own rules are checked below).
+        foreach ($crate in ($tree | Where-Object { $_ -match '^(rusqlite|libsqlite3-sys|ort|ort-sys|tokenizers|tantivy|reqwest|axum)$' -or ($_ -match '^rag-' -and $_ -notin 'rag-desktop', 'rag-desktop-core', 'rag-bridge', 'rag-sync', 'rag-core', 'rag-parser') })) { $problems.Add("the desktop app ships $crate") }
         $checks.Add('ADR 0012, desktop guide, UAT desktop.md and smoke-desktop.ps1 present and harmless; the window has exactly its own commands, only built-in files, a closed content policy and no network; dependencies pinned; no database, model, folder listing, browser storage, chat or TLS bypass in the desktop app')
+    }
+
+    if ($HasSync) {
+        # L11: the decision, the guide and the acceptance are written down;
+        # the smoke is present and harmless; what uploads can only compare
+        # and store drafts, writes nothing but its own state and starts no
+        # program but Git (read only) and CodeGraph's query; the Hub has no
+        # folder watcher; this repository gets no CodeGraph index.
+        foreach ($doc in 'docs/adr/0013-folder-sync.md', 'docs/user/folder-sync.md', 'docs/uat/folder-sync.md') {
+            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $doc))) { $problems.Add("$doc missing") }
+        }
+        foreach ($name in 'scripts/smoke-sync.ps1', 'scripts/lib/DesktopLab.ps1') {
+            $path = Join-Path $RepoRoot $name
+            if (-not (Test-Path -LiteralPath $path)) { $problems.Add("$name missing"); continue }
+            $tokens = $null; $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { $problems.Add("$name has $($parseErrors.Count) parse error(s)") }
+            if ((Get-Content -LiteralPath $path -Raw) -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b|New-Service|sc(\.exe)?\s+create|SkipCertificateCheck|ignore-certificate-errors|Invoke-WebRequest|Start-BitsTransfer|Set-ExecutionPolicy|-ExecutionPolicy') {
+                $problems.Add("$name touches the firewall, a certificate store, a service, TLS checks or a script policy, or downloads")
+            }
+        }
+        # Program text without the unit tests at the end of each file.
+        $program = @(foreach ($file in Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'crates/sync/src') -Recurse -File -Filter *.rs) {
+                [pscustomobject]@{ Name = $file.Name; Text = ((Get-Content -LiteralPath $file.FullName -Raw) -split '(?m)^#\[cfg\((all\()?test\b')[0] }
+            })
+        if ($program.Count -lt 10) { $problems.Add('crates/sync/src is incomplete') }
+        # One place builds the address, with two endings and no other.
+        $routes = @($program | ForEach-Object { [regex]::Matches($_.Text, '/api/v1/[^"]*') } | ForEach-Object { $_.Value })
+        $uplink = ($program | Where-Object { $_.Name -eq 'hub.rs' }).Text
+        $actions = @([regex]::Matches("$uplink", 'self\.post\("([^"]*)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
+        if (($routes -join ' ') -cne '/api/v1/projects/{}/sync/{action}' -or ($actions -join ' ') -cne 'compare drafts') { $problems.Add("the uploader calls other routes than sync/compare and sync/drafts: $((@($routes) + $actions) -join ', ')") }
+        foreach ($file in $program) {
+            # Opening to read is fine. Only book.rs writes: its own state.
+            $writes = 'remove_file|remove_dir|fs::rename|fs::copy|File::create|fs::write|set_permissions|set_len'
+            if ($file.Name -ne 'book.rs') { $writes += '|create_dir|write_atomic|\.(write|append|create|create_new|truncate)\(true\)' }
+            if ($file.Text -match $writes) { $problems.Add("crates/sync/src/$($file.Name) changes files itself") }
+            if ($file.Text -match 'Command::new' -and $file.Name -notin 'git.rs', 'graph.rs') { $problems.Add("crates/sync/src/$($file.Name) starts a program") }
+        }
+        $book = ($program | Where-Object { $_.Name -eq 'book.rs' }).Text
+        $kept = @([regex]::Matches("$book", 'write_atomic\(([^,]*),|\.open\(([^;]*?)\)\n|create_dir_all\(([^)]*)\)') | ForEach-Object { ($_.Groups[1].Value + $_.Groups[2].Value + $_.Groups[3].Value).Trim() } | Sort-Object)
+        if (($kept -join ' ') -cne '&self.dir &self.dir.join(FILE) dir.join(LOCK)') { $problems.Add("book.rs writes something other than its own state: $($kept -join ', ')") }
+        $git = ($program | Where-Object { $_.Name -eq 'git.rs' }).Text
+        if ([regex]::Matches("$git", 'Command::new').Count -ne 1 -or -not "$git".Contains('.args(["ls-tree", "-r", "-z", "--full-tree", &commit])')) { $problems.Add('Git is asked for more than the files of a commit') }
+        $graph = ($program | Where-Object { $_.Name -eq 'graph.rs' }).Text
+        if (-not $graph -or -not $graph.Contains('"callees"') -or $graph -match '"(init|index|sync|update|watch|serve|install|uninit)"') { $problems.Add('CodeGraph is asked for more than callees, or not at all') }
+        $uploads = Get-Content -LiteralPath (Join-Path $RepoRoot 'apps/hub/src/upload_routes.rs') -Raw
+        if ($uploads -match 'publish::|withdraw\(|\bcontent:\s*Option') { $problems.Add('the upload routes publish, withdraw or hand out a text') }
+        $tree = @(& cargo tree --manifest-path (Join-Path $RepoRoot 'Cargo.toml') -p rag-hub -p rag-mcp -e normal --prefix none --locked --offline 2>$null | ForEach-Object { ("$_" -split ' ')[0] } | Sort-Object -Unique)
+        if ($LASTEXITCODE -ne 0 -or $tree -notcontains 'rag-hub') { $problems.Add("cargo tree of rag-hub exited $LASTEXITCODE") }
+        foreach ($crate in ($tree | Where-Object { $_ -in 'rag-sync', 'notify', 'ignore' })) { $problems.Add("the Hub or rag-mcp ships $crate") }
+        if (Test-Path -LiteralPath (Join-Path $RepoRoot '.codegraph')) { $problems.Add('this repository got a CodeGraph index that nobody asked for') }
+        $checks.Add('ADR 0013, folder guide, UAT folder-sync.md and smoke-sync.ps1 present and harmless; the uploader only compares and stores drafts, changes no file of its own accord, runs only Git and codegraph callees; no folder watcher in the Hub or rag-mcp; no CodeGraph index made')
     }
 
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
@@ -923,13 +980,30 @@ if ($HasDesktop) {
     }
 }
 
+# ------------------------- folders whose chosen files become drafts (L11)
+if ($HasSync) {
+    Invoke-Step 'sync-smoke' {
+        $smokeId = "gate-$RunId"
+        $smokeId = $smokeId.Substring(0, [Math]::Min(64, $smokeId.Length))
+        $run = Invoke-Native -LogName 'sync-smoke' -Command 'pwsh.exe' -Arguments @('-NoProfile', '-File', (Join-Path $RepoRoot 'scripts/smoke-sync.ps1'), '-Profile', 'lab', '-RunId', $smokeId)
+        $resultFile = Join-Path $RepoRoot "artifacts/checks/L11-smoke/$smokeId/result.json"
+        $data = if (Test-Path -LiteralPath $resultFile) { Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json -Depth 10 } else { $null }
+        $problems = [System.Collections.Generic.List[string]]::new()
+        if ($run.ExitCode -ne 0) { $problems.Add("smoke-sync.ps1 exited $($run.ExitCode)") }
+        if (-not $data -or $data.result -ne 'PASS' -or $data.total -lt 24 -or $data.passed -ne $data.total) { $problems.Add('no complete result of at least 24 checks') }
+        if ($data) { foreach ($check in $data.checks) { if ($check.status -ne 'PASS') { $problems.Add("$($check.name): $($check.detail)") } } }
+        $figures = if ($data) { "$($data.passed)/$($data.total) checks" } else { 'none' }
+        [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @("chosen files of a folder become drafts on one Hub, two machines one after the other: $figures; two machines at once, Claude Code itself and the CodeGraph command NOT_RUN"); Detail = @($problems) }
+    }
+}
+
 # ------------------------------------------------- verifier self-test (L01-T05)
 Invoke-Step 'verifier-self-test' {
     $checks = [System.Collections.Generic.List[string]]::new()
     $problems = [System.Collections.Generic.List[string]]::new()
 
     # 1. Unknown or not-yet-implemented gates are errors, never PASS.
-    foreach ($bad in 'L99', 'L11', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'l08', 'l09', 'l10', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L08;whoami', 'L09;whoami', 'L10;whoami', 'L00') {
+    foreach ($bad in 'L99', 'L12', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'l08', 'l09', 'l10', 'l11', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L08;whoami', 'L09;whoami', 'L10;whoami', 'L11;whoami', 'L00') {
         $global:LASTEXITCODE = -999
         $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
         if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }
