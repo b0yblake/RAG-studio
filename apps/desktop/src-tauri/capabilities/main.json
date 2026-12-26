@@ -1,0 +1,31 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The packaged page of the main window may call the app's own commands and nothing else: no plugin, no core permission, no remote page.",
+  "local": true,
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-overview",
+    "allow-check-hub",
+    "allow-trust-hub",
+    "allow-forget-hub",
+    "allow-hub-health",
+    "allow-open-web",
+    "allow-project-status",
+    "allow-start-pairing",
+    "allow-pair-state",
+    "allow-cancel-pairing",
+    "allow-preview-folder",
+    "allow-connect-folder",
+    "allow-verify-folder",
+    "allow-disconnect-folder",
+    "allow-revoke",
+    "allow-chatgpt-state",
+    "allow-set-close-to-tray",
+    "allow-pick-folder",
+    "allow-pick-ca-file",
+    "allow-quit"
+  ]
+}
