@@ -25,6 +25,8 @@ Ba endpoint claim, redeem và token **không nhận cookie phiên**. Gửi kèm 
 | Refresh token | `rgd_r_` + 64 ký tự hex | Tới hạn của binding | Mỗi token **chỉ dùng một lần**. `POST /api/v1/device/token` với `{refresh_token}` trả cặp token mới. Nếu một refresh token đã dùng được gửi lại, Hub coi đó là bị sao chép và thu hồi cả binding. |
 | Binding | `binding_id` (UUID) | 30 ngày | Gắn một người, một project, một kênh. Hết hạn thì thiết bị phải ghép lại. |
 
+Tài liệu này nói về credential mục đích `read`, giá trị mặc định khi ghép. Từ L11 còn có mục đích `sync` với token `rgu_…`, chỉ để gửi nháp ([API gửi nháp](folder-sync.md)). Hai loại không dùng thay nhau.
+
 Phản hồi credential có dạng `{status:"issued", token_type:"Bearer", binding_id, project_id, project_name, channel, device_label, access_token, access_expires_at, refresh_token, refresh_expires_at}`. `project_name` chỉ để hiển thị; hai project có thể trùng tên, nên luôn dùng `project_id` để phân biệt.
 
 Hub không lưu token dạng rõ, không ghi token vào log hay audit. Client phải giữ token ngoài dòng lệnh, URL và log. Trên Windows nên bảo vệ bằng DPAPI theo tài khoản người dùng, như `rag-bridge` đang làm.
@@ -45,6 +47,8 @@ Hub không lưu token dạng rõ, không ghi token vào log hay audit. Client ph
 - **Quyền được xét lại ở mỗi request.** Một tài liệu bị thu hồi chia sẻ giữa search và get sẽ trả `404` ở get. Snapshot cũ trả `409 stale_snapshot`, khi đó cần tìm lại.
 
 Mỗi hit có `excerpt` gồm các dòng nguyên văn quanh dòng khớp nhất, tối đa 520 ký tự, và `locator` ghi đúng khoảng dòng đó. `partial: true` nghĩa là đoạn còn văn bản ngoài trích đoạn; chỉ khi đó gọi `chunks/{chunk_id}` mới có thêm nội dung.
+
+Với mã nguồn (L11), `section_path` là tên symbol, ví dụ `RefundService > close`. Nếu phiên bản được gửi từ một kho Git, hit và chunk có thêm `git {commit, modified?}`; `modified: true` nghĩa là nội dung khác với commit đó. `status` có thêm `code_chunker` khi kho có mã nguồn. Bản đang mở trên máy người hỏi có thể khác bản được trả về.
 
 Phản hồi không chứa đường dẫn file trên Hub, credential, danh sách project hay dữ liệu của project khác.
 
@@ -92,6 +96,7 @@ Gửi cùng lúc `Authorization: Bearer` và cookie phiên ở bất kỳ endpoi
 | `401 session_required` | Endpoint chỉ dành cho phiên Web | Không gửi lại |
 | `401 device_credential_required` | Gọi `device/revoke` mà không có Bearer | Gửi access token của thiết bị |
 | `400 ambiguous_credentials` | Gửi cả token lẫn cookie | Chỉ gửi một loại |
+| `403 wrong_credential_purpose` | Token được cấp để gửi nháp, không để đọc | Ghép lại với mục đích đọc |
 | `404 not_found` | Không có, hoặc không được đọc | Không gửi lại |
 | `409 stale_snapshot` | Snapshot đã đổi | Tìm lại |
 | `429 rate_limited` | Vượt giới hạn | Chờ theo `Retry-After` |

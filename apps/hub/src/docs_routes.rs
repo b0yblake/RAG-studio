@@ -7,12 +7,13 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use rag_core::api;
 use rag_documents::publish::{self, JobView, PublishRequest};
-use rag_documents::service::{self, DocumentView, DraftView, NewDocument};
+use rag_documents::service::{self, DocumentView, DraftView, NewDocument, Origin};
 use rag_documents::{DocError, IfMatch};
 use serde::{Deserialize, Serialize};
 
 use crate::routes::{ApiJson, Auth, Fail, denial_reason, read, record_denial, respond, write};
 use crate::server::{AppState, Ctx};
+use crate::upload_routes::GitBody;
 
 /// Room for a 512 KiB document inside a JSON string (escaped line breaks
 /// and quotes). The content limit itself is checked after decoding.
@@ -27,6 +28,26 @@ struct HeadBody {
     sha256: String,
     size: i64,
     published_at: Option<String>,
+    #[serde(flatten)]
+    origin: OriginBody,
+}
+
+/// Where a text came from: `web`, `sync` (a folder, L11) or `rollback`,
+/// and the commit it was sent from.
+#[derive(Debug, Serialize)]
+struct OriginBody {
+    source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    git: Option<GitBody>,
+}
+
+impl From<Origin> for OriginBody {
+    fn from(origin: Origin) -> Self {
+        Self {
+            source: origin.source,
+            git: origin.git.map(GitBody::from),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -59,6 +80,7 @@ impl From<DocumentView> for DocumentBody {
                 sha256: head.sha256,
                 size: head.size,
                 published_at: head.published_at,
+                origin: head.origin.into(),
             }),
             created_at: view.created_at,
             updated_at: view.updated_at,
@@ -78,6 +100,8 @@ struct DraftBody {
     state: String,
     created_at: String,
     updated_at: String,
+    #[serde(flatten)]
+    origin: OriginBody,
 }
 
 impl From<DraftView> for DraftBody {
@@ -93,6 +117,7 @@ impl From<DraftView> for DraftBody {
             state: view.state,
             created_at: view.created_at,
             updated_at: view.updated_at,
+            origin: view.origin.into(),
         }
     }
 }

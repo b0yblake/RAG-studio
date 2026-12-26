@@ -105,6 +105,18 @@ fn device_routes() -> Router<AppState> {
         .route(api::PAIRING_REDEEM_PATH, post(dev::redeem))
         .route(api::DEVICE_TOKEN_PATH, post(dev::refresh_token))
         .route(api::DEVICE_REVOKE_PATH, post(dev::revoke_self))
+        .merge(upload_routes())
+}
+
+/// What the uploader of a folder calls with its own credential (L11).
+fn upload_routes() -> Router<AppState> {
+    use crate::upload_routes as up;
+    Router::new()
+        .route(api::SYNC_COMPARE_PATH, post(up::compare))
+        .route(api::SYNC_DRAFTS_PATH, post(up::put_draft))
+        .layer(DefaultBodyLimit::max(
+            crate::docs_routes::DOCUMENT_BODY_BYTES,
+        ))
 }
 
 /// Document routes accept larger bodies than the 64 KiB default.
@@ -382,6 +394,7 @@ pub(crate) async fn record_denial(
                 project_id: project_id.as_deref(),
                 object_id: None,
                 reason: Some(reason),
+                device_id: None,
             },
             Outcome::Denied,
         )

@@ -29,7 +29,7 @@ use rag_store::{Store, StoreError};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::service::{blob_text, load_document};
+use crate::service::{Origin, blob_text, head_view, load_document, must_draft};
 use crate::{NOW, new_etag, new_id};
 
 /// Where a test (or a debug Hub through `RAG_HUB_FAILPOINT`) stops the
@@ -108,12 +108,13 @@ pub(crate) struct JobRow {
     base_revision_id: Option<String>,
     head_etag: String,
     chunk_set_id: Option<String>,
+    source_revision_id: Option<String>,
 }
 
 fn next_job(conn: &Connection) -> rusqlite::Result<Option<JobRow>> {
     conn.query_row(
         "SELECT id, project_id, kind, state, actor_id, coalesce(document_id, ''), draft_id, blob_hash,
-                base_revision_id, coalesce(head_etag, ''), chunk_set_id
+                base_revision_id, coalesce(head_etag, ''), chunk_set_id, source_revision_id
          FROM jobs WHERE state IN ('queued', 'indexing', 'validating')
          ORDER BY created_at, id LIMIT 1",
         [],
@@ -130,6 +131,7 @@ fn next_job(conn: &Connection) -> rusqlite::Result<Option<JobRow>> {
                 base_revision_id: row.get(8)?,
                 head_etag: row.get(9)?,
                 chunk_set_id: row.get(10)?,
+                source_revision_id: row.get(11)?,
             })
         },
     )
@@ -366,19 +368,34 @@ fn activate(
         )?,
         None => job.actor_id.clone(),
     };
-    let source = if job.kind == "rollback" {
-        "rollback"
-    } else {
-        "web"
+    // The text of a rollback is the one of the revision it returns to, mark
+    // included; the revision itself is a new one.
+    let origin = match (&job.draft_id, &job.source_revision_id) {
+        (Some(draft), _) => must_draft(tx, draft)?.origin,
+        (None, Some(revision)) => Origin {
+            source: "rollback".into(),
+            ..head_view(tx, revision)?.origin
+        },
+        (None, None) => Origin::web(),
     };
+    let (git_commit, git_modified) = origin.git_columns();
     let revision = new_id();
     tx.execute(
         &format!(
             "INSERT INTO revisions (id, document_id, parent_revision_id, author_id, blob_hash, state,
-                                    source, created_at, published_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'published', ?6, {NOW}, {NOW})"
+                                    source, created_at, published_at, git_commit, git_modified)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'published', ?6, {NOW}, {NOW}, ?7, ?8)"
         ),
-        params![revision, doc.id, doc.head_revision_id, author, blob, source],
+        params![
+            revision,
+            doc.id,
+            doc.head_revision_id,
+            author,
+            blob,
+            origin.source,
+            git_commit,
+            git_modified
+        ],
     )?;
     if let Some(previous) = &doc.head_revision_id {
         tx.execute(

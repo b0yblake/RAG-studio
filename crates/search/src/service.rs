@@ -11,7 +11,7 @@ use crate::evidence::Caller;
 use crate::excerpt::{excerpt, short_heading, short_section};
 use crate::query::Query;
 use crate::rank::{Fields, Stats, idf, score};
-use crate::scope::{Channel, Scope, scope};
+use crate::scope::{Channel, GitMark, Scope, scope};
 use crate::{DEFAULT_K, MAX_K, SearchError, SearchResult};
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -161,6 +161,8 @@ pub struct Hit {
     pub revision: String,
     pub chunk_id: String,
     pub path: String,
+    /// The commit the text was sent from, when it came from a repository.
+    pub git: Option<GitMark>,
     /// Verified heading above the chunk, shown apart from the quote.
     pub heading: String,
     pub section_path: String,
@@ -524,6 +526,7 @@ fn run(
                 revision: doc.revision_id.clone(),
                 chunk_id: pick.candidate.chunk_id.clone(),
                 path: doc.path.clone(),
+                git: doc.git.clone(),
                 heading: short_heading(&pick.candidate.heading),
                 section_path: short_section(&pick.candidate.section_path),
                 line_start: quote.line_start,

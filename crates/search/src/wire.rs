@@ -6,6 +6,7 @@
 use serde::Serialize;
 
 use crate::evidence::{ChunkWindow, IndexStatus};
+use crate::scope::GitMark;
 use crate::service::{Hit, SearchResponse};
 
 /// Lines in the document, from 1, both included.
@@ -21,6 +22,8 @@ pub struct HitBody {
     pub revision: String,
     pub chunk_id: String,
     pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git: Option<GitMark>,
     pub heading: String,
     pub section_path: String,
     pub heading_match: bool,
@@ -43,6 +46,7 @@ impl From<Hit> for HitBody {
             revision: hit.revision,
             chunk_id: hit.chunk_id,
             path: hit.path,
+            git: hit.git,
             heading: hit.heading,
             section_path: hit.section_path,
             heading_match: hit.heading_match,
@@ -92,6 +96,8 @@ pub struct ChunkReply {
     pub revision: String,
     pub chunk_id: String,
     pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git: Option<GitMark>,
     pub heading: String,
     pub section_path: String,
     pub locator: Locator,
@@ -111,6 +117,7 @@ impl From<ChunkWindow> for ChunkReply {
             revision: window.revision,
             chunk_id: window.chunk_id,
             path: window.path,
+            git: window.git,
             heading: window.heading,
             section_path: window.section_path,
             locator: Locator {
@@ -137,6 +144,8 @@ pub struct StatusReply {
     pub modes: Vec<&'static str>,
     pub embedding: Option<String>,
     pub chunker: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code_chunker: Option<&'static str>,
     pub contract: &'static str,
     pub capabilities: Vec<&'static str>,
     pub warnings: Vec<&'static str>,
@@ -154,6 +163,7 @@ impl From<IndexStatus> for StatusReply {
             modes: status.modes,
             embedding: status.embedding,
             chunker: status.chunker,
+            code_chunker: status.code_chunker,
             contract: status.contract,
             capabilities: status.capabilities,
             warnings: status.warnings,

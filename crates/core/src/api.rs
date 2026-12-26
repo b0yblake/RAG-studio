@@ -71,6 +71,11 @@ pub const PROJECT_CHANNELS_PATH: &str = "/api/v1/projects/{project_id}/channels"
 pub const DOCUMENT_CHANNELS_PATH: &str =
     "/api/v1/projects/{project_id}/documents/{document_id}/channels";
 
+/// Drafts of approved files from a folder on a person's machine (L11,
+/// ADR 0013). Only a credential paired for uploading is accepted.
+pub const SYNC_COMPARE_PATH: &str = "/api/v1/projects/{project_id}/sync/compare";
+pub const SYNC_DRAFTS_PATH: &str = "/api/v1/projects/{project_id}/sync/drafts";
+
 /// Embedding models of the Hub (operators only, L07).
 pub const ADMIN_MODELS_PATH: &str = "/api/v1/admin/models";
 pub const ADMIN_MODEL_PUBLISH_PATH: &str = "/api/v1/admin/models/{model_id}/publish";
@@ -139,6 +144,8 @@ pub const REGISTERED_ROUTES: &[&str] = &[
     BINDING_REVOKE_PATH,
     PROJECT_CHANNELS_PATH,
     DOCUMENT_CHANNELS_PATH,
+    SYNC_COMPARE_PATH,
+    SYNC_DRAFTS_PATH,
     ADMIN_MODELS_PATH,
     ADMIN_MODEL_PUBLISH_PATH,
     ADMIN_MODEL_RETIRE_PATH,
@@ -195,6 +202,9 @@ pub mod error_code {
     pub const AMBIGUOUS_CREDENTIALS: &str = "ambiguous_credentials";
     /// The endpoint is for a device's own credential (401).
     pub const DEVICE_CREDENTIAL_REQUIRED: &str = "device_credential_required";
+    /// A device credential made for reading was used to upload, or the
+    /// other way round (403).
+    pub const WRONG_CREDENTIAL_PURPOSE: &str = "wrong_credential_purpose";
     /// MCP over HTTPS needs an access token of the identity provider (401).
     pub const ACCESS_TOKEN_REQUIRED: &str = "access_token_required";
     /// The access token lacks the scope the endpoint needs (403).

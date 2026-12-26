@@ -14,8 +14,51 @@ use rag_auth::projects::decision_error;
 use rag_auth::{AuthError, Principal};
 use rag_store::rusqlite::{self, Connection, OptionalExtension, Transaction, params};
 
-use crate::content::{MediaType, check_content, normalize_path};
+use crate::content::{Accept, MediaType, check_content, normalize_path};
 use crate::{DocError, DocResult, IfMatch, NOW, new_etag, new_id};
+
+/// The version of a repository a text was sent from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitMark {
+    pub commit: String,
+    /// Whether the file differed from that commit; `None` when unknown.
+    pub modified: Option<bool>,
+}
+
+/// Where a text came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    /// `web`, `sync` (a folder, L11) or `rollback`.
+    pub source: String,
+    pub git: Option<GitMark>,
+}
+
+impl Origin {
+    pub fn web() -> Self {
+        Self {
+            source: "web".into(),
+            git: None,
+        }
+    }
+
+    /// Reads `source, git_commit, git_modified` starting at `index`.
+    pub(crate) fn from_row(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Self> {
+        let commit: Option<String> = row.get(index + 1)?;
+        let modified: Option<bool> = row.get(index + 2)?;
+        Ok(Self {
+            source: row.get(index)?,
+            git: commit.map(|commit| GitMark { commit, modified }),
+        })
+    }
+
+    /// The values of `git_commit` and `git_modified`.
+    pub(crate) fn git_columns(&self) -> (Option<&str>, Option<bool>) {
+        match &self.git {
+            Some(mark) => (Some(&mark.commit), mark.modified),
+            None => (None, None),
+        }
+    }
+}
 
 /// The published revision a document currently serves.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +68,7 @@ pub struct HeadView {
     pub sha256: String,
     pub size: i64,
     pub published_at: Option<String>,
+    pub origin: Origin,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +100,7 @@ pub struct DraftView {
     pub state: String,
     pub created_at: String,
     pub updated_at: String,
+    pub origin: Origin,
 }
 
 /// A view together with the text it names.
@@ -183,7 +228,8 @@ pub(crate) fn load_document(
 
 pub(crate) fn head_view(conn: &Connection, revision_id: &str) -> rusqlite::Result<HeadView> {
     conn.query_row(
-        "SELECT r.id, r.author_id, r.blob_hash, b.size, r.published_at
+        "SELECT r.id, r.author_id, r.blob_hash, b.size, r.published_at,
+                r.source, r.git_commit, r.git_modified
          FROM revisions r JOIN blobs b ON b.hash = r.blob_hash WHERE r.id = ?1",
         [revision_id],
         |row| {
@@ -193,6 +239,7 @@ pub(crate) fn head_view(conn: &Connection, revision_id: &str) -> rusqlite::Resul
                 sha256: row.get(2)?,
                 size: row.get(3)?,
                 published_at: row.get(4)?,
+                origin: Origin::from_row(row, 5)?,
             })
         },
     )
@@ -220,7 +267,8 @@ pub(crate) fn document_view(conn: &Connection, row: DocRow) -> rusqlite::Result<
 pub(crate) fn load_draft(conn: &Connection, draft_id: &str) -> rusqlite::Result<Option<DraftView>> {
     conn.query_row(
         "SELECT d.id, d.document_id, d.base_revision_id, d.author_id, d.blob_hash, b.size,
-                d.etag, d.state, d.created_at, d.updated_at
+                d.etag, d.state, d.created_at, d.updated_at,
+                d.source, d.git_commit, d.git_modified
          FROM drafts d JOIN blobs b ON b.hash = d.blob_hash WHERE d.id = ?1",
         [draft_id],
         |row| {
@@ -235,6 +283,7 @@ pub(crate) fn load_draft(conn: &Connection, draft_id: &str) -> rusqlite::Result<
                 state: row.get(7)?,
                 created_at: row.get(8)?,
                 updated_at: row.get(9)?,
+                origin: Origin::from_row(row, 10)?,
             })
         },
     )
@@ -256,7 +305,7 @@ pub(crate) fn blob_text(conn: &Connection, hash: &str) -> rusqlite::Result<Strin
 }
 
 /// Stores content once per hash; blobs never change.
-fn store_blob(tx: &Transaction<'_>, hash: &str, text: &str) -> rusqlite::Result<()> {
+pub(crate) fn store_blob(tx: &Transaction<'_>, hash: &str, text: &str) -> rusqlite::Result<()> {
     tx.execute(
         &format!(
             "INSERT INTO blobs (hash, size, content, created_at) VALUES (?1, ?2, ?3, {NOW})
@@ -267,19 +316,21 @@ fn store_blob(tx: &Transaction<'_>, hash: &str, text: &str) -> rusqlite::Result<
     Ok(())
 }
 
-fn insert_draft(
+pub(crate) fn insert_draft(
     tx: &Transaction<'_>,
     document_id: &str,
     base_revision_id: Option<&str>,
     author_id: &str,
     blob_hash: &str,
+    origin: &Origin,
 ) -> rusqlite::Result<String> {
     let id = new_id();
+    let (commit, modified) = origin.git_columns();
     tx.execute(
         &format!(
             "INSERT INTO drafts (id, document_id, base_revision_id, author_id, blob_hash, etag,
-                                 state, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'open', {NOW}, {NOW})"
+                                 state, created_at, updated_at, source, git_commit, git_modified)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'open', {NOW}, {NOW}, ?7, ?8, ?9)"
         ),
         params![
             id,
@@ -287,10 +338,40 @@ fn insert_draft(
             base_revision_id,
             author_id,
             blob_hash,
-            new_etag()?
+            new_etag()?,
+            origin.source,
+            commit,
+            modified
         ],
     )?;
     Ok(id)
+}
+
+/// Replaces the text of an open draft that still has `etag`.
+pub(crate) fn update_draft(
+    tx: &Transaction<'_>,
+    draft: &DraftView,
+    blob_hash: &str,
+    origin: &Origin,
+) -> rusqlite::Result<()> {
+    let (commit, modified) = origin.git_columns();
+    tx.execute(
+        &format!(
+            "UPDATE drafts SET blob_hash = ?2, etag = ?3, updated_at = {NOW},
+                               source = ?5, git_commit = ?6, git_modified = ?7
+             WHERE id = ?1 AND etag = ?4 AND state = 'open'"
+        ),
+        params![
+            draft.id,
+            blob_hash,
+            new_etag()?,
+            draft.etag,
+            origin.source,
+            commit,
+            modified
+        ],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn must_draft(conn: &Connection, draft_id: &str) -> rusqlite::Result<DraftView> {
@@ -310,6 +391,27 @@ pub fn create_document(
     actor: &Principal,
     project_id: &str,
     new: &NewDocument<'_>,
+    request_id: Option<&str>,
+) -> DocResult<(DocumentView, DraftView)> {
+    let accept = Accept::Documents;
+    create(
+        tx,
+        actor,
+        project_id,
+        new,
+        accept,
+        &Origin::web(),
+        request_id,
+    )
+}
+
+pub(crate) fn create(
+    tx: &Transaction<'_>,
+    actor: &Principal,
+    project_id: &str,
+    new: &NewDocument<'_>,
+    accept: Accept,
+    origin: &Origin,
     request_id: Option<&str>,
 ) -> DocResult<(DocumentView, DraftView)> {
     let event = Event {
@@ -333,11 +435,11 @@ pub fn create_document(
         deny(tx, &event, "restricted_needs_admin")?;
         return Ok(Err(AuthError::Forbidden("restricted_needs_admin").into()));
     }
-    let (path, media) = match normalize_path(new.path, new.media_type) {
+    let (path, media) = match normalize_path(new.path, new.media_type, accept) {
         Ok(found) => found,
         Err(error) => return Ok(Err(error)),
     };
-    let hash = match check_content(new.content, new.sha256) {
+    let hash = match check_content(&path, new.content, new.sha256) {
         Ok(hash) => hash,
         Err(error) => return Ok(Err(error)),
     };
@@ -367,7 +469,7 @@ pub fn create_document(
             new_etag()?
         ],
     )?;
-    let draft_id = insert_draft(tx, &document_id, None, &actor.user_id, &hash)?;
+    let draft_id = insert_draft(tx, &document_id, None, &actor.user_id, &hash, origin)?;
     audit::record(
         tx,
         &Event {
@@ -420,7 +522,7 @@ pub fn create_draft(
     }
     let base = doc.head_revision_id.clone();
     let hash = match (content, &base) {
-        (Some(text), _) => match check_content(text, sha256) {
+        (Some(text), _) => match check_content(&doc.path, text, sha256) {
             Ok(hash) => {
                 store_blob(tx, &hash, text)?;
                 hash
@@ -430,7 +532,14 @@ pub fn create_draft(
         (None, Some(revision_id)) => head_view(tx, revision_id)?.sha256,
         (None, None) => return Ok(Err(DocError::Invalid("content_required"))),
     };
-    let draft_id = insert_draft(tx, document_id, base.as_deref(), &actor.user_id, &hash)?;
+    let draft_id = insert_draft(
+        tx,
+        document_id,
+        base.as_deref(),
+        &actor.user_id,
+        &hash,
+        &Origin::web(),
+    )?;
     audit::record(tx, &event, Outcome::Ok)?;
     Ok(Ok(must_draft(tx, &draft_id)?))
 }
@@ -493,18 +602,12 @@ pub fn save_draft(
     if let Err(error) = if_match.check(&draft.etag) {
         return Ok(Err(error));
     }
-    let hash = match check_content(content, sha256) {
+    let hash = match check_content(&doc.path, content, sha256) {
         Ok(hash) => hash,
         Err(error) => return Ok(Err(error)),
     };
     store_blob(tx, &hash, content)?;
-    tx.execute(
-        &format!(
-            "UPDATE drafts SET blob_hash = ?2, etag = ?3, updated_at = {NOW}
-             WHERE id = ?1 AND etag = ?4 AND state = 'open'"
-        ),
-        params![draft_id, hash, new_etag()?, draft.etag],
-    )?;
+    update_draft(tx, &draft, &hash, &Origin::web())?;
     audit::record(tx, &event, Outcome::Ok)?;
     Ok(Ok(must_draft(tx, draft_id)?))
 }

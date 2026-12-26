@@ -6,15 +6,11 @@
 //! Unicode rewriting) so citations can always be checked against it. Only
 //! the logical path is normalised (NFC).
 
-use unicode_normalization::UnicodeNormalization;
+use rag_core::paths;
 
 use crate::{DocError, sha256_hex};
 
-/// Pilot limit per file (PLAN L03-T01).
-pub const MAX_DOCUMENT_BYTES: usize = 512 * 1024;
-pub const MAX_PATH_BYTES: usize = 240;
-const MAX_SEGMENT_CHARS: usize = 100;
-const MAX_PATH_DEPTH: usize = 8;
+pub use rag_core::paths::{MAX_DOCUMENT_BYTES, MAX_PATH_BYTES};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaType {
@@ -48,49 +44,30 @@ impl MediaType {
     }
 }
 
-/// Device names Windows reserves in every folder, with or without an
-/// extension.
-const RESERVED_NAMES: &[&str] = &[
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
-];
+/// What a caller may name. Source code (L11) enters only through the sync
+/// endpoint, from a folder its Editor chose; the Web creates Markdown and
+/// plain text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Accept {
+    Documents,
+    DocumentsAndCode,
+}
 
-/// Checks a logical path such as `business/payment.md` and returns it in
-/// NFC with the media type its extension implies. Refuses anything that
-/// could name a place outside the project's own space: absolute paths,
-/// drive letters, `..`, backslashes, device names.
-pub fn normalize_path(raw: &str, declared: Option<&str>) -> Result<(String, MediaType), DocError> {
-    let path: String = raw.nfc().collect();
-    if path.is_empty() || path.len() > MAX_PATH_BYTES {
-        return Err(DocError::Invalid("invalid_path"));
-    }
-    if path.starts_with('/') || path.ends_with('/') || path.contains('\\') || path.contains(':') {
-        return Err(DocError::Invalid("path_outside_project"));
-    }
-    let segments: Vec<&str> = path.split('/').collect();
-    if segments.len() > MAX_PATH_DEPTH {
-        return Err(DocError::Invalid("invalid_path"));
-    }
-    for segment in &segments {
-        if *segment == "." || *segment == ".." {
-            return Err(DocError::Invalid("path_outside_project"));
-        }
-        let chars = segment.chars().count();
-        if chars == 0
-            || chars > MAX_SEGMENT_CHARS
-            || segment.starts_with([' ', '.'])
-            || segment.ends_with([' ', '.'])
-            || !segment.chars().all(allowed_path_char)
-        {
-            return Err(DocError::Invalid("invalid_path"));
-        }
-        let stem = segment.split('.').next().unwrap_or_default();
-        if RESERVED_NAMES.contains(&stem.to_ascii_lowercase().as_str()) {
-            return Err(DocError::Invalid("invalid_path"));
-        }
-    }
-    let name = segments.last().copied().unwrap_or_default();
+/// Checks a logical path such as `business/payment.md`
+/// ([`paths::logical_path`]) and returns it in NFC with the media type its
+/// extension implies. Code is stored as plain text; its language is the
+/// extension, never a second field that could disagree with the path.
+pub fn normalize_path(
+    raw: &str,
+    declared: Option<&str>,
+    accept: Accept,
+) -> Result<(String, MediaType), DocError> {
+    let path = paths::logical_path(raw).map_err(DocError::Invalid)?;
+    let name = path.rsplit('/').next().unwrap_or_default();
     let media = MediaType::from_file_name(name)
+        .or_else(|| {
+            (accept == Accept::DocumentsAndCode && paths::is_code(name)).then_some(MediaType::Text)
+        })
         .ok_or(DocError::UnsupportedMediaType("unsupported_file_type"))?;
     if let Some(declared) = declared {
         match MediaType::parse(declared) {
@@ -102,17 +79,17 @@ pub fn normalize_path(raw: &str, declared: Option<&str>) -> Result<(String, Medi
     Ok((path, media))
 }
 
-fn allowed_path_char(c: char) -> bool {
-    c.is_alphanumeric()
-        || matches!(c, '-' | '_' | '.' | ' ' | '(' | ')')
-        // Combining marks that have no precomposed form after NFC.
-        || unicode_normalization::char::is_combining_mark(c)
-}
-
-/// Checks content before it is stored. Returns the SHA-256 (lowercase hex)
-/// of its UTF-8 bytes; `expected_sha256`, when the client sent one, must
-/// match it.
-pub fn check_content(text: &str, expected_sha256: Option<&str>) -> Result<String, DocError> {
+/// Checks content before it is stored at `path`. Returns the SHA-256
+/// (lowercase hex) of its UTF-8 bytes; `expected_sha256`, when the client
+/// sent one, must match it.
+///
+/// Source code is spared the HTML check: JSX is written with the very tags
+/// it looks for. Code is never rendered, only shown and quoted as text.
+pub fn check_content(
+    path: &str,
+    text: &str,
+    expected_sha256: Option<&str>,
+) -> Result<String, DocError> {
     if text.len() > MAX_DOCUMENT_BYTES {
         return Err(DocError::TooLarge);
     }
@@ -126,7 +103,7 @@ pub fn check_content(text: &str, expected_sha256: Option<&str>) -> Result<String
     if has_private_key(text) {
         return Err(DocError::Unsafe("private_key_detected"));
     }
-    if has_executable_html(text) {
+    if !paths::is_code(path) && has_executable_html(text) {
         return Err(DocError::Unsafe("executable_html"));
     }
     let hash = sha256_hex(text.as_bytes());
@@ -234,7 +211,50 @@ fn has_event_handler(tag: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use unicode_normalization::UnicodeNormalization;
+
     use super::*;
+
+    /// As the Web may name a document.
+    fn normalize_path(raw: &str, declared: Option<&str>) -> Result<(String, MediaType), DocError> {
+        super::normalize_path(raw, declared, Accept::Documents)
+    }
+
+    fn check_content(text: &str, sha256: Option<&str>) -> Result<String, DocError> {
+        super::check_content("a.md", text, sha256)
+    }
+
+    #[test]
+    fn code_enters_through_sync_only_and_is_plain_text() {
+        for path in ["code/app/src/a.ts", "code/app/B.tsx", "x.mjs"] {
+            assert_eq!(
+                normalize_path(path, None),
+                Err(DocError::UnsupportedMediaType("unsupported_file_type"))
+            );
+            assert_eq!(
+                super::normalize_path(path, None, Accept::DocumentsAndCode).map(|(_, m)| m),
+                Ok(MediaType::Text)
+            );
+        }
+        for path in ["a.html", "a.json", "a.env", "a.svg"] {
+            assert!(super::normalize_path(path, None, Accept::DocumentsAndCode).is_err());
+        }
+        let jsx = "export const F = () => <form onSubmit={go}><style>{css}</style></form>;\n";
+        assert!(super::check_content("src/F.tsx", jsx, None).is_ok());
+        assert_eq!(
+            super::check_content("src/F.md", jsx, None),
+            Err(DocError::Unsafe("executable_html"))
+        );
+        // Everything else still applies to code.
+        assert_eq!(
+            super::check_content(
+                "src/k.ts",
+                "const k = `\n-----BEGIN PRIVATE KEY-----`",
+                None
+            ),
+            Err(DocError::Unsafe("private_key_detected"))
+        );
+    }
 
     #[test]
     fn logical_paths_stay_inside_the_project() {

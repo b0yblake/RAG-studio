@@ -8,7 +8,7 @@
 //! origin guard; each is limited per address. Codes, secrets and tokens
 //! travel only in JSON bodies, never in URLs, and are never logged.
 //!
-//! A device credential reads only `status`, `search` and chunks of the
+//! A device credential made for reading reads only `status`, `search` and chunks of the
 //! project its binding names, on the binding's channel ([`Reader`]). Every
 //! other endpoint wants a person's session and answers `session_required`.
 
@@ -18,7 +18,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use rag_auth::audit::{self, Event, Outcome};
 use rag_auth::devices::{
-    self, BindingView, Claim, Credentials, DeviceSession, NewPairing, PairingView, Redeemed,
+    self, BindingView, Claim, Credentials, DeviceSession, NewPairing, PairingView, Purpose,
+    Redeemed,
 };
 use rag_auth::sessions::{self, ActiveSession};
 use rag_auth::{AuthError, Principal};
@@ -307,37 +308,68 @@ impl FromRequestParts<AppState> for Reader {
             }
             return Ok(Self::Person(session));
         };
-        let ctx = Ctx::from_parts(parts);
-        if cookie(&parts.headers, state.site().session_cookie()).is_some() {
-            return Err(ambiguous(&ctx));
-        }
-        let session = match authenticate(state, token).await {
-            Ok(Ok(session)) => session,
-            Ok(Err(code)) => {
-                // An expired access token is routine (refresh and retry).
-                if code != "token_expired" {
-                    record_denial(state, &ctx, None, "device.auth", None, code).await;
-                }
-                return Err(Fail::Auth(AuthError::CredentialRejected(code)).respond(&ctx));
-            }
-            Err(fail) => return Err(fail.respond(&ctx)),
-        };
-        if let Err(retry_after_secs) = state.device_limiter().check(session.binding_id.clone()) {
-            return Err(rate_limited(&ctx, retry_after_secs));
-        }
-        if session.needs_touch {
-            let (id, fixed) = (session.binding_id.clone(), state.test_clock());
-            let touched = write(state, move |tx| {
-                let now = clock(tx, fixed)?;
-                devices::touch(tx, &id, &now)
-            })
-            .await;
-            if touched.is_err() {
-                tracing::warn!(request_id = %ctx.request_id, "device activity not recorded");
-            }
-        }
-        Ok(Self::Device(session))
+        device_session(parts, state, token, Purpose::Read)
+            .await
+            .map(Self::Device)
     }
+}
+
+/// The device behind `token`, when its credential was made for `purpose`.
+pub(crate) async fn device_session(
+    parts: &Parts,
+    state: &AppState,
+    token: String,
+    purpose: Purpose,
+) -> Result<DeviceSession, Response> {
+    let ctx = Ctx::from_parts(parts);
+    if cookie(&parts.headers, state.site().session_cookie()).is_some() {
+        return Err(ambiguous(&ctx));
+    }
+    let session = match authenticate(state, token).await {
+        Ok(Ok(session)) => session,
+        Ok(Err(code)) => {
+            // An expired access token is routine (refresh and retry).
+            if code != "token_expired" {
+                record_denial(state, &ctx, None, "device.auth", None, code).await;
+            }
+            return Err(Fail::Auth(AuthError::CredentialRejected(code)).respond(&ctx));
+        }
+        Err(fail) => return Err(fail.respond(&ctx)),
+    };
+    if session.purpose != purpose {
+        let code = error_code::WRONG_CREDENTIAL_PURPOSE;
+        let project = session.project_id.clone();
+        record_device(
+            state,
+            &ctx,
+            &session,
+            "device.auth",
+            Some(&project),
+            Outcome::Denied,
+            Some(code),
+        )
+        .await;
+        return Err(ctx.error(
+            StatusCode::FORBIDDEN,
+            code,
+            "this credential was made for something else",
+        ));
+    }
+    if let Err(retry_after_secs) = state.device_limiter().check(session.binding_id.clone()) {
+        return Err(rate_limited(&ctx, retry_after_secs));
+    }
+    if session.needs_touch {
+        let (id, fixed) = (session.binding_id.clone(), state.test_clock());
+        let touched = write(state, move |tx| {
+            let now = clock(tx, fixed)?;
+            devices::touch(tx, &id, &now)
+        })
+        .await;
+        if touched.is_err() {
+            tracing::warn!(request_id = %ctx.request_id, "device activity not recorded");
+        }
+    }
+    Ok(session)
 }
 
 // --------------------------------------------------------------- bodies ----
@@ -347,6 +379,8 @@ struct PairingBody {
     id: String,
     project_id: String,
     channel: String,
+    /// `read` (an AI client) or `sync` (drafts from a folder).
+    purpose: &'static str,
     device_label: String,
     state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -364,6 +398,7 @@ impl From<PairingView> for PairingBody {
             id: view.id,
             project_id: view.project_id,
             channel: view.channel,
+            purpose: view.purpose.as_str(),
             device_label: view.device_label,
             state: view.state,
             device_name: view.device_name,
@@ -388,6 +423,8 @@ pub(crate) struct BindingBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     project_name: Option<String>,
     channel: String,
+    /// `read` (an AI client) or `sync` (drafts from a folder).
+    purpose: &'static str,
     device_label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     device_name: Option<String>,
@@ -409,6 +446,7 @@ impl From<BindingView> for BindingBody {
             project_id: view.project_id,
             project_name: view.project_name,
             channel: view.channel,
+            purpose: view.purpose.as_str(),
             device_label: view.device_label,
             device_name: view.device_name,
             status: view.status,
@@ -439,6 +477,7 @@ struct CredentialsReply {
     project_id: String,
     project_name: String,
     channel: String,
+    purpose: &'static str,
     device_label: String,
     access_token: String,
     access_expires_at: String,
@@ -455,6 +494,7 @@ impl From<Credentials> for CredentialsReply {
             project_id: credentials.project_id,
             project_name: credentials.project_name,
             channel: credentials.channel,
+            purpose: credentials.purpose.as_str(),
             device_label: credentials.device_label,
             access_token: credentials.access_token,
             access_expires_at: credentials.access_expires_at,
@@ -474,11 +514,32 @@ struct ChannelsReply {
 
 // ------------------------------------------------- person (session) side ----
 
+/// `read` when absent: programs older than L11 only read.
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PurposeBody {
+    #[default]
+    Read,
+    Sync,
+}
+
+impl From<PurposeBody> for Purpose {
+    fn from(body: PurposeBody) -> Self {
+        match body {
+            PurposeBody::Read => Self::Read,
+            PurposeBody::Sync => Self::Sync,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct NewPairingBody {
     project_id: String,
     channel: String,
+    /// What the device will do with its credential.
+    #[serde(default)]
+    purpose: PurposeBody,
     device_label: String,
 }
 
@@ -494,6 +555,7 @@ struct IssuedBody {
     code: String,
     project_id: String,
     channel: String,
+    purpose: &'static str,
     device_label: String,
     state: &'static str,
     expires_at: String,
@@ -518,6 +580,7 @@ pub(crate) async fn issue_pairing(
                 &NewPairing {
                     project_id: &body.project_id,
                     channel: &body.channel,
+                    purpose: body.purpose.into(),
                     device_label: &body.device_label,
                 },
                 &now,
@@ -531,6 +594,7 @@ pub(crate) async fn issue_pairing(
                 code: issued.code,
                 project_id: issued.project_id,
                 channel: issued.channel,
+                purpose: issued.purpose.as_str(),
                 device_label: issued.device_label,
                 state: "issued",
                 expires_at: issued.expires_at,
@@ -790,6 +854,10 @@ fn refuse_cookie(state: &AppState, ctx: &Ctx, headers: &HeaderMap) -> Option<Res
 pub(crate) struct ClaimBody {
     code: String,
     project_id: String,
+    /// What the device will do with its credential; a code made for
+    /// something else is cancelled.
+    #[serde(default)]
+    purpose: PurposeBody,
     device_name: String,
     claim_challenge: String,
 }
@@ -804,6 +872,7 @@ struct ClaimedBody {
     id: String,
     project_id: String,
     channel: String,
+    purpose: &'static str,
     device_label: String,
     state: &'static str,
     expires_at: String,
@@ -832,6 +901,7 @@ pub(crate) async fn claim(
                 &Claim {
                     code: &body.code,
                     project_id: &body.project_id,
+                    purpose: body.purpose.into(),
                     device_name: &body.device_name,
                     claim_challenge: &body.claim_challenge,
                     peer: peer.as_deref(),
@@ -846,6 +916,7 @@ pub(crate) async fn claim(
                 id: claimed.id,
                 project_id: claimed.project_id,
                 channel: claimed.channel,
+                purpose: claimed.purpose.as_str(),
                 device_label: claimed.device_label,
                 state: "claimed",
                 expires_at: claimed.expires_at,

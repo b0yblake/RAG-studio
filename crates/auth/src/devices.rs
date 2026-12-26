@@ -52,8 +52,73 @@ pub const CLOUD_CHANNELS: &[&str] = &["claude_cloud", "chatgpt"];
 
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 pub const CODE_LEN: usize = 10;
-const ACCESS_PREFIX: &str = "rgd_a_";
-const REFRESH_PREFIX: &str = "rgd_r_";
+
+/// What a credential is for. The two never mix: a device that reads for an
+/// AI client cannot write, and the uploader of the desktop app cannot read
+/// a document (L11, ADR 0013).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// Status, search and chunks of the bound project.
+    Read,
+    /// Comparing and sending drafts of files a person approved. Never
+    /// publishes, never returns a text.
+    Sync,
+}
+
+impl Purpose {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Sync => "sync",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "read" => Some(Self::Read),
+            "sync" => Some(Self::Sync),
+            _ => None,
+        }
+    }
+
+    /// Each kind of token has its own prefix, so that a leaked one says
+    /// what it opens and a wrong one is refused before any lookup.
+    fn prefixes(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Read => ("rgd_a_", "rgd_r_"),
+            Self::Sync => ("rgu_a_", "rgu_r_"),
+        }
+    }
+
+    /// What the person must be allowed to do for such a credential to exist
+    /// and to work.
+    fn action(self) -> Action<'static> {
+        match self {
+            Self::Read => Action::ViewProject,
+            Self::Sync => Action::WriteDocument { document_id: None },
+        }
+    }
+
+    fn denied(self) -> &'static str {
+        match self {
+            Self::Read => "not_visible",
+            Self::Sync => "role_required",
+        }
+    }
+}
+
+const PURPOSES: [Purpose; 2] = [Purpose::Read, Purpose::Sync];
+
+fn purpose_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Purpose> {
+    let value: String = row.get(index)?;
+    Purpose::parse(&value).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            index,
+            rusqlite::types::Type::Text,
+            format!("unknown purpose {value}").into(),
+        )
+    })
+}
 
 // ------------------------------------------------------------ secrets ----
 
@@ -130,7 +195,9 @@ fn token_well_formed(plain: &str, prefix: &str) -> bool {
 /// Whether a bearer value looks like a device access token. Callers use it
 /// to refuse anything else before a lookup.
 pub fn is_access_token(plain: &str) -> bool {
-    token_well_formed(plain, ACCESS_PREFIX)
+    PURPOSES
+        .iter()
+        .any(|purpose| token_well_formed(plain, purpose.prefixes().0))
 }
 
 // -------------------------------------------------------------- input ----
@@ -200,6 +267,7 @@ impl Note<'_> {
                 project_id: self.project_id,
                 object_id: self.object_id,
                 reason,
+                device_id: None,
             },
             outcome,
         )
@@ -212,6 +280,7 @@ impl Note<'_> {
 pub struct NewPairing<'a> {
     pub project_id: &'a str,
     pub channel: &'a str,
+    pub purpose: Purpose,
     pub device_label: &'a str,
 }
 
@@ -223,6 +292,7 @@ pub struct IssuedPairing {
     pub code: String,
     pub project_id: String,
     pub channel: String,
+    pub purpose: Purpose,
     pub device_label: String,
     pub expires_at: String,
 }
@@ -234,6 +304,7 @@ impl std::fmt::Debug for IssuedPairing {
             .field("code", &"(redacted)")
             .field("project_id", &self.project_id)
             .field("channel", &self.channel)
+            .field("purpose", &self.purpose)
             .field("expires_at", &self.expires_at)
             .finish_non_exhaustive()
     }
@@ -244,6 +315,7 @@ pub struct PairingView {
     pub id: String,
     pub project_id: String,
     pub channel: String,
+    pub purpose: Purpose,
     pub device_label: String,
     /// issued, claimed, confirmed, completed, cancelled or expired.
     pub state: String,
@@ -274,8 +346,9 @@ fn seconds_until(conn: &Connection, now: &str, later: &str) -> rusqlite::Result<
 }
 
 /// Issues a one-time code for `actor` to pair a device with one project and
-/// one channel. Any member may pair a device: the credential only reads
-/// what the member may read, on that channel.
+/// one channel. Any member may pair a device that reads: the credential
+/// only reads what the member may read, on that channel. A device that sends
+/// drafts needs a person who may write in the project.
 pub fn issue_pairing(
     tx: &Transaction<'_>,
     actor: &Principal,
@@ -291,14 +364,16 @@ pub fn issue_pairing(
         object_id: None,
     };
     let deny = |reason: &str| note.record(tx, Outcome::Denied, Some(reason));
-    match policy::authorize(tx, actor, request.project_id, Action::ViewProject)? {
+    match policy::authorize(tx, actor, request.project_id, request.purpose.action())? {
         Decision::Allow { .. } => {}
         decision => {
-            deny("not_visible")?;
+            deny(request.purpose.denied())?;
             return Ok(Err(decision_error(decision)));
         }
     }
-    if !PAIRING_CHANNELS.contains(&request.channel) {
+    if !PAIRING_CHANNELS.contains(&request.channel)
+        || (request.purpose == Purpose::Sync && request.channel != "internal")
+    {
         return Ok(Err(AuthError::Invalid("invalid_channel")));
     }
     let label = match normalize_label(request.device_label, "invalid_device_label") {
@@ -341,8 +416,9 @@ pub fn issue_pairing(
     let id = new_id();
     let expires_at = after(tx, now, CODE_TTL_SECS)?;
     tx.execute(
-        "INSERT INTO pairings (id, user_id, project_id, channel, device_label, code_hash, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO pairings (id, user_id, project_id, channel, device_label, code_hash, created_at,
+                               expires_at, purpose)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             id,
             actor.user_id,
@@ -351,7 +427,8 @@ pub fn issue_pairing(
             label,
             code_verifier(&normalized).as_slice(),
             now,
-            expires_at
+            expires_at,
+            request.purpose.as_str()
         ],
     )?;
     Note {
@@ -364,6 +441,7 @@ pub fn issue_pairing(
         code,
         project_id: request.project_id.to_owned(),
         channel: request.channel.to_owned(),
+        purpose: request.purpose,
         device_label: label,
         expires_at,
     }))
@@ -374,6 +452,7 @@ struct PairingRow {
     user_id: String,
     project_id: String,
     channel: String,
+    purpose: Purpose,
     device_label: String,
     state: String,
     claim_hash: Option<Vec<u8>>,
@@ -386,7 +465,7 @@ struct PairingRow {
 }
 
 const PAIRING_COLUMNS: &str = "id, user_id, project_id, channel, device_label, state, claim_hash, \
-     device_name, claim_peer, failed_redeems, binding_id, expires_at, confirmed_at";
+     device_name, claim_peer, failed_redeems, binding_id, expires_at, confirmed_at, purpose";
 
 fn pairing_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PairingRow> {
     Ok(PairingRow {
@@ -403,6 +482,7 @@ fn pairing_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PairingRow> {
         binding_id: row.get(10)?,
         expires_at: row.get(11)?,
         confirmed_at: row.get(12)?,
+        purpose: purpose_column(row, 13)?,
     })
 }
 
@@ -435,6 +515,7 @@ impl PairingRow {
             id: self.id.clone(),
             project_id: self.project_id.clone(),
             channel: self.channel.clone(),
+            purpose: self.purpose,
             device_label: self.device_label.clone(),
             state: self.shown_state(now),
             device_name: self.device_name.clone(),
@@ -471,6 +552,8 @@ pub struct Claim<'a> {
     pub code: &'a str,
     /// The project the device expects to be paired with.
     pub project_id: &'a str,
+    /// What the device will use the credential for.
+    pub purpose: Purpose,
     pub device_name: &'a str,
     /// Lower-case hex SHA-256 of a secret the device keeps for
     /// [`redeem`].
@@ -483,13 +566,15 @@ pub struct ClaimedPairing {
     pub id: String,
     pub project_id: String,
     pub channel: String,
+    pub purpose: Purpose,
     pub device_label: String,
     pub expires_at: String,
 }
 
 /// The device sends the code it was given. Unknown, malformed, used and
 /// expired codes all answer `invalid_code`; a code issued for another
-/// project is cancelled and answers `project_mismatch`.
+/// project or another purpose is cancelled and answers `project_mismatch` or
+/// `purpose_mismatch`.
 pub fn claim(
     tx: &Transaction<'_>,
     request: &Claim<'_>,
@@ -543,12 +628,19 @@ pub fn claim(
         denied(Some(&row.id), "project_mismatch")?;
         return Ok(Err(AuthError::Conflict("project_mismatch")));
     }
-    // The person who asked for the code must still be able to read the
-    // project; otherwise the code is dead.
+    // A program that reads for an AI never ends up with the right to write,
+    // nor the other way round.
+    if row.purpose != request.purpose {
+        close(tx, &row.id, "cancelled", now)?;
+        denied(Some(&row.id), "purpose_mismatch")?;
+        return Ok(Err(AuthError::Conflict("purpose_mismatch")));
+    }
+    // The person who asked for the code must still be allowed what it is
+    // for; otherwise the code is dead.
     let owner = owner_principal(tx, &row.user_id)?;
     let allowed = match &owner {
         Some(owner) => {
-            policy::authorize(tx, owner, &row.project_id, Action::ViewProject)?.is_allowed()
+            policy::authorize(tx, owner, &row.project_id, row.purpose.action())?.is_allowed()
         }
         None => false,
     };
@@ -573,6 +665,7 @@ pub fn claim(
         id: row.id,
         project_id: row.project_id,
         channel: row.channel,
+        purpose: row.purpose,
         device_label: row.device_label,
         expires_at: row.expires_at,
     }))
@@ -606,6 +699,7 @@ pub struct BindingView {
     /// `None` when the caller can no longer see the project.
     pub project_name: Option<String>,
     pub channel: String,
+    pub purpose: Purpose,
     pub device_label: String,
     pub device_name: Option<String>,
     /// pending (confirmed, credential not taken yet), active, revoked or
@@ -660,11 +754,11 @@ pub fn confirm(
         deny("project_mismatch")?;
         return Ok(Err(AuthError::Conflict("project_mismatch")));
     }
-    match policy::authorize(tx, actor, &row.project_id, Action::ViewProject)? {
+    match policy::authorize(tx, actor, &row.project_id, row.purpose.action())? {
         Decision::Allow { .. } => {}
         decision => {
             close(tx, &row.id, "cancelled", now)?;
-            deny("not_visible")?;
+            deny(row.purpose.denied())?;
             return Ok(Err(decision_error(decision)));
         }
     }
@@ -680,8 +774,8 @@ pub fn confirm(
     let expires_at = after(tx, now, BINDING_TTL_DAYS * 86_400)?;
     tx.execute(
         "INSERT INTO bindings (id, user_id, project_id, device_label, device_name, channel, scope, status,
-                               created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'read', 'pending', ?7, ?8)",
+                               created_at, expires_at, purpose)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'read', 'pending', ?7, ?8, ?9)",
         params![
             binding_id,
             row.user_id,
@@ -690,7 +784,8 @@ pub fn confirm(
             row.device_name,
             row.channel,
             now,
-            expires_at
+            expires_at,
+            row.purpose.as_str()
         ],
     )?;
     tx.execute(
@@ -755,6 +850,7 @@ pub struct Credentials {
     /// The project's name now, for the person at the device (L10).
     pub project_name: String,
     pub channel: String,
+    pub purpose: Purpose,
     pub device_label: String,
     pub access_token: String,
     pub access_expires_at: String,
@@ -788,6 +884,7 @@ struct BindingRow {
     user_id: String,
     project_id: String,
     channel: String,
+    purpose: Purpose,
     device_label: String,
     status: String,
     expires_at: Option<String>,
@@ -795,7 +892,7 @@ struct BindingRow {
 
 fn load_binding(conn: &Connection, id: &str) -> rusqlite::Result<Option<BindingRow>> {
     conn.query_row(
-        "SELECT id, user_id, project_id, channel, device_label, status, expires_at
+        "SELECT id, user_id, project_id, channel, device_label, status, expires_at, purpose
          FROM bindings WHERE id = ?1",
         [id],
         |row| {
@@ -807,6 +904,7 @@ fn load_binding(conn: &Connection, id: &str) -> rusqlite::Result<Option<BindingR
                 device_label: row.get(4)?,
                 status: row.get(5)?,
                 expires_at: row.get(6)?,
+                purpose: purpose_column(row, 7)?,
             })
         },
     )
@@ -826,7 +924,8 @@ fn issue_tokens(
     binding: &BindingRow,
     now: &str,
 ) -> rusqlite::Result<Result<Credentials, AuthError>> {
-    let (access, refresh) = match (new_token(ACCESS_PREFIX), new_token(REFRESH_PREFIX)) {
+    let (access_prefix, refresh_prefix) = binding.purpose.prefixes();
+    let (access, refresh) = match (new_token(access_prefix), new_token(refresh_prefix)) {
         (Ok(access), Ok(refresh)) => (access, refresh),
         (Err(error), _) | (_, Err(error)) => return Ok(Err(error)),
     };
@@ -868,6 +967,7 @@ fn issue_tokens(
         project_id: binding.project_id.clone(),
         project_name,
         channel: binding.channel.clone(),
+        purpose: binding.purpose,
         device_label: binding.device_label.clone(),
         access_token: access.plain,
         access_expires_at,
@@ -1000,7 +1100,10 @@ pub fn refresh(
     request_id: Option<&str>,
 ) -> DbResult<Credentials> {
     let rejected = |code| Ok(Err(AuthError::CredentialRejected(code)));
-    if !token_well_formed(refresh_token, REFRESH_PREFIX) {
+    if !PURPOSES
+        .iter()
+        .any(|purpose| token_well_formed(refresh_token, purpose.prefixes().1))
+    {
         return rejected("invalid_credential");
     }
     let row = tx
@@ -1111,6 +1214,8 @@ pub struct DeviceSession {
     pub binding_id: String,
     pub project_id: String,
     pub channel: String,
+    /// Endpoints that read refuse `Sync`, those that write refuse `Read`.
+    pub purpose: Purpose,
     /// The person the binding belongs to, never a Hub operator.
     pub principal: Principal,
     /// `last_used_at` is older than [`TOUCH_SECS`].
@@ -1161,6 +1266,7 @@ pub fn authenticate(
         binding_id: binding.id,
         project_id: binding.project_id,
         channel: binding.channel,
+        purpose: binding.purpose,
         principal,
         needs_touch,
     }))
@@ -1206,7 +1312,7 @@ pub(crate) fn load_binding_view(
         .query_row(
             "SELECT b.id, b.user_id, b.project_id, p.name, b.channel, b.device_label, b.device_name,
                     b.status, b.created_at, b.expires_at, b.last_used_at, b.revoked_at,
-                    b.oauth_client IS NOT NULL
+                    b.oauth_client IS NOT NULL, b.purpose
              FROM bindings b LEFT JOIN projects p ON p.id = b.project_id
              WHERE b.id = ?1",
             [binding_id],
@@ -1225,6 +1331,7 @@ pub(crate) fn load_binding_view(
                     last_used_at: row.get(10)?,
                     revoked_at: row.get(11)?,
                     oauth: row.get(12)?,
+                    purpose: purpose_column(row, 13)?,
                 })
             },
         )
@@ -1498,13 +1605,18 @@ mod tests {
 
     #[test]
     fn tokens_carry_a_prefix_and_only_access_tokens_authenticate() {
-        let access = new_token(ACCESS_PREFIX).expect("token");
-        let refresh = new_token(REFRESH_PREFIX).expect("token");
-        assert!(is_access_token(&access.plain));
-        assert!(!is_access_token(&refresh.plain));
-        assert!(token_well_formed(&refresh.plain, REFRESH_PREFIX));
-        assert_eq!(access.verifier, sha256(&access.plain));
+        for purpose in PURPOSES {
+            let (access_prefix, refresh_prefix) = purpose.prefixes();
+            let access = new_token(access_prefix).expect("token");
+            let refresh = new_token(refresh_prefix).expect("token");
+            assert!(is_access_token(&access.plain));
+            assert!(!is_access_token(&refresh.plain));
+            assert!(token_well_formed(&refresh.plain, refresh_prefix));
+            assert_eq!(access.verifier, sha256(&access.plain));
+            assert_eq!(Purpose::parse(purpose.as_str()), Some(purpose));
+        }
         assert!(!is_access_token("rgd_a_XYZ"));
+        assert!(!is_access_token(&format!("rgx_a_{}", "0".repeat(64))));
     }
 
     #[test]
@@ -1514,6 +1626,7 @@ mod tests {
             code: "ABCDE-FGHJK".into(),
             project_id: "x".into(),
             channel: "internal".into(),
+            purpose: Purpose::Read,
             device_label: "B".into(),
             expires_at: "t".into(),
         };
@@ -1523,6 +1636,7 @@ mod tests {
             project_id: "x".into(),
             project_name: "X".into(),
             channel: "internal".into(),
+            purpose: Purpose::Read,
             device_label: "B".into(),
             access_token: "rgd_a_secret".into(),
             access_expires_at: "t".into(),

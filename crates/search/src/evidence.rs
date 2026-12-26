@@ -10,12 +10,12 @@
 //! withdrawal committed while the read was in progress still stops it.
 
 use rag_auth::{AuthError, Principal};
-use rag_index::CHUNKER;
+use rag_index::{CHUNKER, CODE_CHUNKER};
 use rag_store::rusqlite::{self, Connection, OptionalExtension, params};
 
 use crate::cursor::{self, Binding, CURSOR_TTL_SECONDS, CursorError, CursorKey, MAX_CURSOR_CHARS};
 use crate::excerpt::{short_heading, short_section};
-use crate::scope::{self, Channel, Scope, VisibleDoc, json_array};
+use crate::scope::{self, Channel, GitMark, Scope, VisibleDoc, json_array};
 use crate::service::{ModelState, missing_vectors, source_url};
 use crate::{SearchError, SearchResult};
 
@@ -64,6 +64,7 @@ pub struct ChunkWindow {
     pub revision: String,
     pub chunk_id: String,
     pub path: String,
+    pub git: Option<GitMark>,
     pub heading: String,
     pub section_path: String,
     /// Lines of `text` in the document (from 1).
@@ -308,6 +309,7 @@ pub fn get_chunk_with(
         revision: doc.revision_id,
         chunk_id: req.chunk_id.to_owned(),
         path: doc.path,
+        git: doc.git,
         heading: short_heading(&stored.heading),
         section_path: short_section(&stored.section_path),
         line_start,
@@ -337,6 +339,8 @@ pub struct IndexStatus {
     /// Embedding model in use (none before L07).
     pub embedding: Option<String>,
     pub chunker: &'static str,
+    /// Set when some of the documents are source code.
+    pub code_chunker: Option<&'static str>,
     pub contract: &'static str,
     pub capabilities: Vec<&'static str>,
     pub warnings: Vec<&'static str>,
@@ -421,6 +425,11 @@ pub fn status_with(
         modes,
         embedding,
         chunker: CHUNKER,
+        code_chunker: scope
+            .docs
+            .iter()
+            .any(|doc| rag_index::chunker(&doc.path) == CODE_CHUNKER)
+            .then_some(CODE_CHUNKER),
         contract: CONTRACT,
         capabilities: CAPABILITIES.to_vec(),
         warnings,

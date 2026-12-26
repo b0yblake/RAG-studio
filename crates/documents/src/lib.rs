@@ -15,6 +15,7 @@ pub mod publish;
 pub mod rules;
 pub mod service;
 pub mod sync;
+pub mod upload;
 pub mod worker;
 
 use rag_auth::AuthError;

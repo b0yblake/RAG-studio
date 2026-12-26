@@ -52,6 +52,11 @@ pub static MIGRATIONS: &[Migration] = &[
         name: "oauth",
         sql: include_str!("../migrations/0008_oauth.sql"),
     },
+    Migration {
+        version: 9,
+        name: "folder_sync",
+        sql: include_str!("../migrations/0009_folder_sync.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

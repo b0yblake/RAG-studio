@@ -381,6 +381,7 @@ pub fn authenticate(
     };
     let needs_touch = needs_touch(conn, &binding_id, now)?;
     Ok(Ok(DeviceSession {
+        purpose: devices::Purpose::Read,
         binding_id,
         project_id: project_id.to_owned(),
         channel: bearer.client.channel.to_owned(),

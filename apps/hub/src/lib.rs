@@ -26,6 +26,7 @@ pub mod server;
 pub mod service;
 pub mod site;
 pub mod tls;
+mod upload_routes;
 pub mod usage;
 
 pub use runtime::{Hub, HubConfig, HubError, RunningHub};

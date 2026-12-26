@@ -6,6 +6,7 @@ use rag_auth::Principal;
 use rag_auth::policy::{self, Action, Decision, Role};
 use rag_auth::projects::decision_error;
 use rag_store::rusqlite::{self, Connection, params};
+use serde::Serialize;
 
 use crate::SearchError;
 use crate::effect::{self, Relations};
@@ -30,6 +31,15 @@ impl Channel {
     }
 }
 
+/// The version of a repository a published text was sent from (L11).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GitMark {
+    pub commit: String,
+    /// Whether the file differed from that commit; absent when unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modified: Option<bool>,
+}
+
 /// A published document in scope, at the revision the snapshot serves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VisibleDoc {
@@ -37,6 +47,7 @@ pub struct VisibleDoc {
     pub revision_id: String,
     pub chunk_set_id: String,
     pub path: String,
+    pub git: Option<GitMark>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,9 +136,10 @@ pub fn scope(
     };
     let mut stmt = conn.prepare_cached(
         "SELECT e.document_id, e.revision_id, e.chunk_set_id, d.path, d.restricted,
-                d.classification, d.allowed_channels
+                d.classification, d.allowed_channels, r.git_commit, r.git_modified
          FROM snapshot_entries e
          JOIN documents d ON d.id = e.document_id
+         JOIN revisions r ON r.id = e.revision_id
          WHERE e.snapshot_id = ?1 AND d.project_id = ?2
            AND d.state = 'active' AND d.head_revision_id = e.revision_id
          ORDER BY d.path, d.id",
@@ -139,6 +151,13 @@ pub fn scope(
                 revision_id: row.get(1)?,
                 chunk_set_id: row.get(2)?,
                 path: row.get(3)?,
+                git: match row.get(7)? {
+                    Some(commit) => Some(GitMark {
+                        commit,
+                        modified: row.get(8)?,
+                    }),
+                    None => None,
+                },
             },
             row.get::<_, i64>(4)? == 1,
             row.get::<_, String>(5)?,
