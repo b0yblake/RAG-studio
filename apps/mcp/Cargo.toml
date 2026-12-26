@@ -21,17 +21,26 @@ rmcp = { version = "3.16.0", default-features = false, features = ["server", "tr
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "io-std", "sync", "time"] }
 
-# Tests only: an in-process Hub with its store (K03 rule fixtures) and the
-# rmcp client SDK driving the real rag-mcp.exe. None of this is in the bridge.
+# Tests only: an in-process Hub with its store (K03 rule fixtures), the rmcp
+# client SDK driving the real rag-mcp.exe and, for the comparison with MCP
+# over HTTPS (L09-T03), the lab identity provider of the Hub tests. None of
+# this is in the bridge.
 [dev-dependencies]
+axum = "0.8.9"
 rag-auth = { version = "0.1.0", path = "../../crates/auth" }
 rag-core = { version = "0.1.0", path = "../../crates/core" }
 rag-documents = { version = "0.1.0", path = "../../crates/documents" }
 rag-hub = { version = "0.1.0", path = "../hub" }
+rag-mcp-http = { version = "0.1.0", path = "../../crates/mcp-http" }
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json"] }
+sha2 = "0.11.3"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+uuid = { version = "1.29.3", features = ["v4"] }
 rag-store = { version = "0.1.0", path = "../../crates/store" }
 # The Hub's shared test helpers (`apps/hub/tests/common`) build a lab PKI.
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem", "crypto"] }
-rmcp = { version = "3.16.0", default-features = false, features = ["client", "transport-child-process"] }
+rmcp = { version = "3.16.0", default-features = false, features = ["client", "auth", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest-tls-no-provider"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.2", features = ["process", "io-util"] }

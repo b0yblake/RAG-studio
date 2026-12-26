@@ -2145,19 +2145,26 @@ dependencies = [
 name = "rag-mcp"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "jsonwebtoken",
  "rag-auth",
  "rag-bridge",
  "rag-core",
  "rag-documents",
  "rag-hub",
+ "rag-mcp-http",
  "rag-mcp-tools",
  "rag-store",
  "rcgen",
+ "reqwest",
  "rmcp",
  "rustls",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
+ "tokio-rustls",
+ "uuid",
 ]
 
 [[package]]
