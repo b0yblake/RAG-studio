@@ -3,9 +3,10 @@
 //! the folders connected to Claude Code and a check of each connection.
 //!
 //! The library stays on the Hub. This crate reads a project's index status
-//! with the binding's read-only credential and never fetches a document,
-//! lists a folder, or keeps a person's password or session: editing and
-//! publishing happen in the person's browser. Everything it does to a
+//! with the binding's read-only credential and never fetches a document or
+//! keeps a person's password or session: editing and publishing happen in
+//! the person's browser. It lists a folder only when the person makes it a
+//! source of drafts ([`sources`], L11), with another credential. Everything it does to a
 //! binding is done by `rag-bridge`, so the app, the command line and
 //! `rag-mcp.exe` share one store and one set of rules. It gives nobody more
 //! rights: the Hub checks every read, whichever program asks.
@@ -14,16 +15,19 @@ pub mod open;
 pub mod pairing;
 pub mod problem;
 pub mod settings;
+pub mod sources;
 pub mod verify;
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use rag_bridge::connect::{
     self, CLAUDE_CHANNEL, ClaudeCli, ClaudeExe, DEFAULT_NAME, Disconnect, Target,
 };
 use rag_bridge::http::Endpoint;
 use rag_bridge::hub::{Failure, Session, client_for, encode};
-use rag_bridge::store::{BindingRecord, Home, valid_binding_id};
+use rag_bridge::store::{BindingRecord, Home, Purpose, valid_binding_id};
+use rag_sync::{Syncer, Timing};
 use serde::Serialize;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -143,6 +147,8 @@ pub struct Desktop {
     bridge: Home,
     tools: Tools,
     pairing: Pairing,
+    timing: Timing,
+    sync: OnceLock<Result<Syncer, Problem>>,
 }
 
 /// A Hub address as typed by a person, in its canonical form. Stricter than
@@ -200,7 +206,16 @@ impl Desktop {
             bridge,
             tools,
             pairing: Pairing::default(),
+            timing: sources::timing(),
+            sync: OnceLock::new(),
         }
+    }
+
+    /// Looks at sources with another patience than the app's (tests).
+    #[must_use]
+    pub fn with_timing(mut self, timing: Timing) -> Self {
+        self.timing = timing;
+        self
     }
 
     pub fn dir(&self) -> &Path {
@@ -312,13 +327,15 @@ impl Desktop {
         before: &str,
         after: Option<&str>,
     ) -> Result<(), Problem> {
-        for record in self.bridge.load().map_err(Problem::local)? {
-            if record.hub == hub && record.ca_file.as_deref() == Some(before) {
-                self.bridge
-                    .update(&record.binding_id, |stored| {
+        let uploads = Home::at(self.dir().join("sync"));
+        for home in [&self.bridge, &uploads] {
+            for record in home.load().map_err(Problem::local)? {
+                if record.hub == hub && record.ca_file.as_deref() == Some(before) {
+                    home.update(&record.binding_id, |stored| {
                         stored.ca_file = after.map(str::to_owned);
                     })
                     .map_err(Problem::local)?;
+                }
             }
         }
         Ok(())
@@ -328,14 +345,19 @@ impl Desktop {
     /// uses it.
     fn drop_unused_ca(&self, copy: Option<&str>) {
         let Some(copy) = copy else { return };
-        let (Ok(settings), Ok(bindings)) = (self.settings.load(), self.bridge.load()) else {
+        let (Ok(settings), Ok(bindings), Ok(uploaders)) =
+            (self.settings.load(), self.bridge.load(), self.uploaders())
+        else {
             return;
         };
         let used = settings
             .hubs
             .iter()
             .any(|h| h.ca_file.as_deref() == Some(copy))
-            || bindings.iter().any(|b| b.ca_file.as_deref() == Some(copy));
+            || bindings
+                .iter()
+                .chain(&uploaders)
+                .any(|b| b.ca_file.as_deref() == Some(copy));
         if !used {
             self.settings.drop_ca(copy);
         }
@@ -350,6 +372,7 @@ impl Desktop {
             .load()
             .map_err(Problem::local)?
             .iter()
+            .chain(&self.uploaders()?)
             .any(|b| b.hub == hub)
         {
             return Err(Problem::new(
@@ -413,6 +436,30 @@ impl Desktop {
         device_name: &str,
         code: &str,
     ) -> Result<(), Problem> {
+        let home = self.bridge.dir().to_path_buf();
+        let purpose = Purpose::Read;
+        self.pair(
+            home,
+            purpose,
+            CLAUDE_CHANNEL,
+            hub,
+            project_id,
+            device_name,
+            code,
+        )
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "what the wizard collected")]
+    fn pair(
+        &self,
+        home: PathBuf,
+        purpose: Purpose,
+        channel: &str,
+        hub: &str,
+        project_id: &str,
+        device_name: &str,
+        code: &str,
+    ) -> Result<(), Problem> {
         let hub = self.trusted(hub)?;
         let code = Zeroizing::new(code.trim().to_owned());
         let (project_id, device_name) = (project_id.trim(), device_name.trim());
@@ -429,13 +476,14 @@ impl Desktop {
             return Err(Problem::new("bad_device_name", "name this device"));
         }
         self.pairing.start(
-            self.bridge.dir().to_path_buf(),
+            home,
             PairInput {
                 hub: hub.url,
                 ca_file: hub.ca_file,
                 project_id: project_id.to_owned(),
                 device_name: device_name.to_owned(),
-                channel: CLAUDE_CHANNEL.to_owned(),
+                channel: channel.to_owned(),
+                purpose,
                 code,
             },
         )
@@ -733,21 +781,30 @@ mod tests {
             self.desktop
                 .bridge
                 .upsert(&BindingRecord {
-                    purpose: rag_bridge::store::Purpose::Read,
-                    binding_id: id.into(),
-                    hub: HUB.into(),
                     project_id: project.into(),
                     project_name: Some(name.into()),
-                    channel: CLAUDE_CHANNEL.into(),
-                    device_name: "A-PC".into(),
-                    device_label: "Laptop A".into(),
-                    ca_file: None,
-                    resolve: None,
-                    access_expires_at: "2026-12-26T11:00:00Z".into(),
-                    refresh_expires_at: "2027-01-25T10:00:00Z".into(),
                     roots: dirs.iter().map(|d| (*d).to_owned()).collect(),
+                    ..record_of(id)
                 })
                 .expect("bind");
+        }
+    }
+
+    fn record_of(id: &str) -> BindingRecord {
+        BindingRecord {
+            purpose: Purpose::Read,
+            binding_id: id.into(),
+            hub: HUB.into(),
+            project_id: "p1".into(),
+            project_name: None,
+            channel: CLAUDE_CHANNEL.into(),
+            device_name: "A-PC".into(),
+            device_label: "Laptop A".into(),
+            ca_file: None,
+            resolve: None,
+            access_expires_at: "2026-12-26T11:00:00Z".into(),
+            refresh_expires_at: "2027-01-25T10:00:00Z".into(),
+            roots: Vec::new(),
         }
     }
 
@@ -893,6 +950,51 @@ mod tests {
             );
             assert!(binding.folders[0].exists);
         }
+    }
+
+    #[test]
+    fn an_ai_connection_is_no_source_and_an_uploader_keeps_its_hub() {
+        let lab = Lab::new();
+        lab.trust(HUB);
+        let project = lab.dir.path().join("kho");
+        std::fs::create_dir_all(project.join("docs/rag")).expect("mkdir");
+        std::fs::write(project.join("docs/rag/a.md"), "# A\n").expect("write");
+        let dir = connect::folder(Some(&project)).expect("dir");
+        lab.bind(B1, "p1", "P1", &[&dir]);
+        lab.desktop.start_sync();
+        assert!(lab.desktop.sources().expect("sources").is_empty());
+        assert!(!lab.dir.path().join("desktop/sync").exists());
+        let agreed = |files: &[&str]| sources::Agreed {
+            branch: None,
+            files: files.iter().map(|f| (*f).to_owned()).collect(),
+            instructions_read: true,
+        };
+        // The AI's credential is not one to send with.
+        let refused = lab.desktop.add_source(
+            B1,
+            rag_sync::SourceKind::Docs,
+            &dir,
+            None,
+            agreed(&["docs/rag/a.md"]),
+        );
+        assert_eq!(refused.expect_err("no uploader").code, "pair_again");
+        lab.desktop.bridge.remove(B1).expect("remove");
+
+        // An uploader is another kind of credential in another place.
+        let record = BindingRecord {
+            purpose: Purpose::Sync,
+            channel: "internal".into(),
+            ..record_of(B2)
+        };
+        let uploads = Home::at(lab.dir.path().join("desktop/sync"));
+        uploads.upsert(&record).expect("uploader");
+        assert!(lab.desktop.overview().expect("o").bindings.is_empty());
+        let shown = lab.desktop.sources().expect("sources");
+        assert_eq!((shown.len(), shown[0].sources.len()), (1, 0));
+        assert_eq!(
+            lab.desktop.forget_hub(HUB).expect_err("in use").code,
+            "hub_in_use"
+        );
     }
 
     #[test]

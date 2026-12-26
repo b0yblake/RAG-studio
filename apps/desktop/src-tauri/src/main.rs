@@ -16,8 +16,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rag_bridge::store::Home;
 use rag_desktop_core::pairing::PairState;
 use rag_desktop_core::settings::SettingsStore;
+use rag_desktop_core::sources::Agreed;
 use rag_desktop_core::verify::Verified;
 use rag_desktop_core::{ChatGptState, Desktop, HubHealth, HubReport, Overview, Problem, Tools};
+use rag_sync::engine::UplinkView;
+use rag_sync::graph::Relations;
+use rag_sync::plan::Choice;
+use rag_sync::{Preview, SourceKind};
 use serde_json::Value;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -165,12 +170,119 @@ async fn set_close_to_tray(app: State<'_, App>, on: bool) -> Reply<()> {
     work(&app, move |d| d.set_close_to_tray(on)).await
 }
 
+// Folders that send drafts (L11).
+
+#[tauri::command]
+async fn sources(app: State<'_, App>) -> Reply<Vec<UplinkView>> {
+    work(&app, Desktop::sources).await
+}
+
+#[tauri::command]
+async fn start_source_pairing(
+    app: State<'_, App>,
+    hub: String,
+    project_id: String,
+    device_name: String,
+    code: String,
+) -> Reply<()> {
+    work(&app, move |d| {
+        d.start_source_pairing(&hub, &project_id, &device_name, &code)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn preview_source(
+    app: State<'_, App>,
+    kind: SourceKind,
+    dir: String,
+    prefix: Option<String>,
+) -> Reply<Preview> {
+    work(&app, move |d| {
+        d.preview_source(kind, &dir, prefix.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+async fn related_files(
+    app: State<'_, App>,
+    root: String,
+    folder: String,
+    files: Vec<String>,
+) -> Reply<Relations> {
+    work(&app, move |d| d.related_files(&root, &folder, &files)).await
+}
+
+#[tauri::command]
+async fn add_source(
+    app: State<'_, App>,
+    binding_id: String,
+    kind: SourceKind,
+    dir: String,
+    prefix: Option<String>,
+    agreed: Agreed,
+) -> Reply<String> {
+    work(&app, move |d| {
+        d.add_source(&binding_id, kind, &dir, prefix.as_deref(), agreed)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn review_source(app: State<'_, App>, source_id: String) -> Reply<Preview> {
+    work(&app, move |d| d.review_source(&source_id)).await
+}
+
+#[tauri::command]
+async fn agree_source(app: State<'_, App>, source_id: String, agreed: Agreed) -> Reply<()> {
+    work(&app, move |d| d.agree_source(&source_id, agreed)).await
+}
+
+#[tauri::command]
+async fn decide_source_file(
+    app: State<'_, App>,
+    source_id: String,
+    rel: String,
+    choice: Choice,
+) -> Reply<()> {
+    work(&app, move |d| {
+        d.decide_source_file(&source_id, &rel, choice)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn pause_source(app: State<'_, App>, source_id: String, paused: bool) -> Reply<()> {
+    work(&app, move |d| d.pause_source(&source_id, paused)).await
+}
+
+#[tauri::command]
+async fn check_source(app: State<'_, App>, source_id: String) -> Reply<()> {
+    work(&app, move |d| d.check_source(&source_id)).await
+}
+
+#[tauri::command]
+async fn remove_source(app: State<'_, App>, source_id: String) -> Reply<()> {
+    work(&app, move |d| d.remove_source(&source_id)).await
+}
+
+#[tauri::command]
+async fn disconnect_source(app: State<'_, App>, binding_id: String) -> Reply<bool> {
+    work(&app, move |d| d.disconnect_source(&binding_id)).await
+}
+
+#[tauri::command]
+async fn abandon_source(app: State<'_, App>, binding_id: String) -> Reply<()> {
+    work(&app, move |d| d.abandon_source(&binding_id)).await
+}
+
 /// The person names one folder; its content is not read.
 #[tauri::command]
 async fn pick_folder(window: WebviewWindow) -> Option<String> {
     rfd::AsyncFileDialog::new()
         .set_parent(&window)
-        .set_title("Chọn thư mục dùng với Claude Code")
+        .set_title("Chọn thư mục")
         .pick_folder()
         .await
         .map(|folder| folder.path().to_string_lossy().into_owned())
@@ -298,6 +410,9 @@ fn run() -> Result<(), String> {
                 .has_tray
                 .store(has_tray, Ordering::SeqCst);
             build_window(handle, &desktop)?;
+            // Only here is it known that no other window of this app runs.
+            let desktop = Arc::clone(&desktop);
+            std::thread::spawn(move || desktop.start_sync());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -327,6 +442,19 @@ fn run() -> Result<(), String> {
             revoke,
             chatgpt_state,
             set_close_to_tray,
+            sources,
+            start_source_pairing,
+            preview_source,
+            related_files,
+            add_source,
+            review_source,
+            agree_source,
+            decide_source_file,
+            pause_source,
+            check_source,
+            remove_source,
+            disconnect_source,
+            abandon_source,
             pick_folder,
             pick_ca_file,
             quit,

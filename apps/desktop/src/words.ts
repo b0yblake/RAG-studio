@@ -1,6 +1,6 @@
 // What the window says about a failure, and how it names a project.
 
-import type { Binding, Problem } from './client.ts';
+import type { FileState, Problem, Side, Source } from './client.ts';
 
 const PROBLEMS: Readonly<Record<string, string>> = {
   // Reaching the Hub.
@@ -46,12 +46,40 @@ const PROBLEMS: Readonly<Record<string, string>> = {
   invalid_credential: 'Hub không nhận quyền của kết nối này. Hãy ghép lại.',
   channel_not_enabled: 'Project đã đóng kênh Claude cloud. Hãy hỏi quản trị project.',
   not_found: 'Không tìm thấy project, hoặc bạn không còn quyền.',
+  // Folders that send drafts.
+  purpose_mismatch:
+    'Mã này được tạo cho việc khác. Trên trang Web, hãy chọn đúng "Gửi nháp từ thư mục" hoặc "Cho AI đọc" rồi tạo mã mới.',
+  folder_too_broad: 'Hãy chọn thư mục của một dự án, không chọn cả ổ đĩa hay cả thư mục người dùng.',
+  no_docs_folder: 'Thư mục này không có docs/rag. Nguồn tài liệu chỉ đọc file Markdown trong docs/rag.',
+  bad_prefix: 'Hub không đặt tên tài liệu dưới thư mục này được. Hãy đổi nơi đặt trên Hub.',
+  folder_moved: 'Thư mục đã đổi chỗ hoặc bị thay bằng liên kết. Không gửi gì.',
+  folder_too_large: 'Thư mục có quá nhiều file. Hãy chọn thư mục nhỏ hơn.',
+  too_many_files: 'Có hơn 2.000 file gửi được. Hãy chọn thư mục nhỏ hơn.',
+  ignore_unreadable: 'Không đọc được .gitignore nên không biết phải loại file nào. Không gửi gì.',
+  git_busy: 'Git đang làm việc trong thư mục này. Hãy thử lại sau vài giây.',
+  git_unreadable: 'Không đọc được nhánh Git đang mở. Không gửi gì.',
+  detached_head: 'Thư mục không ở trên nhánh Git nào. Hãy mở một nhánh rồi thử lại.',
+  other_branch: 'Nhánh Git đã đổi sau khi xem trước. Hãy xem trước lại.',
+  repository_changed: 'Kho Git của thư mục đã thay đổi. Không gửi gì.',
+  instructions_unread: 'Hãy đọc hướng dẫn trong kho và xác nhận trước khi gửi.',
+  nothing_chosen: 'Hãy chọn ít nhất một file.',
+  file_not_offered: 'Có file vừa thay đổi và không còn gửi được. Hãy xem trước lại.',
+  already_a_source: 'Thư mục này đã được gửi tới project đó.',
+  no_such_source: 'Thư mục này không còn trong danh sách.',
+  no_conflict: 'File này không còn cần quyết định.',
+  already_running: 'Một cửa sổ RAG Studio khác của tài khoản này đang gửi file.',
+  state_damaged: 'File ghi nhớ các nguồn bị hỏng nên không được ghi đè. Không gửi gì. Xem chi tiết để tìm file.',
+  state_not_saved: 'Không ghi được trạng thái lên máy này. Không gửi gì. Kiểm tra dung lượng ổ đĩa.',
+  role_required: 'Bạn không còn quyền biên tập ở project này.',
+  no_codegraph: 'Kho có chỉ mục CodeGraph nhưng máy này chưa cài lệnh codegraph.',
+  no_codegraph_index: 'Kho không có chỉ mục CodeGraph. Ứng dụng không tự tạo chỉ mục.',
+  codegraph_failed: 'CodeGraph không trả lời được. Bạn vẫn chọn file bằng tay như bình thường.',
   // This machine.
   settings_damaged: 'File cài đặt của ứng dụng bị hỏng nên không được ghi đè. Xem chi tiết để tìm file.',
 };
 
 /** Codes whose technical message helps the person who supports this one. */
-const WITH_DETAIL = new Set(['local', 'settings_damaged', 'mcp_check_failed', 'bad_ca_file', 'browser_failed']);
+const WITH_DETAIL = new Set(['local', 'settings_damaged', 'state_damaged', 'state_not_saved', 'mcp_check_failed', 'bad_ca_file', 'browser_failed']);
 
 export function problemText({ code, message }: Problem): string {
   // Written by the window itself, already in the person's words.
@@ -62,9 +90,105 @@ export function problemText({ code, message }: Problem): string {
 }
 
 /** Two projects may have the same name; the start of the id tells them apart. */
-export function projectText(binding: Pick<Binding, 'project_id' | 'project_name'>): string {
+export function projectText(binding: { project_id: string; project_name: string | null }): string {
   return `${binding.project_name ?? 'Project'} · ${binding.project_id.slice(0, 8)}`;
 }
+
+/** Why a file or a folder is never sent. */
+export const LEFT_OUT: Readonly<Record<string, string>> = {
+  link: 'Liên kết tới nơi khác',
+  hard_link: 'File có nhiều tên',
+  environment: 'File môi trường (.env)',
+  key_file: 'File khóa hoặc chứng chỉ',
+  secret: 'Có nội dung giống khóa hoặc token',
+  hidden: 'File hoặc thư mục ẩn',
+  ignored: 'Bị .gitignore loại',
+  dependencies: 'Thư viện phụ thuộc',
+  generated: 'File sinh tự động',
+  other_repository: 'Kho Git khác nằm bên trong',
+  agent_instructions: 'Hướng dẫn cho AI',
+  too_large: 'Lớn hơn 512 KB',
+  empty: 'Trống',
+  not_text: 'Không phải văn bản UTF-8',
+  unsafe_name: 'Tên Hub không nhận',
+  other_type: 'Không phải loại file được gửi',
+  unreadable: 'Không đọc được',
+};
+
+export const FILE_STATES: Readonly<Record<FileState, string>> = {
+  waiting: 'Chờ gửi',
+  drafted: 'Đã gửi nháp, chờ công bố',
+  publishing: 'Đang công bố',
+  published: 'Đã công bố',
+  hub_newer: 'Hub có bản mới hơn',
+  draft_dropped: 'Nháp không còn trên Hub',
+  kept_hub: 'Giữ bản trên Hub',
+  conflict: 'Cần bạn quyết định',
+  refused: 'Hub không nhận',
+  missing: 'Không còn trong thư mục',
+  left_out: 'Đang bị loại',
+};
+
+/** What a person can do or should know, for the states that need it. */
+const WHY: Readonly<Record<string, string>> = {
+  base_changed: 'Có người đã công bố bản khác sau lần gửi cuối của bạn.',
+  draft_changed: 'Nháp trên Hub đã được sửa trên Web hoặc từ máy khác.',
+  draft_exists: 'Hub đang có một nháp khác của bạn cho tài liệu này.',
+  other_text: 'Hub đã có tài liệu ở đường dẫn này với nội dung khác.',
+  someone_elses_draft: 'Người khác đang soạn tài liệu này và chưa công bố.',
+  document_withdrawn: 'Tài liệu đã bị thu hồi trên Hub nên không nhận bản mới.',
+  document_gone: 'Hub không còn tài liệu này.',
+  not_yours: 'Bạn không có quyền sửa tài liệu này trên Hub.',
+};
+
+export function whyText(why: string): string {
+  return WHY[why] ?? LEFT_OUT[why] ?? problemText({ code: why, message: '' });
+}
+
+export const SIDES: Readonly<Record<Side, string>> = {
+  absent: 'Chưa có',
+  same: 'Giống bản trên máy',
+  other: 'Khác bản trên máy',
+};
+
+/** What is going on with one folder, and whether anything needs doing. */
+export function phaseText(source: Source): { text: string; bad: boolean } {
+  switch (source.phase) {
+    case 'starting':
+    case 'checking':
+      return { text: 'Đang so với Hub…', bad: false };
+    case 'sending':
+      return { text: `Đang gửi nháp ${String(source.done + 1)}/${String(source.total)}…`, bad: false };
+    case 'watching':
+      return { text: 'Đang theo dõi thay đổi.', bad: false };
+    case 'paused':
+      return { text: 'Đã tạm dừng. Không gửi gì cho tới khi bạn cho chạy tiếp.', bad: false };
+    case 'stopped':
+      return { text: 'Đã gỡ kết nối. Không gửi gì nữa.', bad: false };
+    case 'held':
+      return { text: HELD[source.reason]?.(source) ?? problemText({ code: source.reason, message: '' }), bad: true };
+    case 'away':
+      return {
+        text: `${problemText({ code: source.code, message: '' })} Thay đổi được giữ trên máy và gửi khi có lại kết nối.`,
+        bad: true,
+      };
+    case 'unpaired':
+      return { text: `${problemText({ code: source.code, message: '' })} Không gửi gì nữa.`, bad: true };
+    case 'denied':
+      return { text: `Hub không cho gửi. ${problemText({ code: source.code, message: '' })}`, bad: true };
+    case 'broken':
+      return { text: problemText({ code: source.code, message: '' }), bad: true };
+  }
+}
+
+const HELD: Readonly<Record<string, (source: Source) => string>> = {
+  other_branch: (source) =>
+    `Thư mục đang ở nhánh Git khác. Nguồn này chỉ gửi từ nhánh ${source.branch ?? ''}, nên đang dừng.`,
+  detached_head: (source) =>
+    `Thư mục không ở trên nhánh Git nào. Nguồn này chỉ gửi từ nhánh ${source.branch ?? ''}, nên đang dừng.`,
+  git_busy: () => 'Git đang làm việc trong thư mục. Sẽ tự kiểm tra lại.',
+  folder_missing: () => 'Không mở được thư mục. Không gửi gì và không đổi gì trên Hub.',
+};
 
 /** What `rag-bridge pair …` on the Web's pairing page says. */
 export function readPairCommand(text: string): { hub?: string; project?: string; device?: string } {

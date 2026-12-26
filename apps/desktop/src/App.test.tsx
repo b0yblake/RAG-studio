@@ -103,9 +103,9 @@ describe('Khu vực làm việc', () => {
     show();
     await screen.findByTestId('hub-version');
     const tabs = screen.getAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent)).toEqual(['Tổng quan', 'Kết nối AI', 'Cài đặt']);
-    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
-    const [home, connections, settings] = tabs;
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['Tổng quan', 'Kết nối AI', 'Nguồn đồng bộ', 'Cài đặt']);
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1]);
+    const [home, connections, , settings] = tabs;
     if (home === undefined || connections === undefined || settings === undefined) throw new Error('tabs');
     home.focus();
     fireEvent.keyDown(home, { key: 'ArrowRight' });
@@ -119,7 +119,7 @@ describe('Khu vực làm việc', () => {
   it('has no question box, chat or document editor on any tab', async () => {
     const { container } = show({ overview: () => ok(overview({ bindings: [binding()] })) });
     await screen.findByTestId('hub-version');
-    for (const name of ['Tổng quan', 'Kết nối AI', 'Cài đặt']) {
+    for (const name of ['Tổng quan', 'Kết nối AI', 'Nguồn đồng bộ', 'Cài đặt']) {
       fireEvent.click(screen.getByRole('tab', { name }));
       expect(container.querySelectorAll('textarea, [contenteditable], iframe')).toHaveLength(0);
       expect(container.textContent).not.toMatch(/hỏi đáp|trò chuyện|chat với/i);

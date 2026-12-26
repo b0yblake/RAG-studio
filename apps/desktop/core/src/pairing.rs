@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rag_bridge::hub::{self, PAIR_WAIT, PairProgress, PairRequest};
-use rag_bridge::store::Home;
+use rag_bridge::store::{Home, Purpose};
 use serde::Serialize;
 use zeroize::Zeroizing;
 
@@ -39,6 +39,7 @@ pub struct PairInput {
     pub project_id: String,
     pub device_name: String,
     pub channel: String,
+    pub purpose: Purpose,
     pub code: Zeroizing<String>,
 }
 
@@ -122,7 +123,7 @@ impl Pairing {
         };
         std::thread::spawn(move || {
             let request = PairRequest {
-                purpose: rag_bridge::store::Purpose::Read,
+                purpose: input.purpose,
                 hub: &input.hub,
                 project_id: &input.project_id,
                 device_name: &input.device_name,

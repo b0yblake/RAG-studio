@@ -9,13 +9,15 @@ import type { DesktopClient, Overview, Problem } from './client.ts';
 import { Connections } from './Connections.tsx';
 import { Home } from './Home.tsx';
 import { Settings } from './Settings.tsx';
+import { Sources } from './Sources.tsx';
 import { problemText } from './words.ts';
 
-type Tab = 'home' | 'connections' | 'settings';
+type Tab = 'home' | 'connections' | 'sources' | 'settings';
 
 const TABS: readonly { id: Tab; label: string }[] = [
   { id: 'home', label: 'Tổng quan' },
   { id: 'connections', label: 'Kết nối AI' },
+  { id: 'sources', label: 'Nguồn đồng bộ' },
   { id: 'settings', label: 'Cài đặt' },
 ];
 
@@ -110,6 +112,15 @@ export function App({ client, pollMs = POLL_MS }: { client: DesktopClient; pollM
             client={client}
             overview={overview}
             reload={reload}
+            onAddHub={() => {
+              setTab('settings');
+            }}
+          />
+        )}
+        {overview !== null && tab === 'sources' && (
+          <Sources
+            client={client}
+            overview={overview}
             onAddHub={() => {
               setTab('settings');
             }}

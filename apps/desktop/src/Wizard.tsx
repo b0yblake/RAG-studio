@@ -3,7 +3,6 @@
 // ChatGPT needs no folder and no key here; its step only says what is
 // missing.
 
-import { CHANNEL_LABELS } from '@rag-studio/ui';
 import { type ReactNode, type SyntheticEvent, useEffect, useRef, useState } from 'react';
 
 import { CheckResult } from './Connections.tsx';
@@ -13,18 +12,16 @@ import type {
   Connected,
   DesktopClient,
   Overview,
-  PairState,
   Preview,
   Problem,
   Result,
   Verified,
 } from './client.ts';
-import { problemText, projectText, readPairCommand } from './words.ts';
+import { Actions, Alert, PairNew } from './Pair.tsx';
+import { problemText, projectText } from './words.ts';
 
 const CLAUDE_CHANNEL = 'claude_cloud';
 const DEFAULT_NAME = 'rag-studio';
-/** How often the window asks whether the person confirmed the device. */
-export const PAIR_POLL_MS = 1000;
 
 type Step = 'hub' | 'ai' | 'project' | 'folder' | 'done' | 'chatgpt';
 
@@ -146,40 +143,6 @@ function StepFrame({ step, title, children }: { step: Step; title: string; child
   );
 }
 
-function Actions({
-  onClose,
-  next,
-  nextLabel = 'Tiếp tục',
-  closeLabel = 'Đóng',
-}: {
-  onClose: () => void;
-  next?: (() => void) | undefined;
-  nextLabel?: string;
-  closeLabel?: string;
-}) {
-  return (
-    <div className="actions">
-      {next !== undefined && (
-        <button type="button" data-testid="wizard-next" onClick={next}>
-          {nextLabel}
-        </button>
-      )}
-      <button type="button" data-testid="wizard-close" onClick={onClose}>
-        {closeLabel}
-      </button>
-    </div>
-  );
-}
-
-function Alert({ problem }: { problem: Problem | null }) {
-  if (problem === null) return null;
-  return (
-    <p role="alert" className="offline" data-testid="wizard-problem">
-      {problemText(problem)}
-    </p>
-  );
-}
-
 function PickAi({ onPick, onClose }: { onPick: (ai: 'claude' | 'chatgpt') => void; onClose: () => void }) {
   const [ai, setAi] = useState<'claude' | 'chatgpt'>('claude');
   return (
@@ -257,207 +220,23 @@ function PickProject({
         </fieldset>
       )}
       {choice === null ? (
-        <PairNew client={client} hub={hub} computer={computer} onReady={onReady} onClose={onClose} />
+        <PairNew
+          client={client}
+          hub={hub}
+          computer={computer}
+          start={(projectId, device, code) => client.startPairing(hub, projectId, device, code)}
+          how={
+            <>
+              chọn project và kênh <strong>Claude cloud</strong>
+            </>
+          }
+          onReady={onReady}
+          onClose={onClose}
+        />
       ) : (
         <Actions onClose={onClose} next={() => void onReady(choice)} />
       )}
     </StepFrame>
-  );
-}
-
-function PairNew({
-  client,
-  hub,
-  computer,
-  onReady,
-  onClose,
-}: {
-  client: DesktopClient;
-  hub: string;
-  computer: string;
-  onReady: (bindingId: string) => Promise<void>;
-  onClose: () => void;
-}) {
-  const [projectId, setProjectId] = useState('');
-  const [device, setDevice] = useState(computer);
-  const [code, setCode] = useState('');
-  const [pasted, setPasted] = useState('');
-  const [pair, setPair] = useState<PairState>({ state: 'idle' });
-  const [problem, setProblem] = useState<Problem | null>(null);
-  const waiting = pair.state === 'claiming' || pair.state === 'waiting';
-  const open = useRef(false);
-  const ready = useRef(onReady);
-  useEffect(() => {
-    ready.current = onReady;
-  }, [onReady]);
-
-  useEffect(() => {
-    if (!waiting) return undefined;
-    let live = true;
-    const timer = setInterval(() => {
-      void client.pairState().then((result) => {
-        if (!live) return;
-        if (!result.ok) {
-          setProblem(result.problem);
-          return;
-        }
-        const next = result.value;
-        setPair(next);
-        if (next.state === 'failed') setProblem(next.problem);
-        if (next.state === 'done') {
-          live = false;
-          open.current = false;
-          void client.cancelPairing();
-          void ready.current(next.binding_id);
-        }
-      });
-    }, PAIR_POLL_MS);
-    return () => {
-      live = false;
-      clearInterval(timer);
-    };
-  }, [client, waiting]);
-
-  // Leaving the step while the Hub waits gives the pairing up.
-  useEffect(() => {
-    open.current = waiting;
-  }, [waiting]);
-  useEffect(
-    () => () => {
-      if (open.current) void client.cancelPairing();
-    },
-    [client],
-  );
-
-  const onPaste = (text: string) => {
-    setPasted(text);
-    const found = readPairCommand(text);
-    if (found.project !== undefined) setProjectId(found.project);
-    if (found.device !== undefined && found.device !== '') setDevice(found.device);
-    setProblem(
-      found.hub !== undefined && found.hub !== hub
-        ? { code: 'other_hub', message: `Lệnh này dành cho ${found.hub}, không phải ${hub}.` }
-        : null,
-    );
-  };
-
-  const onStart = async (event: SyntheticEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setProblem(null);
-    const result = await client.startPairing(hub, projectId, device, code);
-    setCode('');
-    if (result.ok) setPair({ state: 'claiming' });
-    else setProblem(result.problem);
-  };
-
-  const onCancel = async () => {
-    await client.cancelPairing();
-    setPair({ state: 'idle' });
-  };
-
-  const openWeb = async () => {
-    const result = await client.openWeb(hub);
-    if (!result.ok) setProblem(result.problem);
-  };
-
-  if (waiting) {
-    return (
-      <div data-testid="pair-waiting">
-        <p role="status">
-          {pair.state === 'waiting' ? (
-            <>
-              Hub đã nhận mã của <strong>{pair.device_label}</strong> trên kênh{' '}
-              {CHANNEL_LABELS[pair.channel] ?? pair.channel}. Hãy bấm <strong>Xác nhận thiết bị</strong> trên trang Web.
-            </>
-          ) : (
-            'Đang gửi mã tới Hub…'
-          )}
-        </p>
-        <Actions onClose={() => void onCancel()} closeLabel="Hủy ghép" />
-      </div>
-    );
-  }
-  return (
-    <>
-      <ol>
-        <li>
-          Mở Web, vào <strong>Kết nối AI</strong>, chọn project và kênh <strong>Claude cloud</strong>, rồi bấm{' '}
-          <strong>Tạo mã ghép</strong>.{' '}
-          <button type="button" onClick={() => void openWeb()}>
-            Mở Web
-          </button>
-        </li>
-        <li>Dán lệnh hiện trên trang vào ô đầu, hoặc tự điền mã project và tên thiết bị.</li>
-        <li>Nhập mã ghép. Mã chỉ dùng một lần.</li>
-      </ol>
-      <form onSubmit={(event) => void onStart(event)}>
-        <label className="wide">
-          Lệnh trên trang Web (không bắt buộc)
-          <input
-            data-testid="pair-paste"
-            value={pasted}
-            maxLength={1000}
-            spellCheck={false}
-            placeholder="rag-bridge pair --hub … --project …"
-            onChange={(event) => {
-              onPaste(event.target.value);
-            }}
-          />
-        </label>
-        <label className="wide">
-          Mã project
-          <input
-            data-testid="pair-project"
-            value={projectId}
-            required
-            maxLength={64}
-            spellCheck={false}
-            onChange={(event) => {
-              setProjectId(event.target.value);
-            }}
-          />
-        </label>
-        <label>
-          Tên máy này
-          <input
-            data-testid="pair-device"
-            value={device}
-            required
-            maxLength={64}
-            onChange={(event) => {
-              setDevice(event.target.value);
-            }}
-          />
-        </label>
-        <label>
-          Mã ghép
-          <input
-            data-testid="pair-code"
-            value={code}
-            required
-            maxLength={64}
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(event) => {
-              setCode(event.target.value);
-            }}
-          />
-        </label>
-        <Alert problem={problem} />
-        <div className="actions">
-          <button
-            type="submit"
-            data-testid="pair-start"
-            disabled={projectId.trim() === '' || device.trim() === '' || code.trim() === ''}
-          >
-            Ghép máy này
-          </button>
-          <button type="button" data-testid="wizard-close" onClick={onClose}>
-            Đóng
-          </button>
-        </div>
-      </form>
-    </>
   );
 }
 
