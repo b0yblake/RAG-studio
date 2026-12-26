@@ -118,7 +118,7 @@ Nếu `/mcp` báo `rag-studio` không khởi động được: thư mục mở t
 
 ## 8. Giới hạn hiện tại
 
-- Chỉ có MCP stdio trên máy đã ghép. MCP qua HTTPS và ChatGPT thuộc L09.
+- Claude Code dùng MCP stdio trên máy đã ghép. Hub cũng có MCP qua HTTPS cho AI đăng nhập bằng OAuth, nhưng ChatGPT chưa được nghiệm thu ([UAT ChatGPT](../uat/chatgpt.md)).
 - Hub tắt hoặc mất LAN thì không tra được. Bridge không lưu câu trả lời cũ để trả thay.
 - Kết quả tool chuyển tới mô hình Claude trên cloud. Vì vậy chỉ tài liệu admin đã chia sẻ cho kênh Claude cloud mới được trả. Thông tin từ cloud có thể ra khỏi LAN theo chính sách của nhà cung cấp AI.
 - Hub không kiểm soát các công cụ khác của Claude Code (đọc file, shell…). Chỉ cấp quyền cho các công cụ đó theo chính sách của bạn.

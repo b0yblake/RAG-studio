@@ -1,0 +1,50 @@
+{
+  "gate": "L09",
+  "note": "Required tests added by L09 (MCP over HTTPS, the Hub as an OAuth resource server, permissions for AI clients, K03, K04, K06 and K07 through stdio and HTTPS at once, the AI clients on the Connections page). verify.ps1 also requires every test of the earlier gates' manifests (L01-L08). Renaming or removing one requires updating this manifest in the same change. From this gate on, verify.ps1 also runs scripts/smoke-http-mcp.ps1 -Profile lab: the real rag-hub.exe and rag-mcp.exe, the oidc-provider library as the identity provider and the MCP TypeScript SDK as the client, all on loopback. Not part of this manifest: ChatGPT, its tunnel, an organisation's identity provider and a second machine (L09-T03, docs/uat/chatgpt.md). AUTO_PASS here says nothing about ChatGPT.",
+  "rust": {
+    "min_tests": 344,
+    "required": [
+      "mcp_http::a_client_signs_in_and_uses_the_three_tools",
+      "mcp_http::nothing_but_an_access_token_is_a_credential",
+      "mcp_http::another_project_is_refused",
+      "mcp_http::metadata_is_public_and_names_the_provider",
+      "mcp_http::origin_host_method_and_size_are_limited",
+      "mcp_http::running_requests_are_limited_and_end_with_their_connection",
+      "mcp_http::reads_count_against_the_same_budget_as_a_device",
+      "mcp_oauth::bad_tokens_are_refused_and_say_why",
+      "mcp_oauth::a_good_token_reads_only_what_the_hub_allows_now",
+      "mcp_oauth::revoking_and_signing_out_end_access",
+      "mcp_oauth::without_the_provider_nothing_is_accepted",
+      "mcp_oauth::a_provider_with_an_unknown_certificate_is_not_asked",
+      "mcp_oauth::new_keys_are_found_and_old_ones_dropped",
+      "mcp_oauth::unknown_keys_do_not_make_the_hub_ask_again_and_again",
+      "mcp_oauth::links_belong_to_the_operator_and_permissions_to_the_person",
+      "mcp_oauth::the_lab_provider_keeps_its_side",
+      "two_transports::k04_one_contract_and_the_same_sources",
+      "two_transports::k03_the_rule_in_force_is_the_same",
+      "two_transports::k06_a_question_costs_the_same",
+      "two_transports::k07_rights_end_on_both_and_separately",
+      "tls::oauth_options_come_together_and_on_lan_only",
+      "tls::mcp_over_https_is_off_unless_configured",
+      "access::a_client_permission_ends_and_stays_on_its_channel",
+      "rag_mcp_http::issuer::tests::metadata_is_looked_for_where_both_standards_put_it",
+      "rag_mcp_http::issuer::tests::only_plain_https_issuers_are_accepted",
+      "rag_mcp_http::issuer::tests::symmetric_encryption_and_unreadable_keys_are_left_out",
+      "rag_mcp_http::token::tests::a_token_names_its_person_client_and_scope",
+      "rag_mcp_http::token::tests::a_token_stops_working_an_hour_after_it_was_issued",
+      "rag_mcp_http::resource::tests::each_project_is_its_own_resource_and_points_to_its_metadata",
+      "rag_mcp_http::resource::tests::an_id_that_could_break_a_header_or_a_url_is_no_resource"
+    ]
+  },
+  "web": {
+    "min_tests": 122,
+    "required": [
+      "Connections says when the Hub does not serve AI over HTTPS and offers nothing to allow",
+      "Connections allows ChatGPT without calling it connected, then revokes it with the devices",
+      "Connections tells apart a client the Hub has heard from and one whose time is over",
+      "Connections cannot allow a client without a linked account or an open channel, and explains a refusal",
+      "Connections has no chat input and no ask button (PLAN 4.6)",
+      "connections client reads the AI clients of a project and allows one of them"
+    ]
+  }
+}

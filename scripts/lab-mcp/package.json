@@ -1,0 +1,12 @@
+{
+  "name": "rag-studio-lab-mcp",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Lab only: a maintained OpenID provider and the official MCP client SDK for scripts/smoke-http-mcp.ps1. Never deployed.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "oidc-provider": "9.16.3"
+  }
+}

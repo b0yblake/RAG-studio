@@ -124,4 +124,4 @@ Cuối cùng, script **luôn gỡ** service và xóa dữ liệu thử. Kết qu
 
 ## 9. Ngoài phạm vi runbook này
 
-Mở firewall, bind địa chỉ LAN, cấp chứng thư TLS thật cho H, tạo tài khoản người dùng thật, đăng ký thiết bị AI và cấu hình tunnel. Profile `lan` và chứng thư lab đã được kiểm ở L02 chỉ trên loopback (`scripts/smoke-auth.ps1`, [ADR 0002](../adr/0002-access.md)). Script cài service hiện vẫn chặn bind không phải loopback. Đưa Hub ra LAN thuộc L04 và cần người dùng cho phép riêng.
+Mở firewall, bind địa chỉ LAN, cấp chứng thư TLS thật cho H, tạo tài khoản người dùng thật, đăng ký thiết bị AI, bật OAuth cho MCP qua HTTPS và cấu hình tunnel ([UAT ChatGPT](../uat/chatgpt.md)). Profile `lan` và chứng thư lab đã được kiểm ở L02 chỉ trên loopback (`scripts/smoke-auth.ps1`, [ADR 0002](../adr/0002-access.md)). Script cài service hiện vẫn chặn bind không phải loopback. Đưa Hub ra LAN thuộc L04 và cần người dùng cho phép riêng.

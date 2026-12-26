@@ -127,6 +127,6 @@ Nơi lưu: `%LOCALAPPDATA%\RAGStudio\bridge`, hoặc thư mục trong biến `RA
 ## 8. Chưa có trong L05
 
 - MCP cho Claude Code dùng bridge này: có từ L06 (`rag-mcp.exe`, [hướng dẫn](../user/claude.md), [ADR 0008](../adr/0008-claude-code-mcp-stdio.md)).
-- ChatGPT không ghép thiết bị; kênh ChatGPT dùng OAuth và cần xác minh riêng: L09.
+- ChatGPT không ghép thiết bị. Kênh ChatGPT dùng `POST /mcp/projects/{project_id}` với OAuth, có từ L09 ([ADR 0003](../adr/0003-oauth.md)). ChatGPT thật chưa được nghiệm thu ([UAT](../uat/chatgpt.md)).
 - Chia sẻ tài liệu với kênh cloud hiện chỉ làm được qua REST (`PUT …/documents/{id}/channels`, cần admin project), chưa có trên Web.
 - Chưa có phép thử trên hai máy thật hay với AI thật. Các test L05 chạy trên loopback với dữ liệu giả lập.

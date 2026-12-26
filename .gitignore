@@ -4,3 +4,4 @@
 /apps/web/node_modules/
 /apps/web/dist/
 *.log
+/scripts/lab-mcp/node_modules/

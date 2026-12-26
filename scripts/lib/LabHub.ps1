@@ -104,7 +104,8 @@ function New-LabLeaf($Ca, [string]$Name) {
     $key = New-LabEcKey
     $request = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new("CN=$Name", $key, [System.Security.Cryptography.HashAlgorithmName]::SHA256)
     $san = [System.Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()
-    $san.AddDnsName($Name)
+    $address = $null
+    if ([System.Net.IPAddress]::TryParse($Name, [ref]$address)) { $san.AddIpAddress($address) } else { $san.AddDnsName($Name) }
     $request.CertificateExtensions.Add($san.Build($true))
     $request.CertificateExtensions.Add((New-Object "$script:LabX509.X509BasicConstraintsExtension" $false, $false, 0, $true))
     $request.CertificateExtensions.Add((New-Object "$script:LabX509.X509KeyUsageExtension" ([System.Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature), $true))

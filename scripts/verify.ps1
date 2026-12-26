@@ -12,6 +12,7 @@ pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L05
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L06
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L07 (needs the real models, see scripts/eval.ps1)
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L08 (the same models, and Microsoft Edge)
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L09 (also `npm.cmd ci --ignore-scripts` in scripts/lab-mcp)
 
 A gate also runs the required tests of every earlier implemented gate
 (regression).
@@ -40,7 +41,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
 # Gates whose suites exist. Extend phase by phase; never add a gate here
 # before its checks are written.
-$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08')
+$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09')
 
 function Exit-Usage([string]$Message) {
     [Console]::Error.WriteLine("verify: $Message")
@@ -624,6 +625,39 @@ Invoke-Step 'contract-static' {
         $checks.Add('ADR 0011, UAT lan-mvp.md, smoke-reuse.ps1 and mcp-probe.ps1 present and harmless; no chat or answer page and no free text field outside the document editor')
     }
 
+    if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L09')) {
+        # L09: the decision and the ChatGPT acceptance are written down; the
+        # HTTPS smoke is present and harmless and names no real AI service;
+        # the resource server has no way around TLS or the token check; the
+        # provider and client of the lab stay in scripts/lab-mcp.
+        foreach ($doc in 'docs/adr/0003-oauth.md', 'docs/uat/chatgpt.md') {
+            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $doc))) { $problems.Add("$doc missing") }
+        }
+        $lab = 'smoke-http-mcp.ps1', 'lab-mcp/idp.mjs', 'lab-mcp/session.mjs'
+        foreach ($name in $lab) {
+            $path = Join-Path $RepoRoot "scripts/$name"
+            if (-not (Test-Path -LiteralPath $path)) { $problems.Add("scripts/$name missing"); continue }
+            if ($name -like '*.ps1') {
+                $tokens = $null; $parseErrors = $null
+                $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
+                if ($parseErrors.Count) { $problems.Add("scripts/$name has $($parseErrors.Count) parse error(s)") }
+            }
+            if ((Get-Content -LiteralPath $path -Raw) -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b|New-Service|sc(\.exe)?\s+create|SkipCertificateCheck|NODE_TLS_REJECT_UNAUTHORIZED|rejectUnauthorized|Invoke-WebRequest|Start-BitsTransfer|Set-ExecutionPolicy|-ExecutionPolicy|claude(\.exe|\.cmd)?\s+mcp|tunnel-client|openai\.com|chatgpt\.com|claude\.ai') {
+                $problems.Add("$name touches the firewall, a certificate store, a service, TLS checks, a script policy, a tunnel or a real AI service")
+            }
+        }
+        $resourceServer = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'crates/mcp-http/src') -Recurse -File -Filter *.rs -ErrorAction SilentlyContinue)
+        if ($resourceServer.Count -eq 0) { $problems.Add('crates/mcp-http/src has no Rust source') }
+        foreach ($hit in ($resourceServer | Select-String -Pattern '(?i)dangerous\(\)|NoCertificateVerification|danger_accept_invalid|insecure_disable_signature|dangerous_insecure|validate_(aud|exp|nbf)\s*=\s*false')) {
+            $problems.Add("TLS or token check bypass: $(Get-RelativePath $hit.Path):$($hit.LineNumber)")
+        }
+        $labTracked = @(& git -C $RepoRoot ls-files --cached --others --exclude-standard -- 'scripts/lab-mcp')
+        if ($LASTEXITCODE -ne 0) { $problems.Add("git ls-files exited $LASTEXITCODE") }
+        foreach ($file in ($labTracked | Where-Object { $_ -match 'node_modules|\.(pem|key|sqlite)$' })) { $problems.Add("lab package or key in the repo: $file") }
+        foreach ($hit in (Select-String -LiteralPath (Join-Path $WebDir 'package.json') -Pattern 'oidc-provider|@modelcontextprotocol')) { $problems.Add("lab package in the web app: package.json:$($hit.LineNumber)") }
+        $checks.Add('ADR 0003, UAT chatgpt.md and smoke-http-mcp.ps1 present and harmless, no real AI service or tunnel in the lab; rag-mcp-http has no TLS or token bypass; lab packages stay in scripts/lab-mcp')
+    }
+
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
 }
 
@@ -771,13 +805,30 @@ if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L08')) {
     }
 }
 
+# ------------------------------- MCP over HTTPS next to stdio, real parts (L09)
+if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L09')) {
+    Invoke-Step 'http-mcp-smoke' {
+        $smokeId = "gate-$RunId"
+        $smokeId = $smokeId.Substring(0, [Math]::Min(64, $smokeId.Length))
+        $run = Invoke-Native -LogName 'http-mcp-smoke' -Command 'pwsh.exe' -Arguments @('-NoProfile', '-File', (Join-Path $RepoRoot 'scripts/smoke-http-mcp.ps1'), '-Profile', 'lab', '-RunId', $smokeId)
+        $resultFile = Join-Path $RepoRoot "artifacts/checks/L09-smoke/$smokeId/result.json"
+        $data = if (Test-Path -LiteralPath $resultFile) { Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json -Depth 10 } else { $null }
+        $problems = [System.Collections.Generic.List[string]]::new()
+        if ($run.ExitCode -ne 0) { $problems.Add("smoke-http-mcp.ps1 exited $($run.ExitCode)") }
+        if (-not $data -or $data.result -ne 'PASS' -or $data.total -lt 21 -or $data.passed -ne $data.total) { $problems.Add('no complete result of at least 21 checks') }
+        if ($data) { foreach ($check in $data.checks) { if ($check.status -ne 'PASS') { $problems.Add("$($check.name): $($check.detail)") } } }
+        $figures = if ($data) { "$($data.passed)/$($data.total) checks" } else { 'none' }
+        [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @("both MCP transports against one Hub with a maintained provider library and an independent client: $figures; ChatGPT and the tunnel NOT_RUN"); Detail = @($problems) }
+    }
+}
+
 # ------------------------------------------------- verifier self-test (L01-T05)
 Invoke-Step 'verifier-self-test' {
     $checks = [System.Collections.Generic.List[string]]::new()
     $problems = [System.Collections.Generic.List[string]]::new()
 
     # 1. Unknown or not-yet-implemented gates are errors, never PASS.
-    foreach ($bad in 'L99', 'L09', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'l08', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L08;whoami', 'L00') {
+    foreach ($bad in 'L99', 'L10', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'l08', 'l09', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L08;whoami', 'L09;whoami', 'L00') {
         $global:LASTEXITCODE = -999
         $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
         if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }
