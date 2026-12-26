@@ -25,7 +25,7 @@ Ba endpoint claim, redeem và token **không nhận cookie phiên**. Gửi kèm 
 | Refresh token | `rgd_r_` + 64 ký tự hex | Tới hạn của binding | Mỗi token **chỉ dùng một lần**. `POST /api/v1/device/token` với `{refresh_token}` trả cặp token mới. Nếu một refresh token đã dùng được gửi lại, Hub coi đó là bị sao chép và thu hồi cả binding. |
 | Binding | `binding_id` (UUID) | 30 ngày | Gắn một người, một project, một kênh. Hết hạn thì thiết bị phải ghép lại. |
 
-Phản hồi credential có dạng `{status:"issued", token_type:"Bearer", binding_id, project_id, channel, device_label, access_token, access_expires_at, refresh_token, refresh_expires_at}`.
+Phản hồi credential có dạng `{status:"issued", token_type:"Bearer", binding_id, project_id, project_name, channel, device_label, access_token, access_expires_at, refresh_token, refresh_expires_at}`. `project_name` chỉ để hiển thị; hai project có thể trùng tên, nên luôn dùng `project_id` để phân biệt.
 
 Hub không lưu token dạng rõ, không ghi token vào log hay audit. Client phải giữ token ngoài dòng lệnh, URL và log. Trên Windows nên bảo vệ bằng DPAPI theo tài khoản người dùng, như `rag-bridge` đang làm.
 

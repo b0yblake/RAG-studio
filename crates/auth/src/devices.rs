@@ -752,6 +752,8 @@ pub fn cancel(
 pub struct Credentials {
     pub binding_id: String,
     pub project_id: String,
+    /// The project's name now, for the person at the device (L10).
+    pub project_name: String,
     pub channel: String,
     pub device_label: String,
     pub access_token: String,
@@ -856,9 +858,15 @@ fn issue_tokens(
             ],
         )?;
     }
+    let project_name = tx.query_row(
+        "SELECT name FROM projects WHERE id = ?1",
+        [&binding.project_id],
+        |row| row.get(0),
+    )?;
     Ok(Ok(Credentials {
         binding_id: binding.id.clone(),
         project_id: binding.project_id.clone(),
+        project_name,
         channel: binding.channel.clone(),
         device_label: binding.device_label.clone(),
         access_token: access.plain,
@@ -1513,6 +1521,7 @@ mod tests {
         let credentials = Credentials {
             binding_id: "b".into(),
             project_id: "x".into(),
+            project_name: "X".into(),
             channel: "internal".into(),
             device_label: "B".into(),
             access_token: "rgd_a_secret".into(),
