@@ -79,6 +79,18 @@ pub const ADMIN_MODEL_RETIRE_PATH: &str = "/api/v1/admin/models/{model_id}/retir
 pub const ADMIN_RERANKER_PUBLISH_PATH: &str = "/api/v1/admin/rerankers/{reranker_id}/publish";
 pub const ADMIN_RERANKER_RETIRE_PATH: &str = "/api/v1/admin/rerankers/{reranker_id}/retire";
 
+/// MCP over HTTPS for AI clients that sign in with OAuth (L09). Outside
+/// `/api`: no Web session, no device credential, one access token per
+/// request.
+pub const MCP_PATH: &str = "/mcp/projects/{project_id}";
+/// Where such a client signs in (RFC 9728). Public.
+pub const MCP_METADATA_PATH: &str =
+    "/.well-known/oauth-protected-resource/mcp/projects/{project_id}";
+/// The clients a person may allow for a project, and allowing one.
+pub const MCP_CLIENTS_PATH: &str = "/api/v1/projects/{project_id}/mcp-clients";
+/// Who an account is at the identity provider (operators only).
+pub const USER_IDENTITY_PATH: &str = "/api/v1/users/{user_id}/identity";
+
 /// Header carrying the client's retry key on publish requests.
 pub const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
 
@@ -132,6 +144,10 @@ pub const REGISTERED_ROUTES: &[&str] = &[
     ADMIN_MODEL_RETIRE_PATH,
     ADMIN_RERANKER_PUBLISH_PATH,
     ADMIN_RERANKER_RETIRE_PATH,
+    MCP_PATH,
+    MCP_METADATA_PATH,
+    MCP_CLIENTS_PATH,
+    USER_IDENTITY_PATH,
 ];
 
 /// Studio has no chat and generates no answers (PLAN 4.6). No route may
@@ -179,6 +195,14 @@ pub mod error_code {
     pub const AMBIGUOUS_CREDENTIALS: &str = "ambiguous_credentials";
     /// The endpoint is for a device's own credential (401).
     pub const DEVICE_CREDENTIAL_REQUIRED: &str = "device_credential_required";
+    /// MCP over HTTPS needs an access token of the identity provider (401).
+    pub const ACCESS_TOKEN_REQUIRED: &str = "access_token_required";
+    /// The access token lacks the scope the endpoint needs (403).
+    pub const INSUFFICIENT_SCOPE: &str = "insufficient_scope";
+    /// The identity provider's keys are not available (503).
+    pub const IDENTITY_PROVIDER_UNAVAILABLE: &str = "identity_provider_unavailable";
+    /// This Hub is not configured for MCP over HTTPS (501).
+    pub const MCP_OFF: &str = "mcp_off";
 }
 
 pub mod readiness_reason {

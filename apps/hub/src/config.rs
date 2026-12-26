@@ -5,9 +5,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Args;
+use rag_auth::oauth::Client;
 use rag_core::data_root::{DataRoot, DataRootError};
 use rag_core::net::DEFAULT_BIND;
+use rag_mcp_http::issuer::{Issuer, IssuerError, Timing};
 
+use crate::mcp_routes::OAuth;
 use crate::runtime::{HubConfig, LanSettings, NetProfile};
 use crate::site::{ProfileName, PublicOrigin, SiteError, parse_subnets};
 use crate::tls::{self, TlsError, TlsFiles};
@@ -69,6 +72,22 @@ pub struct HubArgs {
     /// lan: subnet allowed to connect (CIDR); repeat for several.
     #[arg(long = "allow-subnet")]
     pub allow_subnets: Vec<String>,
+
+    /// lan: identity provider whose access tokens MCP over HTTPS accepts
+    /// (its issuer identifier, exactly as in its metadata). Leaves that
+    /// endpoint off when absent.
+    #[arg(long)]
+    pub oauth_issuer: Option<String>,
+
+    /// lan: CA certificate(s) the identity provider must verify against
+    /// (PEM).
+    #[arg(long)]
+    pub oauth_ca: Option<PathBuf>,
+
+    /// lan: AI client allowed to use MCP over HTTPS, as CHANNEL=CLIENT_ID
+    /// (channel `chatgpt` or `claude_cloud`); repeat for several.
+    #[arg(long = "oauth-client")]
+    pub oauth_clients: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -81,6 +100,12 @@ pub enum ConfigError {
     Missing(&'static str),
     #[error("{0} applies to the lan profile only")]
     LanOnly(&'static str),
+    #[error(
+        "--oauth-client {0:?}: expected chatgpt=CLIENT_ID or claude_cloud=CLIENT_ID, once each"
+    )]
+    BadClient(String),
+    #[error("identity provider: {0}")]
+    Issuer(#[from] IssuerError),
     #[error(transparent)]
     Site(#[from] SiteError),
     #[error(transparent)]
@@ -98,6 +123,22 @@ fn default_web_dir() -> Option<PathBuf> {
     dir.join("index.html").is_file().then_some(dir)
 }
 
+/// `CHANNEL=CLIENT_ID`. The channel is a cloud channel: everything such a
+/// client reads leaves the LAN.
+fn oauth_client(value: &str) -> Option<Client> {
+    let (channel, id) = value.split_once('=')?;
+    let channel = rag_auth::oauth::cloud_channel(channel)?;
+    let ok = (1..=255).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_graphic());
+    ok.then(|| Client {
+        id: id.to_owned(),
+        channel,
+        label: match channel {
+            "chatgpt" => "ChatGPT",
+            _ => "Claude",
+        },
+    })
+}
+
 impl HubArgs {
     fn net_profile(&self) -> Result<NetProfile, ConfigError> {
         match self.profile {
@@ -108,6 +149,9 @@ impl HubArgs {
                     (self.tls_ca.is_some(), "--tls-ca"),
                     (self.public_origin.is_some(), "--public-origin"),
                     (!self.allow_subnets.is_empty(), "--allow-subnet"),
+                    (self.oauth_issuer.is_some(), "--oauth-issuer"),
+                    (self.oauth_ca.is_some(), "--oauth-ca"),
+                    (!self.oauth_clients.is_empty(), "--oauth-client"),
                 ] {
                     if set {
                         return Err(ConfigError::LanOnly(name));
@@ -141,9 +185,40 @@ impl HubArgs {
                     tls,
                     origin,
                     subnets,
+                    oauth: self.oauth()?,
                 })))
             }
         }
+    }
+
+    /// All three options or none: a client without a provider to check its
+    /// tokens is a mistake, not a reason to accept it.
+    fn oauth(&self) -> Result<Option<Arc<OAuth>>, ConfigError> {
+        let Some(issuer) = &self.oauth_issuer else {
+            return if self.oauth_ca.is_some() || !self.oauth_clients.is_empty() {
+                Err(ConfigError::Missing("--oauth-issuer"))
+            } else {
+                Ok(None)
+            };
+        };
+        let ca = self
+            .oauth_ca
+            .as_deref()
+            .ok_or(ConfigError::Missing("--oauth-ca"))?;
+        if self.oauth_clients.is_empty() {
+            return Err(ConfigError::Missing("--oauth-client"));
+        }
+        let mut clients: Vec<Client> = Vec::new();
+        for value in &self.oauth_clients {
+            let client = oauth_client(value)
+                .filter(|client| clients.iter().all(|known| known.id != client.id))
+                .ok_or_else(|| ConfigError::BadClient(value.clone()))?;
+            clients.push(client);
+        }
+        Ok(Some(Arc::new(OAuth {
+            issuer: Issuer::new(issuer, ca, Timing::default())?,
+            clients,
+        })))
     }
 
     pub fn resolve(&self) -> Result<HubConfig, ConfigError> {

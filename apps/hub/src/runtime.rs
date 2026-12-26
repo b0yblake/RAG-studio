@@ -25,6 +25,7 @@ use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 
+use crate::mcp_routes::OAuth;
 use crate::server::{AppState, PeerAddr, router};
 use crate::site::{PeerFilter, PublicOrigin, Site};
 
@@ -47,6 +48,9 @@ pub struct LanSettings {
     pub tls: Arc<rustls::ServerConfig>,
     pub origin: PublicOrigin,
     pub subnets: Vec<IpNet>,
+    /// MCP over HTTPS for AI clients that sign in with OAuth (L09); `None`
+    /// leaves it off.
+    pub oauth: Option<Arc<OAuth>>,
 }
 
 #[derive(Debug, Clone)]
@@ -193,6 +197,12 @@ impl Hub {
         };
         let state = AppState::new(crate::build_info(), site);
         state.models().set_dir(config.data_root.models_dir());
+        if let NetProfile::Lan(lan) = &config.net
+            && let Some(oauth) = &lan.oauth
+        {
+            tracing::info!(issuer = oauth.issuer.id(), "MCP over HTTPS is on");
+            state.set_oauth(Arc::clone(oauth));
+        }
         let app = router(state.clone(), config.web_dir.as_deref());
 
         // The embedding model loads after the store, in the background: the

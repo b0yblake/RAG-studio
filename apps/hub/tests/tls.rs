@@ -74,6 +74,9 @@ impl Lab {
             tls_key: Some(self.key_file.clone()),
             tls_ca: Some(self.ca_file.clone()),
             public_origin: Some(format!("https://{NAME}:{port}")),
+            oauth_issuer: None,
+            oauth_ca: None,
+            oauth_clients: Vec::new(),
             allow_subnets: subnets.iter().map(|s| (*s).to_owned()).collect(),
         }
     }
@@ -233,6 +236,93 @@ fn lan_profile_refuses_wrong_certificates_and_settings() {
         !lab.root().join("db").exists(),
         "nothing created before the configuration is valid"
     );
+}
+
+/// L09: the identity provider, its CA and the clients come together, on
+/// `lan` only; anything less is refused, not run without checks.
+#[test]
+fn oauth_options_come_together_and_on_lan_only() {
+    let lab = Lab::new();
+    let port = free_port();
+    let with = |issuer: Option<&str>, ca: bool, clients: &[&str]| {
+        let mut args = lab.args(port, &["127.0.0.0/8"]);
+        args.oauth_issuer = issuer.map(str::to_owned);
+        args.oauth_ca = ca.then(|| lab.ca_file.clone());
+        args.oauth_clients = clients.iter().map(|c| (*c).to_owned()).collect();
+        args
+    };
+    let idp = Some("https://idp.lab.test");
+    with(None, false, &[]).resolve().expect("off");
+    with(idp, true, &["chatgpt=app-1", "claude_cloud=app-2"])
+        .resolve()
+        .expect("on");
+
+    for args in [
+        with(None, true, &[]),
+        with(None, false, &["chatgpt=app-1"]),
+        with(idp, false, &["chatgpt=app-1"]),
+        with(idp, true, &[]),
+    ] {
+        let error = args.resolve().expect_err("incomplete");
+        assert!(matches!(error, ConfigError::Missing(_)), "{error}");
+    }
+    for clients in [
+        &["app-1"][..],
+        &["chatgpt="],
+        &["chatgpt=a b"],
+        // Nothing that signs in from a cloud is internal.
+        &["internal=app-1"],
+        &["chatgpt=app-1", "claude_cloud=app-1"],
+    ] {
+        let error = with(idp, true, clients).resolve().expect_err("client");
+        assert!(matches!(error, ConfigError::BadClient(_)), "{error}");
+    }
+    let error = with(Some("http://idp.lab.test"), true, &["chatgpt=a"])
+        .resolve()
+        .expect_err("plain http");
+    assert!(matches!(error, ConfigError::Issuer(_)), "{error}");
+
+    let mut dev = with(idp, true, &["chatgpt=app-1"]);
+    dev.profile = ProfileName::Dev;
+    (dev.tls_cert, dev.tls_key, dev.tls_ca) = (None, None, None);
+    dev.public_origin = None;
+    dev.allow_subnets.clear();
+    let error = dev.resolve().expect_err("dev");
+    assert!(
+        matches!(error, ConfigError::LanOnly("--oauth-issuer")),
+        "{error}"
+    );
+}
+
+/// L09: without a provider the endpoint is off, not open.
+#[test]
+fn mcp_over_https_is_off_unless_configured() {
+    let lab = Lab::new();
+    let rt = runtime();
+    let (hub, addr) = lan_hub(&rt, &lab, &["127.0.0.0/8"]);
+    let tls = lab.client();
+    let host = format!("{NAME}:{}", addr.port());
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    let accept = ("Accept", "application/json, text/event-stream");
+    for (method, path, headers, body) in [
+        ("POST", "/mcp/projects/p-1", &[accept][..], Some(body)),
+        (
+            "POST",
+            "/mcp/projects/p-1",
+            &[accept, ("Authorization", "Bearer x")],
+            Some(body),
+        ),
+        (
+            "GET",
+            "/.well-known/oauth-protected-resource/mcp/projects/p-1",
+            &[],
+            None,
+        ),
+    ] {
+        let reply = send(addr, Some(&tls), &host, method, path, headers, body).expect("send");
+        assert_eq!((reply.status, reply.code().as_str()), (501, "mcp_off"));
+    }
+    rt.block_on(hub.shutdown()).expect("shutdown");
 }
 
 #[test]

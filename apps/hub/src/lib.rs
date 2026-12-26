@@ -14,6 +14,7 @@ mod index_routes;
 pub mod jobs;
 pub mod limiter;
 pub mod logging;
+pub mod mcp_routes;
 pub mod models;
 pub mod rerank;
 pub mod rerankers;

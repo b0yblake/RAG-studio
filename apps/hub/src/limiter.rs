@@ -23,6 +23,10 @@ pub const REDEEMS_PER_MINUTE: u64 = 60;
 pub const REFRESHES_PER_MINUTE: u64 = 30;
 /// Reads with one device credential, per binding and minute.
 pub const DEVICE_READS_PER_MINUTE: u64 = 120;
+/// MCP messages over HTTPS of one allowed client, per binding and minute:
+/// each tool call comes with a few others (`initialize`, `tools/list`). The
+/// reads themselves count against [`DEVICE_READS_PER_MINUTE`] too.
+pub const MCP_MESSAGES_PER_MINUTE: u64 = 600;
 /// Searches, status and chunk reads of one signed-in person, per minute.
 /// Provisional like the byte budget: L13 sets both from measured load.
 pub const PERSON_READS_PER_MINUTE: u64 = 240;

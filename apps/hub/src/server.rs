@@ -3,7 +3,7 @@
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request, State};
@@ -21,6 +21,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
 use crate::limiter::{self, Limiter, LoginLimiter};
+use crate::mcp_routes::OAuth;
 use crate::site::{Profile, Site};
 
 /// Largest request body the API accepts.
@@ -51,6 +52,11 @@ struct Inner {
     redeem_limiter: LoginLimiter,
     refresh_limiter: LoginLimiter,
     device_limiter: Limiter<String>,
+    /// MCP messages per binding (L09).
+    mcp_limiter: Limiter<String>,
+    /// The identity provider and AI clients of MCP over HTTPS; unset when
+    /// the Hub is not configured for it.
+    oauth: OnceLock<Arc<OAuth>>,
     /// Reads per signed-in person, and bytes of what each identity reads
     /// per channel and project (L08, K06).
     person_limiter: Limiter<String>,
@@ -90,6 +96,8 @@ impl AppState {
                 redeem_limiter: Limiter::new(limiter::REDEEMS_PER_MINUTE, MINUTE),
                 refresh_limiter: Limiter::new(limiter::REFRESHES_PER_MINUTE, MINUTE),
                 device_limiter: Limiter::new(limiter::DEVICE_READS_PER_MINUTE, MINUTE),
+                mcp_limiter: Limiter::new(limiter::MCP_MESSAGES_PER_MINUTE, MINUTE),
+                oauth: OnceLock::new(),
                 person_limiter: Limiter::new(limiter::PERSON_READS_PER_MINUTE, MINUTE),
                 byte_limiter: Limiter::new(limiter::READ_BYTES_PER_MINUTE, MINUTE),
                 usage: crate::usage::Usage::default(),
@@ -164,6 +172,19 @@ impl AppState {
         &self.inner.device_limiter
     }
 
+    pub(crate) fn mcp_limiter(&self) -> &Limiter<String> {
+        &self.inner.mcp_limiter
+    }
+
+    /// Turns MCP over HTTPS on. Set once, before the Hub listens.
+    pub fn set_oauth(&self, oauth: Arc<OAuth>) {
+        let _ = self.inner.oauth.set(oauth);
+    }
+
+    pub(crate) fn oauth(&self) -> Option<&Arc<OAuth>> {
+        self.inner.oauth.get()
+    }
+
     pub(crate) fn person_limiter(&self) -> &Limiter<String> {
         &self.inner.person_limiter
     }
@@ -184,6 +205,13 @@ impl AppState {
     pub fn set_read_budgets(&self, requests: u64, bytes: u64) {
         self.inner.person_limiter.set_budget(requests);
         self.inner.byte_limiter.set_budget(bytes);
+    }
+
+    /// Changes how many MCP messages a client may send per minute and
+    /// project. For tests of debug builds; no route reaches it.
+    #[cfg(debug_assertions)]
+    pub fn set_message_budget(&self, messages: u64) {
+        self.inner.mcp_limiter.set_budget(messages);
     }
 
     fn slot(&self) -> StoreSlot {
@@ -318,6 +346,7 @@ pub fn router(state: AppState, web_dir: Option<&Path>) -> Router {
         .route(READY_PATH, get(ready))
         .route(VERSION_PATH, get(version))
         .merge(crate::routes::api_routes(state.clone()))
+        .merge(crate::mcp_routes::mcp_routes(state.clone()))
         .route(api::API_PREFIX, any(api_not_found))
         .route("/api/{*rest}", any(api_not_found));
 
@@ -511,6 +540,8 @@ async fn common_headers(
     );
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     let dynamic = path.starts_with(api::API_PREFIX)
+        || path.starts_with("/mcp/")
+        || path.starts_with("/.well-known/")
         || path == HEALTH_PATH
         || path == READY_PATH
         || path == "/"

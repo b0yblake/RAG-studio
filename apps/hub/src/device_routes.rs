@@ -51,7 +51,7 @@ pub(crate) fn bearer(headers: &HeaderMap) -> Option<String> {
 }
 
 /// Audits a request a device made, on behalf of the binding's owner.
-async fn record_device(
+pub(crate) async fn record_device(
     state: &AppState,
     ctx: &Ctx,
     session: &DeviceSession,
@@ -170,8 +170,15 @@ impl Credential {
     }
 }
 
+/// Set by the MCP endpoint, in this process, on the reads of a request it
+/// already authenticated ([`crate::mcp_routes`]). A request from the network
+/// cannot carry it.
+#[derive(Debug, Clone)]
+pub(crate) struct Admitted(pub(crate) DeviceSession);
+
 /// Who reads `status`, `search` and chunks: a person's session (internal
-/// channel) or a device credential (the binding's project and channel).
+/// channel) or a binding (its project and channel), shown by a device
+/// credential or admitted by the MCP endpoint.
 pub(crate) enum Reader {
     Person(ActiveSession),
     Device(DeviceSession),
@@ -286,6 +293,12 @@ impl FromRequestParts<AppState> for Reader {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Response> {
+        if let Some(Admitted(session)) = parts.extensions.remove::<Admitted>() {
+            if let Err(wait) = state.device_limiter().check(session.binding_id.clone()) {
+                return Err(rate_limited(&Ctx::from_parts(parts), wait));
+            }
+            return Ok(Self::Device(session));
+        }
         let Some(token) = bearer(&parts.headers) else {
             let Auth(session) = Auth::from_request_parts(parts, state).await?;
             let person = session.principal.user_id.clone();
@@ -367,8 +380,10 @@ struct PairingReply {
 }
 
 #[derive(Serialize)]
-struct BindingBody {
+pub(crate) struct BindingBody {
     id: String,
+    /// `device` (paired with a code) or `client` (signs in with OAuth).
+    kind: &'static str,
     project_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     project_name: Option<String>,
@@ -390,6 +405,7 @@ impl From<BindingView> for BindingBody {
     fn from(view: BindingView) -> Self {
         Self {
             id: view.id,
+            kind: if view.oauth { "client" } else { "device" },
             project_id: view.project_id,
             project_name: view.project_name,
             channel: view.channel,

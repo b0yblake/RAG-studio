@@ -36,6 +36,14 @@ pub(crate) fn api_routes(state: AppState) -> Router<AppState> {
         .route(api::ME_PASSWORD_PATH, post(change_password))
         .route(api::USERS_PATH, get(list_users).post(create_user))
         .route(api::USER_PATH, patch(patch_user))
+        .route(
+            api::USER_IDENTITY_PATH,
+            get(crate::mcp_routes::get_identity).put(crate::mcp_routes::set_identity),
+        )
+        .route(
+            api::MCP_CLIENTS_PATH,
+            get(crate::mcp_routes::list_clients).post(crate::mcp_routes::allow_client),
+        )
         .route(api::PROJECTS_PATH, get(list_projects).post(create_project))
         .route(api::PROJECT_PATH, get(get_project).patch(rename_project))
         .route(api::MEMBERS_PATH, get(list_members).post(add_member))
