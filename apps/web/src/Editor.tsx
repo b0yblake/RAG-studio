@@ -7,7 +7,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { NETWORK, type Outcome } from './api.ts';
-import { type DiffLine, diffLines } from './diff.ts';
+import { diffLines } from './diff.ts';
+import { DiffView } from './DiffView.tsx';
+import { TEMPLATES } from './knowledge/templates.ts';
+import { KNOWLEDGE_ERRORS } from './knowledge/wording.ts';
 import {
   type DraftInfo,
   type JobInfo,
@@ -19,7 +22,10 @@ import {
 import { originText } from './labels.ts';
 import { MarkdownPreview } from './markdown.tsx';
 
-export type EditorTarget = { kind: 'new' } | { kind: 'existing'; document: ListedDocument };
+export type EditorTarget =
+  | { kind: 'new' }
+  /** `view`: what to show first; a restored draft opens on its comparison. */
+  | { kind: 'existing'; document: ListedDocument; view?: 'diff' };
 
 export interface EditorProps {
   client: LibraryClient;
@@ -55,6 +61,7 @@ type Phase =
 type ConflictReason = 'base_changed' | 'draft_etag' | 'draft_closed';
 
 const ERRORS: Readonly<Record<string, string>> = {
+  ...KNOWLEDGE_ERRORS,
   [NETWORK]: 'Mất kết nối tới Hub. Nội dung chưa gửi vẫn còn trong trang này; hãy thử lại khi có kết nối.',
   invalid_path: 'Đường dẫn không hợp lệ. Dùng dạng thu-muc/ten-file.md.',
   path_exists: 'Đường dẫn này đã có trong project.',
@@ -77,32 +84,6 @@ const JOB_LABELS: Readonly<Record<string, string>> = {
   validating: 'Đang kiểm tra',
 };
 
-function DiffView({ lines, oldLabel, newLabel }: { lines: DiffLine[]; oldLabel: string; newLabel: string }) {
-  const changed = lines.some((line) => line.op !== 'same');
-  return (
-    <div className="diff" data-testid="diff-view">
-      <p className="muted">
-        <span className="del-mark">−</span> {oldLabel} · <span className="add-mark">+</span> {newLabel}
-      </p>
-      {!changed && <p data-testid="diff-empty">Không có khác biệt.</p>}
-      <table>
-        <tbody>
-          {lines.map((line, index) => (
-            <tr key={index} className={`diff-${line.op}`}>
-              <td className="ln">{line.oldLine ?? ''}</td>
-              <td className="ln">{line.newLine ?? ''}</td>
-              <td className="mark">{line.op === 'add' ? '+' : line.op === 'del' ? '−' : ' '}</td>
-              <td>
-                <code>{line.text}</code>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 export function Editor({
   client,
   projectId,
@@ -123,7 +104,9 @@ export function Editor({
   const [saved, setSaved] = useState<string | null>(null);
   const [base, setBase] = useState('');
   const [baseRevision, setBaseRevision] = useState<string | null>(null);
-  const [view, setView] = useState<'edit' | 'preview' | 'diff'>('edit');
+  const [view, setView] = useState<'edit' | 'preview' | 'diff'>(target.kind === 'existing' ? (target.view ?? 'edit') : 'edit');
+  /** The kind of knowledge a new document is started as; `''`: none. */
+  const [kind, setKind] = useState('');
   const [phase, setPhase] = useState<Phase>(target.kind === 'new' ? { kind: 'idle' } : { kind: 'loading' });
   const alive = useRef(true);
   const inFlight = useRef(false);
@@ -194,7 +177,9 @@ export function Editor({
         setPhase({ kind: 'published', revision: current.revision_id });
         return;
       }
-      if (current.state === 'conflict') {
+      // Only a changed base is another person's text to compare with; the
+      // other reasons are about the profile.
+      if (current.state === 'conflict' && (current.error_code ?? 'base_changed') === 'base_changed') {
         await showHead(id, 'base_changed');
         return;
       }
@@ -261,7 +246,7 @@ export function Editor({
   const save = async (): Promise<{ draft: DraftInfo; documentId: string } | null> => {
     const content = text;
     if (documentId === null) {
-      const created = await client.createDocument(projectId, path.trim(), content);
+      const created = await client.createDocument(projectId, path.trim(), content, kind === '' ? null : kind);
       if (gone()) return null;
       if (!created.ok) {
         setPhase(refused(created));
@@ -316,7 +301,12 @@ export function Editor({
     setPhase({ kind: 'saving' });
     const done = await save();
     inFlight.current = false;
-    if (done !== null && alive.current) setPhase({ kind: 'idle', note: 'Đã lưu nháp. Người đọc vẫn thấy bản đang công bố cho tới khi bạn công bố.' });
+    if (done === null || !alive.current) return;
+    const note =
+      kind === ''
+        ? 'Đã lưu nháp. Người đọc vẫn thấy bản đang công bố cho tới khi bạn công bố.'
+        : 'Đã lưu nháp. Tài liệu loại này cần hồ sơ được duyệt trước khi công bố: bấm “Hồ sơ” ở dòng của tài liệu trong thư viện.';
+    setPhase({ kind: 'idle', note });
   };
 
   const onPublish = async () => {
@@ -409,7 +399,15 @@ export function Editor({
   const title = target.kind === 'new' && documentId === null ? 'Tài liệu mới' : path;
   // Plain text and source code have no other look than their own.
   const plain = target.kind === 'existing' ? target.document.media_type !== 'text/markdown' : /\.txt$/i.test(path.trim());
-  const origin = draft === null ? null : originText(draft);
+  const origin = draft?.source === 'sync' ? originText(draft) : null;
+  const restored = draft?.restored_from ?? null;
+  const example = TEMPLATES.find((template) => template.kind === kind)?.example ?? 'nghiep-vu/doi-soat.md';
+  /** Takes the template's text unless the person already wrote something. */
+  const onKind = (next: string) => {
+    const untouched = text === '' || TEMPLATES.some((template) => template.text === text);
+    if (untouched) setText(TEMPLATES.find((template) => template.kind === next)?.text ?? '');
+    setKind(next);
+  };
   const lost = target.kind === 'existing' && row === null && !offline;
 
   return (
@@ -430,6 +428,30 @@ export function Editor({
           Nháp này được {origin}. Nếu bạn sửa ở đây, máy gửi sẽ hỏi trước khi gửi đè.
         </p>
       )}
+      {restored !== null && (
+        <p className="muted" data-testid="editor-restored">
+          Nháp này là nguyên văn revision {restored.slice(0, 8)}. Công bố sẽ tạo một revision mới; quyền xem, chia sẻ và hồ sơ giữ như hiện nay.
+        </p>
+      )}
+      {target.kind === 'new' && documentId === null && (
+        <label>
+          Loại tài liệu
+          <select
+            data-testid="editor-kind"
+            value={kind}
+            onChange={(event) => {
+              onKind(event.target.value);
+            }}
+          >
+            <option value="">Tài liệu thường (không cần duyệt hồ sơ)</option>
+            {TEMPLATES.map((template) => (
+              <option key={template.kind} value={template.kind}>
+                {template.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {target.kind === 'new' && documentId === null && (
         <label>
           Đường dẫn trong project
@@ -438,7 +460,7 @@ export function Editor({
             onChange={(event) => {
               setPath(event.target.value);
             }}
-            placeholder="nghiep-vu/doi-soat.md"
+            placeholder={example}
             maxLength={255}
           />
         </label>

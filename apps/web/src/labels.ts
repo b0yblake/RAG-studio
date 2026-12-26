@@ -12,7 +12,9 @@ export const ROLE_LABELS: Readonly<Record<ProjectRole, string>> = {
 };
 
 /** Where a text came from, when that was not this page. */
-export function originText({ source, git }: Origin): string | null {
+export function originText({ source, git, restored_from: restored }: Origin): string | null {
+  if (restored !== null) return `khôi phục từ revision ${restored.slice(0, 8)}`;
+  if (source === 'rollback') return 'khôi phục từ một bản trước';
   if (source !== 'sync') return null;
   if (git === null) return 'gửi từ thư mục';
   const edited = git.modified === true ? ', có sửa chưa commit' : '';

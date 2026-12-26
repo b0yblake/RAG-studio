@@ -95,7 +95,7 @@ describe('library client', () => {
       json(409, { error: { code: 'base_changed', head_revision_id: 'r2' } }),
     ]);
     const saved = await client.saveDraft('p1', 'dr1', 'de1', 'nội dung');
-    expect(saved).toEqual({ ok: true, value: { ...draft, git: null } });
+    expect(saved).toEqual({ ok: true, value: { ...draft, git: null, restored_from: null } });
     expect(calls[0]?.init?.method).toBe('PUT');
     expect(header(calls[0], 'If-Match')).toBe('"de1"');
     expect(header(calls[0], 'X-CSRF-Token')).toBe(CSRF);

@@ -16,8 +16,11 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { Editor, type EditorTarget } from './Editor.tsx';
 import type { Outcome } from './api.ts';
+import { DocumentPanel, type DocumentTab } from './knowledge/DocumentPanel.tsx';
+import { type KnowledgeClient, createKnowledgeClient } from './knowledge/knowledgeApi.ts';
+import { effectText } from './knowledge/wording.ts';
 import { originText, ROLE_LABELS, when } from './labels.ts';
-import type { LibraryClient, LibraryData, ListedDocument, Opened, SearchData } from './libraryApi.ts';
+import type { DraftInfo, LibraryClient, LibraryData, ListedDocument, Opened, SearchData } from './libraryApi.ts';
 import { PENDING_JOB_STATES } from './libraryApi.ts';
 import type { ProjectSummary } from './session.ts';
 
@@ -67,10 +70,12 @@ interface OpenTarget {
   lineEnd: number | null;
   /** Revision a search hit cited, to warn when the head moved since. */
   revision: string | null;
+  tab: DocumentTab;
 }
 
 interface ProjectLibraryProps {
   client: LibraryClient;
+  knowledge: KnowledgeClient;
   projectId: string;
   pollMs: number;
   onSessionLost: () => void;
@@ -95,7 +100,6 @@ function Viewer({
   const origin = head === null ? null : originText(head);
   return (
     <div className="viewer" data-testid="viewer">
-      <h3>{opened.document.path}</h3>
       <p className="muted" data-testid="viewer-revision">
         Revision {head?.revision_id.slice(0, 8) ?? '—'} · cập nhật {when(opened.document.updated_at)}
         {origin !== null && ` · ${origin}`}
@@ -136,7 +140,7 @@ function Viewer({
   );
 }
 
-function ProjectLibrary({ client, projectId, pollMs, onSessionLost, onProjectLost, onEditing }: ProjectLibraryProps) {
+function ProjectLibrary({ client, knowledge, projectId, pollMs, onSessionLost, onProjectLost, onEditing }: ProjectLibraryProps) {
   const [list, setList] = useState<ListState>({ kind: 'loading' });
   const [refresh, setRefresh] = useState(0);
   const [filter, setFilter] = useState('');
@@ -207,13 +211,16 @@ function ProjectLibrary({ client, projectId, pollMs, onSessionLost, onProjectLos
   const library = list.kind === 'ready' ? list.library : null;
   const listEtag = list.kind === 'ready' ? list.etag : null;
   const openRow = open !== null && library !== null ? (library.documents.find((row) => row.id === open.documentId) ?? null) : null;
-  const openEtag = openRow?.etag ?? null;
+  // Only a published text has something to open; the other tabs ask for
+  // themselves.
+  const openEtag = openRow !== null && openRow.state === 'active' && openRow.head !== null ? openRow.etag : null;
 
   // The open document follows its row: a new ETag means a new head.
+  const openId = open?.documentId ?? null;
   useEffect(() => {
-    if (open === null || openEtag === null) return;
+    if (openId === null || openEtag === null) return;
     let active = true;
-    const { documentId } = open;
+    const documentId = openId;
     void client.open(projectId, documentId).then((outcome) => {
       if (!active) return;
       if (!outcome.ok && outcome.code === 'unauthenticated') onSessionLost();
@@ -222,7 +229,7 @@ function ProjectLibrary({ client, projectId, pollMs, onSessionLost, onProjectLos
     return () => {
       active = false;
     };
-  }, [client, projectId, open, openEtag, onSessionLost]);
+  }, [client, projectId, openId, openEtag, onSessionLost]);
 
   // The last search runs again whenever the library changed.
   useEffect(() => {
@@ -250,6 +257,12 @@ function ProjectLibrary({ client, projectId, pollMs, onSessionLost, onProjectLos
     setRefresh((n) => n + 1);
   }, []);
 
+  /** Opens the draft a restore made, on its comparison with the head. */
+  const restored = (row: ListedDocument, draft: DraftInfo) => {
+    startEditing({ kind: 'existing', document: { ...row, my_draft: { draft, job: null } }, view: 'diff' });
+    changed();
+  };
+
   const editorRow =
     editor?.kind === 'existing' && library !== null
       ? (library.documents.find((row) => row.id === editor.document.id) ?? null)
@@ -276,7 +289,7 @@ function ProjectLibrary({ client, projectId, pollMs, onSessionLost, onProjectLos
       )}
       {editor !== null && !editorLost && (
         <Editor
-          key={editor.kind === 'existing' ? editor.document.id : 'new'}
+          key={editor.kind === 'existing' ? `${editor.document.id}:${editor.view ?? 'edit'}` : 'new'}
           client={client}
           projectId={projectId}
           target={editor}
@@ -384,6 +397,7 @@ function ProjectLibrary({ client, projectId, pollMs, onSessionLost, onProjectLos
                             lineStart: hit.line_start,
                             lineEnd: hit.line_end,
                             revision: hit.revision,
+                            tab: 'content',
                           });
                         }}
                       >
@@ -428,6 +442,11 @@ function ProjectLibrary({ client, projectId, pollMs, onSessionLost, onProjectLos
                     <td>{when(row.head?.published_at ?? null)}</td>
                     <td data-testid="row-status">
                       {statusOf(row)}
+                      {row.profile !== null && effectText(row.profile) !== null && (
+                        <div className="muted" data-testid="row-effect">
+                          {effectText(row.profile)}
+                        </div>
+                      )}
                       {row.my_draft !== null && row.my_draft.draft.source === 'sync' && (
                         <div className="muted" data-testid="row-draft-origin">
                           Nháp {originText(row.my_draft.draft)}
@@ -440,10 +459,21 @@ function ProjectLibrary({ client, projectId, pollMs, onSessionLost, onProjectLos
                           type="button"
                           data-testid="row-view"
                           onClick={() => {
-                            setOpen({ documentId: row.id, lineStart: null, lineEnd: null, revision: null });
+                            setOpen({ documentId: row.id, lineStart: null, lineEnd: null, revision: null, tab: 'content' });
                           }}
                         >
                           Xem
+                        </button>
+                      )}
+                      {(row.head === null || row.state !== 'active') && (row.can_write || row.channels !== null) && (
+                        <button
+                          type="button"
+                          data-testid="row-profile"
+                          onClick={() => {
+                            setOpen({ documentId: row.id, lineStart: null, lineEnd: null, revision: null, tab: 'profile' });
+                          }}
+                        >
+                          Hồ sơ
                         </button>
                       )}
                       {row.can_write && editor === null && (
@@ -466,17 +496,40 @@ function ProjectLibrary({ client, projectId, pollMs, onSessionLost, onProjectLos
           {rows.length === 0 && library.documents.length > 0 && <p>Không có tài liệu nào khớp bộ lọc.</p>}
 
           {open !== null && openRow !== null && (
-            <>
-              {(viewer === null || viewer.documentId !== open.documentId) && <p role="status">Đang mở tài liệu…</p>}
-              {viewer?.documentId === open.documentId && !viewer.outcome.ok && (
-                <p role="alert" className="offline">
-                  Không mở được tài liệu ({viewer.outcome.code}).
-                </p>
-              )}
-              {viewer?.documentId === open.documentId && viewer.outcome.ok && (
-                <Viewer opened={viewer.outcome.value} target={open} />
-              )}
-            </>
+            <DocumentPanel
+              client={knowledge}
+              projectId={projectId}
+              document={openRow}
+              documents={library.documents}
+              tab={open.tab}
+              version={listEtag}
+              editing={editor !== null}
+              content={
+                viewer?.documentId !== open.documentId ? (
+                  <p role="status">Đang mở tài liệu…</p>
+                ) : viewer.outcome.ok ? (
+                  <Viewer opened={viewer.outcome.value} target={open} />
+                ) : (
+                  <p role="alert" className="offline">
+                    Không mở được tài liệu ({viewer.outcome.code}).
+                  </p>
+                )
+              }
+              onTab={(tab) => {
+                setOpen({ ...open, tab });
+              }}
+              onOpen={(documentId) => {
+                setOpen({ documentId, lineStart: null, lineEnd: null, revision: null, tab: open.tab });
+              }}
+              onRestored={(draft) => {
+                restored(openRow, draft);
+              }}
+              onChanged={changed}
+              onClose={() => {
+                setOpen(null);
+              }}
+              onSessionLost={onSessionLost}
+            />
           )}
         </>
       )}
@@ -484,8 +537,11 @@ function ProjectLibrary({ client, projectId, pollMs, onSessionLost, onProjectLos
   );
 }
 
+const defaultKnowledge = createKnowledgeClient();
+
 export interface LibraryProps {
   client: LibraryClient;
+  knowledge?: KnowledgeClient;
   projects: ProjectSummary[];
   pollMs?: number;
   /** The Hub answered 401: the session ended. */
@@ -494,7 +550,14 @@ export interface LibraryProps {
   onProjectLost: () => void;
 }
 
-export function Library({ client, projects, pollMs = POLL_MS, onSessionLost, onProjectLost }: LibraryProps) {
+export function Library({
+  client,
+  knowledge = defaultKnowledge,
+  projects,
+  pollMs = POLL_MS,
+  onSessionLost,
+  onProjectLost,
+}: LibraryProps) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const stillThere = chosen !== null && projects.some((project) => project.id === chosen);
@@ -533,6 +596,7 @@ export function Library({ client, projects, pollMs = POLL_MS, onSessionLost, onP
           <ProjectLibrary
             key={projectId}
             client={client}
+            knowledge={knowledge}
             projectId={projectId}
             pollMs={pollMs}
             onSessionLost={onSessionLost}

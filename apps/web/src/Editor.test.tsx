@@ -16,9 +16,10 @@ function doc(over: Partial<DocumentInfo> = {}): DocumentInfo {
     path: 'business/payment.md',
     media_type: 'text/markdown',
     restricted: false,
+    kind: null,
     state: 'active',
     etag: 'e1',
-    head: { revision_id: 'rev-d1-1-aaaaaaaa', author_id: 'u-a', size: V1.length, published_at: null, source: 'web', git: null },
+    head: { revision_id: 'rev-d1-1-aaaaaaaa', author_id: 'u-a', size: V1.length, published_at: null, source: 'web', git: null, restored_from: null },
     updated_at: '2026-12-19T10:00:00Z',
     ...over,
   };
@@ -159,7 +160,7 @@ describe('Editor', () => {
   it('shows who published first, compares and carries the text onto the new head', async () => {
     const heads = [
       { document: doc(), content: V1 },
-      { document: doc({ etag: 'e2', head: { revision_id: 'rev-d1-2-eeeeeeee', author_id: 'u-e', size: 1, published_at: null, source: 'web', git: null } }), content: V1.replace('24 giờ', '36 giờ') },
+      { document: doc({ etag: 'e2', head: { revision_id: 'rev-d1-2-eeeeeeee', author_id: 'u-e', size: 1, published_at: null, source: 'web', git: null, restored_from: null } }), content: V1.replace('24 giờ', '36 giờ') },
     ];
     let current = { document: doc(), content: V1 };
     const startDraft = vi.fn(() => Promise.resolve(ok(draft({ id: 'dr2', base_revision_id: 'rev-d1-2-eeeeeeee' }))));
@@ -268,8 +269,71 @@ describe('Editor', () => {
     await waitFor(() => {
       expect(state()).toContain('Đã công bố');
     });
-    expect(createDocument).toHaveBeenCalledWith('p1', 'nghiep-vu/moi.md', '# Mới\n\n**quan trọng**\n');
+    expect(createDocument).toHaveBeenCalledWith('p1', 'nghiep-vu/moi.md', '# Mới\n\n**quan trọng**\n', null);
     expect(publish).toHaveBeenCalledWith('p1', 'd9', { documentEtag: 'e9', draftId: 'dr9', baseRevisionId: null, key: 'web-key-0009' });
+  });
+
+  it('starts a new document from a template and says what it waits for', async () => {
+    const createDocument = vi.fn(() =>
+      Promise.resolve(ok({ document: doc({ id: 'd9', head: null, kind: 'bug' }), draft: draft({ id: 'dr9', document_id: 'd9', base_revision_id: null }) })),
+    );
+    const client = fakeClient({ createDocument });
+    setup(client, row({ id: 'unused', path: 'unused.md' }), { target: { kind: 'new' }, row: null });
+    fireEvent.change(screen.getByTestId('editor-kind'), { target: { value: 'business' } });
+    expect(textarea().value).toContain('## Phạm vi áp dụng');
+    // Another kind takes its own text while nothing was written.
+    fireEvent.change(screen.getByTestId('editor-kind'), { target: { value: 'bug' } });
+    expect(textarea().value).toContain('## Kết luận đúng');
+    type('# Lỗi: trả 24 giờ\n');
+    fireEvent.change(screen.getByTestId('editor-kind'), { target: { value: 'uat' } });
+    expect(textarea().value).toBe('# Lỗi: trả 24 giờ\n');
+    fireEvent.change(screen.getByTestId('editor-kind'), { target: { value: 'bug' } });
+    fireEvent.change(screen.getByLabelText('Đường dẫn trong project'), { target: { value: 'bug/a.md' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+    await waitFor(() => {
+      expect(state()).toContain('cần hồ sơ được duyệt');
+    });
+    expect(createDocument).toHaveBeenCalledWith('p1', 'bug/a.md', '# Lỗi: trả 24 giờ\n', 'bug');
+  });
+
+  it('names a refusal about the profile instead of a change by somebody else', async () => {
+    const mine = draft({ id: 'dr1' });
+    const open = vi.fn(() => Promise.resolve(ok({ document: doc(), content: V1 })));
+    const publish = vi
+      .fn<LibraryClient['publish']>()
+      .mockResolvedValueOnce(err(409, 'approval_required'))
+      .mockResolvedValue(ok({ job: job({ id: 'j1', state: 'conflict', error_code: 'approval_pending' }), replayed: false }));
+    const client = fakeClient({ open, publish, openDraft: () => Promise.resolve(ok({ draft: mine, content: V2 })) });
+    setup(client, row({ id: 'd1', path: 'business/payment.md', can_write: true, my_draft: { draft: mine, job: null } }));
+    await waitFor(() => {
+      expect(textarea().value).toBe(V2);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Công bố' }));
+    await waitFor(() => {
+      expect(state()).toContain('cần hồ sơ được duyệt');
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Công bố' }));
+    await waitFor(() => {
+      expect(state()).toContain('đang chờ duyệt');
+    });
+    expect(screen.queryByTestId('conflict')).toBeNull();
+    expect(textarea().value).toBe(V2);
+  });
+
+  it('opens a restored draft on its comparison and says what stays as it is', async () => {
+    const mine = draft({ id: 'dr1', restored_from: 'rev-d1-0-cccccccc' });
+    const client = fakeClient({
+      open: () => Promise.resolve(ok({ document: doc(), content: V2 })),
+      openDraft: () => Promise.resolve(ok({ draft: mine, content: V1 })),
+    });
+    const listed = row({ id: 'd1', path: 'business/payment.md', can_write: true, my_draft: { draft: mine, job: null } });
+    setup(client, listed, { target: { kind: 'existing', document: listed, view: 'diff' } });
+    await waitFor(() => {
+      expect(screen.getByTestId('diff-view').textContent).toContain('24 giờ');
+    });
+    expect(screen.getByTestId('diff-view').textContent).toContain('48 giờ');
+    expect(screen.getByTestId('editor-restored').textContent).toContain('rev-d1-0');
+    expect(screen.queryByTestId('editor-origin')).toBeNull();
   });
 
   it('says so when the Hub is unreachable and keeps the buffer visible', async () => {

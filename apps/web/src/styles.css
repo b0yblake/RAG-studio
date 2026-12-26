@@ -101,3 +101,56 @@ output.code {
   border: 1px dashed currentColor;
   border-radius: 0.25rem;
 }
+
+.document-panel {
+  margin-top: 1rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0.5rem 0;
+}
+
+.facts dt {
+  opacity: 0.75;
+}
+
+.facts dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.proposal {
+  margin: 0.75rem 0;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid #b35900;
+}
+
+.proposal .actions {
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+
+.profile-form label.wide {
+  display: block;
+}
+
+.profile-form input:not([type='datetime-local']) {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.document-panel fieldset {
+  margin: 0.75rem 0;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 0.25rem;
+}
+
+.document-panel label.inline {
+  display: block;
+}

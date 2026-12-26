@@ -19,11 +19,14 @@ export interface Reply {
 }
 
 export interface Api {
-  /** `null` when the Hub could not be reached (network error). */
+  /**
+   * `null` when the Hub could not be reached (network error). With `text`,
+   * the body of a 200 is the text itself, not JSON.
+   */
   call(
     method: string,
     path: string,
-    options?: { body?: unknown; headers?: Readonly<Record<string, string>> },
+    options?: { body?: unknown; headers?: Readonly<Record<string, string>>; text?: boolean },
   ): Promise<Reply | null>;
 }
 
@@ -79,7 +82,8 @@ export function createApi(
       }
       let body: unknown = null;
       if (response.status !== 204 && response.status !== 304) {
-        body = await response.json().catch(() => null);
+        const read: Promise<unknown> = options.text === true && response.status === 200 ? response.text() : response.json();
+        body = await read.catch(() => null);
       }
       return {
         status: response.status,

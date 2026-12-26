@@ -22,7 +22,32 @@ export interface Origin {
   source: string;
   /** The commit it was sent from; `modified` when the file differed from it. */
   git: { commit: string; modified: boolean | null } | null;
+  /** The earlier revision whose text this is. */
+  restored_from: string | null;
 }
+
+/** What the approved profile of a document says, on its row (L12). */
+export interface RowProfile {
+  code: string;
+  scope: string;
+  owner: Person;
+  effective_from: string;
+  effective_to: string | null;
+  approved: boolean;
+  /** A proposal waits for a decision; only told to people who may write it. */
+  pending: boolean;
+  /** How a published document stands now; `null` before that. */
+  standing: Standing | null;
+}
+
+export interface Person {
+  id: string;
+  name: string;
+  /** Still an active member of the project. */
+  active: boolean;
+}
+
+export type Standing = 'in_effect' | 'scheduled' | 'expired' | 'replaced' | 'withheld';
 
 export interface Head extends Origin {
   revision_id: string;
@@ -51,6 +76,8 @@ export interface DocumentInfo {
   path: string;
   media_type: string;
   restricted: boolean;
+  /** `business`, `api`, `adr`, `bug` or `uat`; such a document needs an approved profile. */
+  kind: string | null;
   state: string;
   etag: string;
   head: Head | null;
@@ -61,6 +88,9 @@ export interface ListedDocument extends DocumentInfo {
   head_author_name: string | null;
   can_write: boolean;
   can_withdraw: boolean;
+  profile: RowProfile | null;
+  /** Cloud channels it is shared with; `null` when the caller is not told. */
+  channels: string[] | null;
   my_draft: { draft: DraftInfo; job: JobInfo | null } | null;
 }
 
@@ -101,8 +131,8 @@ export interface Opened {
 
 // ------------------------------------------------------------- parsers ----
 
-const str = (value: unknown): value is string => typeof value === 'string';
-const optStr = (value: unknown): string | null | undefined =>
+export const str = (value: unknown): value is string => typeof value === 'string';
+export const optStr = (value: unknown): string | null | undefined =>
   value === null ? null : str(value) ? value : undefined;
 
 export const JOB_STATES: readonly JobState[] = [
@@ -116,14 +146,15 @@ export const JOB_STATES: readonly JobState[] = [
 ];
 const ROLES: readonly ProjectRole[] = ['project_admin', 'editor', 'reader'];
 
-function parseOrigin(value: Record<string, unknown>): Origin | null {
+export function parseOrigin(value: Record<string, unknown>): Origin | null {
   const { source, git } = value;
-  if (!str(source)) return null;
-  if (git === undefined || git === null) return { source, git: null };
+  const restored = optStr(value['restored_from'] ?? null);
+  if (!str(source) || restored === undefined) return null;
+  if (git === undefined || git === null) return { source, git: null, restored_from: restored };
   if (!isRecord(git)) return null;
   const { commit, modified } = git;
   if (!str(commit) || (modified !== undefined && modified !== null && typeof modified !== 'boolean')) return null;
-  return { source, git: { commit, modified: modified ?? null } };
+  return { source, git: { commit, modified: modified ?? null }, restored_from: restored };
 }
 
 function parseHead(value: unknown): Head | null | undefined {
@@ -162,7 +193,9 @@ export function parseDocument(value: unknown): DocumentInfo | null {
   if (!isRecord(value)) return null;
   const { id, path, media_type: media, restricted, state, etag, updated_at: updated } = value;
   const head = parseHead(value['head']);
+  const kind = optStr(value['kind'] ?? null);
   if (
+    kind === undefined ||
     !str(id) ||
     !str(path) ||
     !str(media) ||
@@ -174,7 +207,43 @@ export function parseDocument(value: unknown): DocumentInfo | null {
   ) {
     return null;
   }
-  return { id, path, media_type: media, restricted, state, etag, head, updated_at: updated };
+  return { id, path, media_type: media, restricted, kind, state, etag, head, updated_at: updated };
+}
+
+const STANDINGS: readonly Standing[] = ['in_effect', 'scheduled', 'expired', 'replaced', 'withheld'];
+
+/** `undefined` when unreadable. */
+export function parseStanding(value: unknown): Standing | null | undefined {
+  if (value === null) return null;
+  return STANDINGS.find((standing) => standing === value);
+}
+
+export function parsePerson(value: unknown): Person | null {
+  if (!isRecord(value)) return null;
+  const { id, name, active } = value;
+  return str(id) && str(name) && typeof active === 'boolean' ? { id, name, active } : null;
+}
+
+function parseRowProfile(value: unknown): RowProfile | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (!isRecord(value)) return undefined;
+  const { code, scope, effective_from: from, approved, pending } = value;
+  const owner = parsePerson(value['owner']);
+  const to = optStr(value['effective_to']);
+  const standing = parseStanding(value['standing']);
+  if (
+    !str(code) ||
+    !str(scope) ||
+    !str(from) ||
+    typeof approved !== 'boolean' ||
+    typeof pending !== 'boolean' ||
+    owner === null ||
+    to === undefined ||
+    standing === undefined
+  ) {
+    return undefined;
+  }
+  return { code, scope, owner, effective_from: from, effective_to: to, approved, pending, standing };
 }
 
 function parseListed(value: unknown): ListedDocument | null {
@@ -182,7 +251,10 @@ function parseListed(value: unknown): ListedDocument | null {
   if (document === null || !isRecord(value)) return null;
   const author = optStr(value['head_author_name']);
   const { can_write: canWrite, can_withdraw: canWithdraw } = value;
+  const profile = parseRowProfile(value['profile']);
+  const shared = value['channels'];
   if (author === undefined || typeof canWrite !== 'boolean' || typeof canWithdraw !== 'boolean') return null;
+  if (profile === undefined || (shared !== undefined && !(Array.isArray(shared) && shared.every(str)))) return null;
   let mine: ListedDocument['my_draft'] = null;
   if (value['my_draft'] !== null) {
     const raw = value['my_draft'];
@@ -192,7 +264,15 @@ function parseListed(value: unknown): ListedDocument | null {
     if (draft === null || (raw['job'] !== null && job === null)) return null;
     mine = { draft, job };
   }
-  return { ...document, head_author_name: author, can_write: canWrite, can_withdraw: canWithdraw, my_draft: mine };
+  return {
+    ...document,
+    head_author_name: author,
+    can_write: canWrite,
+    can_withdraw: canWithdraw,
+    profile,
+    channels: shared ?? null,
+    my_draft: mine,
+  };
 }
 
 export function parseLibrary(value: unknown): LibraryData | null {
@@ -245,6 +325,7 @@ export interface LibraryClient {
     projectId: string,
     path: string,
     content: string,
+    kind?: string | null,
   ): Promise<Outcome<{ document: DocumentInfo; draft: DraftInfo }>>;
   startDraft(projectId: string, documentId: string, content: string): Promise<Outcome<DraftInfo>>;
   openDraft(projectId: string, draftId: string): Promise<Outcome<{ draft: DraftInfo; content: string }>>;
@@ -257,16 +338,16 @@ export interface LibraryClient {
   job(projectId: string, jobId: string): Promise<Outcome<JobInfo>>;
 }
 
-const enc = encodeURIComponent;
-const projectPath = (projectId: string) => `/api/v1/projects/${enc(projectId)}`;
+export const enc = encodeURIComponent;
+export const projectPath = (projectId: string) => `/api/v1/projects/${enc(projectId)}`;
 
-function parsed<T>(reply: Reply | null, ok: number, parse: (body: unknown, reply: Reply) => T | null): Outcome<T> {
+export function parsed<T>(reply: Reply | null, ok: number, parse: (body: unknown, reply: Reply) => T | null): Outcome<T> {
   if (reply?.status !== ok) return failure(reply);
   const value = parse(reply.body, reply);
   return value === null ? { ok: false, status: reply.status, code: 'bad_reply', error: {} } : { ok: true, value };
 }
 
-const field = (body: unknown, key: string): unknown => (isRecord(body) ? body[key] : undefined);
+export const field = (body: unknown, key: string): unknown => (isRecord(body) ? body[key] : undefined);
 
 export function createLibraryClient(api: Api = createApi()): LibraryClient {
   return {
@@ -297,8 +378,9 @@ export function createLibraryClient(api: Api = createApi()): LibraryClient {
       return parsed(reply, 200, parseSearch);
     },
 
-    async createDocument(projectId, path, content) {
-      const reply = await api.call('POST', `${projectPath(projectId)}/documents`, { body: { path, content } });
+    async createDocument(projectId, path, content, kind) {
+      const body = kind === undefined || kind === null ? { path, content } : { path, content, kind };
+      const reply = await api.call('POST', `${projectPath(projectId)}/documents`, { body });
       return parsed(reply, 201, (body) => {
         const document = parseDocument(field(body, 'document'));
         const draft = parseDraft(field(body, 'draft'));

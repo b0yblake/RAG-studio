@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Library, fold, statusOf } from './Library.tsx';
 import type { LibraryData, ListResult } from './libraryApi.ts';
 import type { ProjectSummary } from './session.ts';
-import { deferred, draft, fakeClient, job, lib, ok, row, setVisibility } from './testFakes.ts';
+import { deferred, draft, fakeClient, fakeKnowledge, job, lib, ok, report, revision, row, setVisibility } from './testFakes.ts';
 
 const P1: ProjectSummary = { id: 'p1', name: 'Thanh toán', role: 'reader' };
 const P2: ProjectSummary = { id: 'p2', name: 'Thanh toán', role: 'editor' };
@@ -155,7 +155,7 @@ describe('Library', () => {
 
     // A publishes 48 giờ: the row, the open document and the search follow.
     content.text = '# Đối soát\nALPHA731 xử lý sau 48 giờ.\n';
-    state.library = lib('p1', [row({ id: 'd1', path: 'business/payment.md', etag: 'etag-d1-2', head: { revision_id: 'rev-d1-2-bbbbbbbb', author_id: 'u-a', size: 11, published_at: '2026-12-19T11:00:00.000Z', source: 'web', git: null } })]);
+    state.library = lib('p1', [row({ id: 'd1', path: 'business/payment.md', etag: 'etag-d1-2', head: { revision_id: 'rev-d1-2-bbbbbbbb', author_id: 'u-a', size: 11, published_at: '2026-12-19T11:00:00.000Z', source: 'web', git: null, restored_from: null } })]);
     state.version = 2;
     await waitFor(() => {
       expect(screen.getByTestId('row-revision').textContent).toBe('rev-d1-2');
@@ -299,6 +299,55 @@ describe('Library', () => {
     expect(statusOf({ ...base, my_draft: mine('conflict') })).toBe('Xung đột');
     expect(statusOf({ ...base, my_draft: mine('failed') })).toBe('Công bố lỗi');
     expect(statusOf({ ...base, state: 'withdrawn' })).toBe('Đã thu hồi');
+  });
+
+  it('says on each row how the document stands and opens its profile', async () => {
+    const owner = { id: 'u-a', name: 'Biên tập A', active: true };
+    const rule = { code: 'RET', scope: 'x', owner, effective_from: '2027-01-01T00:00:00Z', effective_to: null, approved: true, pending: false };
+    const documents = [
+      row({ id: 'd1', path: 'a.md', profile: { ...rule, standing: 'in_effect' } }),
+      row({ id: 'd2', path: 'b.md', profile: { ...rule, standing: 'scheduled', pending: true }, can_write: true }),
+      row({ id: 'd3', path: 'c.md', profile: { ...rule, standing: 'replaced' } }),
+      row({ id: 'd4', path: 'nhap.md', head: null, can_write: true }),
+      row({ id: 'd5', path: 'thuong.md' }),
+    ];
+    const profile = vi.fn(() => Promise.resolve(ok(report())));
+    const client = fakeClient({ list: () => Promise.resolve({ kind: 'ok', etag: 'v1', library: lib('p1', documents) }) });
+    render(
+      <Library client={client} knowledge={fakeKnowledge({ profile })} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} onProjectLost={vi.fn()} />,
+    );
+    await screen.findByTestId('document-table');
+    const effects = screen.getAllByTestId('row-effect').map((node) => node.textContent);
+    expect(effects[0]).toBe('Còn hiệu lực');
+    expect(effects[1]).toContain('2027-01-01 00:00:00 UTC');
+    expect(effects[1]).toContain('Hồ sơ chờ duyệt');
+    expect(effects.slice(2)).toEqual(['Đã được thay']);
+    fireEvent.click(screen.getByTestId('row-profile'));
+    await screen.findByTestId('profile-none');
+    expect(profile).toHaveBeenCalledWith('p1', 'd4');
+  });
+
+  it('opens a restored text in the editor, on its comparison with the published one', async () => {
+    const listed = row({ id: 'd1', path: 'a.md', can_write: true });
+    const made = draft({ id: 'dr7', restored_from: 'rev0-cccc' });
+    const client = fakeClient({
+      list: () => Promise.resolve({ kind: 'ok', etag: 'v1', library: lib('p1', [listed]) }),
+      open: () => Promise.resolve(ok({ document: listed, content: 'Giữ 48 giờ.\n' })),
+      openDraft: () => Promise.resolve(ok({ draft: made, content: 'Giữ 24 giờ.\n' })),
+    });
+    const knowledge = fakeKnowledge({
+      history: () => Promise.resolve(ok({ head: listed.head?.revision_id ?? '', revisions: [revision(2, { revision_id: listed.head?.revision_id ?? '' }), revision(1)], total: 2 })),
+      restore: () => Promise.resolve(ok(made)),
+    });
+    render(<Library client={client} knowledge={knowledge} projects={[P1]} pollMs={POLL} onSessionLost={vi.fn()} onProjectLost={vi.fn()} />);
+    fireEvent.click(await screen.findByTestId('row-view'));
+    fireEvent.click(await screen.findByTestId('tab-history'));
+    fireEvent.click(await screen.findByTestId('history-restore'));
+    const editor = await screen.findByTestId('editor');
+    await waitFor(() => {
+      expect(within(editor).getByTestId('diff-view').textContent).toContain('Giữ 24 giờ.');
+    });
+    expect(within(editor).getByTestId('editor-restored').textContent).toContain('revision mới');
   });
 
   it('has no question box, chat or generated answer anywhere', async () => {
