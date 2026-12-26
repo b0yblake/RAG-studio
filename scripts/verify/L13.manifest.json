@@ -1,0 +1,58 @@
+{
+  "gate": "L13",
+  "note": "Required tests added by L13 (where the time of a read goes, for project admins only; whose search runs next and how long it may take; vectors kept in memory without changing an answer or a right; cancelling a waiting job; when a reranker is worth keeping; the retrieval configuration locked before the holdout set). verify.ps1 also requires every test of the earlier gates' manifests (L01-L12). Renaming or removing one requires updating this manifest in the same change. This gate also compares the reranker with the RRF order (scripts/eval.ps1 -Compare) and runs scripts/bench.ps1 -Profile lab -Clients 10 -Chunks 10000 -Runs 100.",
+  "rust": {
+    "min_tests": 469,
+    "required": [
+      "documents_http::a_waiting_job_is_cancelled_by_its_requester_and_what_is_served_stays",
+      "embeddings_http::a_question_that_waited_too_long_is_told_to_come_back",
+      "embeddings_http::a_search_over_its_time_is_stopped_and_one_whose_client_left_ends",
+      "embeddings_http::measurements_tell_cold_warm_fallback_error_and_timeout_apart",
+      "embeddings_http::one_person_with_many_questions_waits_behind_their_own_and_holds_up_nobody",
+      "embeddings_http::only_project_admins_see_where_the_time_went",
+      "hybrid::vectors_kept_in_memory_change_no_answer_and_no_right",
+      "mcp_http::running_requests_are_limited_and_end_with_their_connection",
+      "publish::a_publish_cancelled_at_any_step_leaves_the_head_and_the_draft",
+      "publish::a_withdrawal_cannot_be_cancelled",
+      "rag_eval::metrics::tests::a_reranker_stays_only_when_it_gains_enough_and_loses_nothing",
+      "rag_hub::embed_jobs::tests::the_worker_stands_back_while_someone_searches_but_never_stops",
+      "rag_hub::measure::tests::percentiles_are_of_the_last_answers_only",
+      "rag_hub::measure::tests::projects_channels_modes_and_failures_stay_apart",
+      "rag_hub::measure::tests::steps_and_the_rest_are_the_total",
+      "rag_hub::rerank::tests::a_question_that_would_be_late_behind_the_others_is_turned_away_at_once",
+      "rag_hub::stop::tests::a_query_ends_when_nobody_waits_for_it",
+      "rag_hub::turns::tests::one_person_never_takes_every_place",
+      "rag_hub::turns::tests::stepping_aside_lets_the_next_start_but_still_counts",
+      "rag_hub::turns::tests::the_line_is_first_come_and_bounded_for_each_and_for_all",
+      "rag_hub::turns::tests::waiting_ends_in_time_and_leaving_the_line_leaves_nothing_behind",
+      "rag_search::rank::tests::terms_are_counted_whole_in_the_fields_they_search",
+      "rag_search::vectors::tests::similarity_is_the_dot_product_with_each_chunk",
+      "rag_search::vectors::tests::the_memory_is_bounded_and_the_least_used_set_goes_first",
+      "retrieval_config::what_decides_the_passages_is_what_was_measured",
+      "sync::a_sync_cancelled_between_two_steps_stops_and_changes_nothing_served"
+    ]
+  },
+  "web": {
+    "min_tests": 175,
+    "required": [
+      "App shows how reads are doing to project admins only, for the projects they manage",
+      "Editor cancels a publish that is still being indexed and keeps the draft to publish again",
+      "Library a search answered 503 search_busy is an error, never an empty library",
+      "Library a search answered 504 search_timeout is an error, never an empty library",
+      "index API client cancels one run and reads back its job",
+      "index page cancels a run that is still going, once, and only runs that can be",
+      "index page says when a run finished before it could be cancelled",
+      "measurements passes on a refusal, a lost connection and an odd reply",
+      "measurements reads one project and keeps every figure as the Hub sent it",
+      "measurements refuses a reply with a missing or odd figure instead of showing a zero",
+      "the measurements page drops a late reply for the project left behind",
+      "the measurements page hides the figures while the Hub is out of reach and shows them again",
+      "the measurements page shows every figure of the reply, row by row and step by step",
+      "the measurements page tells hybrid, fallback, further reading, cold and warm models apart"
+    ]
+  },
+  "desktop": {
+    "min_tests": 35,
+    "required": []
+  }
+}

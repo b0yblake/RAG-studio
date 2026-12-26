@@ -16,6 +16,7 @@ pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L09 (also `npm.cmd ci --ign
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L10 (also WebView2; opens the desktop app for about half a minute)
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L11 (also Git; opens the desktop app once more, for about a minute)
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L12
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L13 (also the load bench: on mains power, with nothing else running)
 
 A gate also runs the required tests of every earlier implemented gate
 (regression).
@@ -44,7 +45,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
 # Gates whose suites exist. Extend phase by phase; never add a gate here
 # before its checks are written.
-$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09', 'L10', 'L11', 'L12')
+$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09', 'L10', 'L11', 'L12', 'L13')
 
 function Exit-Usage([string]$Message) {
     [Console]::Error.WriteLine("verify: $Message")
@@ -62,6 +63,7 @@ catch { Exit-Usage "manifest is not valid JSON: scripts/verify/$Gate.manifest.js
 foreach ($key in 'gate', 'rust', 'web') {
     if (-not $Manifest.PSObject.Properties[$key]) { Exit-Usage "manifest has no '$key'" }
 }
+$HasLoad = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L13')
 $HasKnowledge = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L12')
 $HasSync = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L11')
 $HasDesktop = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L10')
@@ -842,6 +844,33 @@ Invoke-Step 'contract-static' {
         $checks.Add('ADR 0014, interface, guide, UAT knowledge.md and smoke-knowledge.ps1 present and harmless; five templates that are bodies only; no route that restores without a draft or approves without a proposal; no free text field or chat route in the knowledge screens')
     }
 
+    if ($HasLoad) {
+        # L13: the decision, the report, the interface, the guide and the
+        # acceptance are written down; the bench is present and harmless; the
+        # retrieval configuration is locked, on a dev set and not on the
+        # holdout set, which stays out of the repository; what is measured
+        # has no place for a question, a person or a text.
+        foreach ($doc in 'docs/adr/0015-load-and-limits.md', 'docs/quality/reports/l13-load.md', 'docs/api/measurements.md', 'docs/user/measurements.md', 'docs/uat/load.md', 'tests/eval/retrieval-config.json') {
+            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $doc))) { $problems.Add("$doc missing") }
+        }
+        foreach ($name in 'scripts/bench.ps1', 'scripts/lib/BenchLoad.ps1') {
+            $path = Join-Path $RepoRoot $name
+            if (-not (Test-Path -LiteralPath $path)) { $problems.Add("$name missing"); continue }
+            $tokens = $null; $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { $problems.Add("$name has $($parseErrors.Count) parse error(s)") }
+            if ((Get-Content -LiteralPath $path -Raw) -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b|New-Service|sc(\.exe)?\s+create|SkipCertificateCheck|Invoke-WebRequest|Start-BitsTransfer|Set-ExecutionPolicy|-ExecutionPolicy|claude(\.exe|\.cmd)?\s+mcp|openai\.com|chatgpt\.com|claude\.ai') {
+                $problems.Add("$name touches the firewall, a certificate store, a service, TLS checks, a script policy or a client's settings, or downloads")
+            }
+        }
+        $tracked = @(& git -C $RepoRoot ls-files --cached --others --exclude-standard)
+        if ($LASTEXITCODE -ne 0 -or $tracked.Count -eq 0) { $problems.Add("git ls-files exited $LASTEXITCODE") }
+        foreach ($file in ($tracked | Where-Object { $_ -match '(?i)holdout' })) { $problems.Add("$file looks like the holdout set, which stays with the user") }
+        $measure = "$(Get-Content -LiteralPath (Join-Path $RepoRoot 'apps/hub/src/measure.rs') -Raw)"
+        if (-not $measure -or ($measure -split '#\[cfg\(test\)\]')[0] -match '\b(query|question|excerpt|user_id|login|device_id)\s*:') { $problems.Add('measure.rs keeps a question, a text or a person') }
+        $checks.Add('ADR 0015, load report, interface, guide, UAT load.md and bench.ps1 present and harmless; retrieval configuration locked and no holdout file in the repository; no question, text or person among the measurements')
+    }
+
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
 }
 
@@ -959,13 +988,15 @@ Invoke-Step 'contract-runtime' {
 if ($ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L07')) {
     Invoke-Step 'k05-dev' {
         $evalDir = Join-Path $RunDir 'k05-dev'
-        $run = Invoke-Native -LogName 'k05-dev' -Command 'pwsh.exe' -Arguments @('-NoProfile', '-File', (Join-Path $RepoRoot 'scripts/eval.ps1'), '-Mode', 'hybrid', '-Split', 'dev', '-RequireK05', '-OutDir', $evalDir)
+        $run = Invoke-Native -LogName 'k05-dev' -Command 'pwsh.exe' -Arguments @('-NoProfile', '-File', (Join-Path $RepoRoot 'scripts/eval.ps1'), '-Mode', 'hybrid', '-Split', 'dev', '-RequireK05', '-OutDir', $evalDir + @(if ($HasLoad) { '-Compare' }))
         $resultFile = Join-Path $evalDir 'result.json'
         $data = if (Test-Path -LiteralPath $resultFile) { Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json -Depth 10 } else { $null }
         $problems = [System.Collections.Generic.List[string]]::new()
         if ($run.ExitCode -eq 4) { $problems.Add('BLOCKED: real model files missing (RAG_TEST_MODEL_DIR, RAG_TEST_RUNTIME_DIR, RAG_TEST_RERANKER_DIR)') }
         elseif ($run.ExitCode -ne 0) { $problems.Add("eval.ps1 exited $($run.ExitCode)") }
         if (-not $data -or $data.status -ne 'DONE' -or -not $data.k05 -or $data.k05.met -ne $true) { $problems.Add('no result that meets K05') }
+        # From L13 on the same run also says whether the reranker is worth its time.
+        if ($HasLoad -and (-not $data -or -not $data.PSObject.Properties['rerank_decision'] -or -not $data.rerank_decision -or $data.rerank_decision.keep -ne $true)) { $problems.Add('no comparison with the RRF order that keeps the reranker') }
         $figures = if ($data -and $data.PSObject.Properties['k05'] -and $data.k05) { ($data.k05.checks.PSObject.Properties | ForEach-Object { "$($_.Name) $($_.Value.value)" }) -join ', ' } else { 'none' }
         [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @("hybrid on the locked dev set with the real models: $figures"); Detail = @($problems) }
     }
@@ -1057,13 +1088,31 @@ if ($HasKnowledge) {
     }
 }
 
+# ----------------------------- 1, 2 and 10 clients while the library changes (L13)
+if ($HasLoad) {
+    Invoke-Step 'load-bench' {
+        $benchId = "gate-$RunId"
+        $benchId = $benchId.Substring(0, [Math]::Min(64, $benchId.Length))
+        $run = Invoke-Native -LogName 'load-bench' -Command 'pwsh.exe' -Arguments @('-NoProfile', '-File', (Join-Path $RepoRoot 'scripts/bench.ps1'), '-Profile', 'lab', '-Clients', '10', '-Chunks', '10000', '-Runs', '100', '-RunId', $benchId)
+        $resultFile = Join-Path $RepoRoot "artifacts/checks/L13-bench/$benchId/result.json"
+        $data = if (Test-Path -LiteralPath $resultFile) { Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json -Depth 20 } else { $null }
+        $problems = [System.Collections.Generic.List[string]]::new()
+        if ($run.ExitCode -eq 4) { $problems.Add('BLOCKED: real model files missing (RAG_TEST_MODEL_DIR, RAG_TEST_RUNTIME_DIR, RAG_TEST_RERANKER_DIR)') }
+        elseif ($run.ExitCode -ne 0) { $problems.Add("bench.ps1 exited $($run.ExitCode)") }
+        if (-not $data -or $data.result -ne 'PASS' -or $data.total -lt 18 -or $data.passed -ne $data.total) { $problems.Add('no complete result of at least 18 checks') }
+        if ($data) { foreach ($check in $data.checks) { if ($check.status -ne 'PASS') { $problems.Add("$($check.name): $($check.detail)") } } }
+        $figures = if ($data) { "$($data.passed)/$($data.total) checks; p95 " + (@($data.phases | Where-Object { $_.phase -ne 'greedy' } | ForEach-Object { "$($_.phase) $($_.mode) $($_.ms.p95) ms" }) -join ', ') } else { 'none' }
+        [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @("10 clients, 10000 passages, one machine: $figures; LAN12 on machine H and Claude Code itself NOT_RUN"); Detail = @($problems) }
+    }
+}
+
 # ------------------------------------------------- verifier self-test (L01-T05)
 Invoke-Step 'verifier-self-test' {
     $checks = [System.Collections.Generic.List[string]]::new()
     $problems = [System.Collections.Generic.List[string]]::new()
 
     # 1. Unknown or not-yet-implemented gates are errors, never PASS.
-    foreach ($bad in 'L99', 'L13', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'l08', 'l09', 'l10', 'l11', 'l12', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L08;whoami', 'L09;whoami', 'L10;whoami', 'L11;whoami', 'L12;whoami', 'L00') {
+    foreach ($bad in 'L99', 'L14', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'l08', 'l09', 'l10', 'l11', 'l12', 'l13', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L08;whoami', 'L09;whoami', 'L10;whoami', 'L11;whoami', 'L12;whoami', 'L13;whoami', 'L00') {
         $global:LASTEXITCODE = -999
         $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
         if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }
