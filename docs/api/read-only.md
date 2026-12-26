@@ -99,14 +99,32 @@ Gửi cùng lúc `Authorization: Bearer` và cookie phiên ở bất kỳ endpoi
 | `403 wrong_credential_purpose` | Token được cấp để gửi nháp, không để đọc | Ghép lại với mục đích đọc |
 | `404 not_found` | Không có, hoặc không được đọc | Không gửi lại |
 | `409 stale_snapshot` | Snapshot đã đổi | Tìm lại |
-| `429 rate_limited` | Vượt giới hạn | Chờ theo `Retry-After` |
-| `503` | Hub đang khởi động hoặc bận | Chờ theo `Retry-After`, hoặc lùi dần |
+| `429 rate_limited` | Vượt giới hạn, hoặc người này đang có quá nhiều lượt tìm chưa xong | Chờ theo `Retry-After` |
+| `503 search_busy` | Hàng chờ tìm kiếm đã đầy, hoặc lượt tìm đã chờ quá 3 giây | Chờ theo `Retry-After` rồi gửi lại |
+| `503` khác | Hub đang khởi động hoặc bận | Chờ theo `Retry-After`, hoặc lùi dần |
+| `504 search_timeout` | Lượt tìm chạy quá 10 giây nên Hub đã dừng | **Không** tự gửi lại ngay. Tìm lại một lần với câu ngắn hơn |
 
 Khi chính credential bị từ chối (`token_expired`, `credential_revoked`, `credential_expired`, `invalid_credential`), phản hồi 401 có header `WWW-Authenticate: Bearer realm="rag-hub"`. `session_required` thì không có header này: credential vẫn hợp lệ, chỉ là endpoint đó không dành cho nó.
 
 Giới hạn tốc độ: claim 20/phút/IP, redeem 60/phút/IP, gia hạn 30/phút/IP, đọc 120/phút/binding.
 
-Ngoài số lượt, Hub giới hạn **1 MiB phản hồi mỗi phút** cho mỗi bộ người, kênh và project. Hai thiết bị của một người trên cùng kênh và project dùng chung mức này. Phản hồi làm vượt mức vẫn được trả đủ, lượt sau nhận `429` kèm `Retry-After`. Các mức là tạm, sẽ chỉnh theo tải thật ở L13.
+Ngoài số lượt, Hub giới hạn **1 MiB phản hồi mỗi phút** cho mỗi bộ người, kênh và project. Hai thiết bị của một người trên cùng kênh và project dùng chung mức này. Phản hồi làm vượt mức vẫn được trả đủ, lượt sau nhận `429` kèm `Retry-After`. Các mức này giữ nguyên sau khi đo tải ở L13 ([ADR 0015](../adr/0015-load-and-limits.md)).
+
+### Lượt tìm chạy đồng thời (L13)
+
+Hub chỉ chạy một số lượt tìm cùng lúc, bằng nửa số nhân logic của máy (từ 2 đến 8). Các lượt khác xếp hàng.
+
+| Mức | Giá trị | Vượt mức thì |
+|---|---|---|
+| Lượt đang chạy của một người | 2 | Xếp hàng. Người khác được đi trước |
+| Lượt đang chờ của một người | 6 | `429 rate_limited` |
+| Lượt đang chờ của mọi người | 32 | `503 search_busy` |
+| Thời gian chờ tới lượt | 3 giây | `503 search_busy` |
+| Thời gian chạy sau khi tới lượt | 10 giây | `504 search_timeout` |
+
+Các mức tính theo **người**: nhiều thiết bị, nhiều phiên AI của một người dùng chung một phần. Nếu client đóng kết nối, Hub dừng lượt tìm đó.
+
+`search_busy` và `search_timeout` nghĩa là **chưa đọc được kho**, không phải “không có tài liệu”.
 
 ## 6. Quy tắc gửi lại
 

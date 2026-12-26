@@ -95,7 +95,8 @@ Tool trả lỗi dạng `{"status":"error","error":{"code","message"},"next"}`. 
 | `stale_snapshot`, `invalid_cursor`, `cursor_expired` | Kho vừa có bản mới hoặc cursor không còn hợp lệ | Để AI tìm lại |
 | `not_found` | Đoạn không còn, thuộc project khác hoặc đã mất quyền | Tìm lại. Không đoán nội dung |
 | `invalid_argument` | Tham số sai hoặc thừa (ví dụ AI tự thêm `project_id`) | Không cần làm gì. Project luôn lấy từ binding |
-| `rate_limited` | Gọi quá nhanh, hoặc đã nhận quá nhiều dữ liệu trong một phút | Chờ rồi hỏi lại |
+| `rate_limited` | Gọi quá nhanh, mở quá nhiều lượt tìm cùng lúc, hoặc đã nhận quá nhiều dữ liệu trong một phút | Chờ rồi hỏi lại |
+| `search_busy`, `search_timeout` | Hub đang bận, hoặc lượt tìm chạy quá 10 giây nên đã dừng | Hỏi lại sau ít giây. Đây **không** phải bằng chứng “không có tài liệu” |
 | `credential_revoked`, `credential_expired`, `invalid_credential`, `credential_missing` | Máy không còn quyền đọc | Ghép lại máy (mục 1) |
 | `tls_failed` | Máy không tin chứng thư của Hub | Báo quản trị. Không bỏ qua TLS |
 | `hub_unreachable`, `connection_lost`, `hub_unavailable`, `deadline_exceeded`, `bad_reply` | Không đọc được Hub lúc này | Thử lại sau. Đây **không** phải bằng chứng “không có tài liệu” |
