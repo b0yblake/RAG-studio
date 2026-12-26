@@ -342,6 +342,67 @@ def publish():
         "草稿成为任务，依次经过 queued、indexing、validating、published。validating 之后也可能以 conflict、cancelled 或 failed 结束；conflict 会重新打开草稿。")
 
 
+def rules():
+    c = Canvas(960, 704)
+    c.zone(24, 24, 912, 176, t("Trang Web · tài liệu thường bỏ qua bước 2 và 3", "On the Web · ordinary documents skip steps 2 and 3", "Web 页面 · 普通文档跳过第 2、3 步"))
+    c.zone(24, 240, 912, 268, t("Trong Hub · theo đồng hồ của Hub", "Inside the Hub · by the Hub's clock", "Hub 内 · 以 Hub 时钟为准"))
+    n = lambda x, y, name, *subs, kind="solid": c.node(x, y, 148, 88, name, subs, kind)
+    n(40, 60, t("Mẫu", "Template", "模板"), t("Quy định, API, ADR,", "Rule, API, ADR,", "规定、API、ADR、"), t("lỗi, UAT", "bug, UAT", "缺陷、UAT"), kind="input")
+    n(223, 60, t("1 · Nháp", "1 · Draft", "1 · 草稿"), t("Người sửa viết", "An editor writes", "编辑者撰写"), t("nội dung", "the text", "正文"))
+    n(406, 60, t("2 · Hồ sơ", "2 · Profile", "2 · 档案"), t("Ngày, nguồn, bản bị", "Dates, source,", "日期、来源、"), t("thay, ngoại lệ", "replaces, exceptions", "替代关系、例外"))
+    n(589, 60, t("3 · Duyệt", "3 · Approval", "3 · 审批"), t("Quản trị project", "A project admin", "项目管理员"), t("duyệt hoặc từ chối", "approves or rejects", "批准或拒绝"))
+    n(772, 60, t("4 · Công bố", "4 · Publish", "4 · 发布"), t("Bị chặn khi hồ sơ", "Refused until the", "档案获批之前"), t("chưa được duyệt", "profile is approved", "无法发布"))
+    n(772, 276, t("Chờ tới ngày", "Scheduled", "等待生效"), t("Đã công bố nhưng", "Published, but not", "已发布，"), t("chưa được trả", "returned yet", "但暂不返回"), kind="store")
+    n(589, 276, t("Có hiệu lực", "In effect", "生效中"), t("Người và AI được phép", "Read by people and", "获准的人员与 AI"), t("đều đọc bản này", "AI with access", "读取此版本"), kind="focal")
+    n(406, 276, t("Đã được thay", "Replaced", "已被替代"), t("hoặc hết hạn: không", "or expired: no longer", "或已到期："), t("được trả nữa", "returned", "不再返回"), kind="store")
+    n(223, 276, t("Lịch sử", "History", "历史记录"), t("Ai viết, ai công bố,", "Who wrote, published", "谁撰写、谁发布、"), t("đổi dòng nào", "and changed what", "改了哪些行"))
+    n(589, 404, t("Đã thu hồi", "Withdrawn", "已撤回"), t("Không mở lại được;", "Cannot be undone;", "不可恢复；"), t("bản cũ không quay lại", "old rule stays out", "旧规定不会重新生效"), kind="store")
+    for x in (188, 371, 554, 737):
+        c.arrow([(x, 104), (x + 35, 104)])
+    c.arrow([(640, 148), (640, 182), (480, 182), (480, 148)], dash=True)
+    c.label(560, 182, t("từ chối, kèm lý do", "rejected with reason", "拒绝并说明理由"), ground=ZONE)
+    c.arrow([(808, 148), (808, 228), (663, 228), (663, 276)], "focal")
+    c.label(735, 228, t("đã tới ngày", "date reached", "已到日期"))
+    c.arrow([(872, 148), (872, 276)])
+    c.label(872, 254, t("chưa tới ngày", "not yet", "未到日期"), side="left", ground=ZONE)
+    c.arrow([(772, 320), (737, 320)], "focal")
+    c.arrow([(589, 320), (554, 320)])
+    c.arrow([(406, 320), (371, 320)])
+    c.arrow([(297, 276), (297, 148)], dash=True)
+    c.label(297, 220, t("tạo nháp từ bản cũ", "draft from an old text", "由旧版本生成草稿"), side="right")
+    c.arrow([(663, 364), (663, 404)])
+    c.label(663, 384, t("quản trị thu hồi", "withdrawn by an admin", "管理员撤回"), side="right", ground=ZONE)
+    for y, s in ((294, t("Hub tự chuyển theo", "The Hub switches by", "Hub 按 UTC 时间")), (311, t("giờ UTC, đúng giây.", "UTC, to the second.", "自动切换，精确到秒。")),
+                 (340, t("Tới ngày, không ai", "On the date nobody", "到了生效日期，")), (357, t("phải công bố lại.", "has to publish again.", "无需再次发布。")),
+                 (424, t("Mỗi lần công bố thêm một bản vào lịch sử, không ghi đè bản cũ.", "Every publication adds a version to the history and overwrites none.", "每次发布都会在历史记录中新增一个版本，不会覆盖旧版本。")),
+                 (441, t("Người sửa xem được lịch sử, người đọc chỉ có bản hiện hành.", "Editors can open the history, readers have the current version only.", "编辑者可以查看历史记录，读者只能看到当前版本。")),
+                 (470, t("Duyệt một hồ sơ mới có thể làm bản cũ có hiệu lực lại:", "Approving a new profile can put an older rule back in effect:", "批准新档案可能使旧规定重新生效：")),
+                 (487, t("màn hình duyệt báo trước và nêu tên bản đó.", "the approval screen says so first and names that rule.", "审批页面会事先提示并列出该规定。"))):
+        c.fit(s, 11, 164 if y < 400 else 530)
+        c.nodes.append(c.text(48, y, s, anchor="start"))
+    c.columns(24, 528, 912, 104, [
+        (t("Khi duyệt, Hub kiểm lại", "At approval the Hub checks again", "审批时 Hub 再次检查"),
+         [t("Mã trùng, ngày sai, vòng lặp,", "Code clashes, wrong dates, loops,", "编号冲突、日期错误、循环引用、"),
+          t("người phụ trách đã rời project,", "an owner who left the project,", "负责人已离开项目、"),
+          t("ghi chú lỗi thiếu nguồn hoặc test", "a bug note without source or tests", "缺陷记录缺少来源或测试")]),
+        (t("Khi khôi phục", "When a text is restored", "恢复旧文本时"),
+         [t("Chỉ lấy lại văn bản, thành bản kế tiếp.", "Only the text returns, as the next", "只取回正文，并成为下一个版本。"),
+          t("Quyền xem, chia sẻ và hồ sơ", "version. Access, sharing and the", "访问权限、共享和档案"),
+          t("giữ như hiện nay", "profile stay those of today", "保持现状")]),
+        (t("Không lộ tài liệu bị ẩn", "Hidden documents stay hidden", "隐藏的文档不会泄露"),
+         [t("Người đọc không biết có đề xuất chờ.", "Readers are not told of a proposal.", "读者不会得知有待审批的提议。"),
+          t("Tài liệu họ không được xem", "Documents they may not see are", "其无权查看的文档"),
+          t("không hiện trong hồ sơ", "left out of the profile they read", "不会出现在档案中")]),
+    ])
+    c.legend([("focal", t("Bản đang được đọc", "The version being read", "正在被读取的版本")),
+              ("store", t("Không được trả khi tìm", "Not returned by a search", "检索时不返回")),
+              ("flow-dash", t("Quay lại chỉnh sửa", "Back to editing", "返回编辑"))])
+    return c, t("Từ nháp đến quy định có hiệu lực", "From a draft to a rule in effect", "从草稿到生效的规定"), t(
+        "Người sửa viết nháp và đề xuất hồ sơ; quản trị project duyệt xong mới công bố được. Hub tự đưa quy định vào hiệu lực đúng thời điểm và ngừng trả bản bị thay. Bản cũ nằm trong lịch sử và có thể thành nháp mới. Thu hồi một quy định không làm bản cũ quay lại.",
+        "An editor writes a draft and proposes a profile; it can be published only after a project admin approves. The Hub puts the rule into effect at its time and stops returning the one it replaces. Old versions stay in the history and can become a new draft. Withdrawing a rule does not bring the old one back.",
+        "编辑者撰写草稿并提议档案，项目管理员批准后才能发布。Hub 在指定时间让规定生效，并停止返回被替代的规定。旧版本保留在历史记录中，可以生成新草稿。撤回规定不会让旧规定恢复生效。")
+
+
 def sync():
     c = Canvas(960, 640)
     c.zone(24, 24, 584, 428, t("Máy A · rag-studio.exe", "Machine A · rag-studio.exe", "机器 A · rag-studio.exe"))
@@ -499,7 +560,7 @@ def crates():
     n(216, 100, "rag-hub", t("REST, TLS, trang React,", "REST, TLS, React pages,", "REST、TLS、React 页面、"), t("worker, Windows Service", "worker, Windows Service", "worker、Windows 服务"), kind="focal")
     n(40, 100, "rag-models", t("Embedding, reranker", "Embeddings, reranker", "嵌入、重排序"), "ONNX Runtime CPU", w=152)
     n(472, 100, "rag-mcp-http", t("MCP qua HTTPS,", "MCP over HTTPS,", "基于 HTTPS 的 MCP、"), t("kiểm token OAuth", "OAuth token checks", "OAuth 令牌校验"), w=152)
-    n(56, 240, "rag-documents", t("Nháp, công bố, rút lại,", "Drafts, publish, withdraw,", "草稿、发布、撤回、"), t("nháp từ thư mục, quan hệ", "folder drafts, rule relations", "文件夹草稿、规则关系"))
+    n(56, 240, "rag-documents", t("Nháp, công bố, lịch sử,", "Drafts, publish, history,", "草稿、发布、历史记录、"), t("hồ sơ, quan hệ, thu hồi", "profiles, rules, withdrawal", "档案、规则关系、撤回"))
     n(376, 240, "rag-search", t("Phạm vi, BM25, vector, RRF,", "Scope, BM25, vectors, RRF,", "范围、BM25、向量、RRF、"), t("nhóm, trích đoạn, cursor", "groups, excerpts, cursor", "成组、摘录、游标"))
     n(56, 392, "rag-auth", t("Tài khoản, vai trò, phiên,", "Accounts, roles, sessions,", "账户、角色、会话、"), t("thiết bị, client OAuth, audit", "devices, OAuth clients, audit", "设备、OAuth 客户端、审计"))
     n(376, 392, "rag-index", t("Chia đoạn, bỏ dấu, khóa tìm,", "Chunks, folding, search keys,", "切分、去除声调、检索键、"), t("đợt lập chỉ mục, dọn dữ liệu", "index runs, clean-up", "索引批次、清理"))
@@ -594,7 +655,7 @@ def data():
         (t("Kết nối AI", "AI connections", "AI 连接"),
          ["pairings · bindings", "oauth_identities", "tokens", t("chỉ lưu hash của token", "only token hashes are kept", "仅保存令牌哈希")]),
         (t("Quy trình và quy định", "Process and rules", "流程与规则"),
-         ["drafts", "jobs · outbox · index_runs", "rule_versions", "rule_requires"]),
+         ["drafts", "jobs · outbox · index_runs", "profiles · profile_links", "rule_versions · rule_requires"]),
         (t("Vector và model", "Vectors and models", "向量与模型"),
          ["embedding_models · rerankers", "embeddings", "chunk_embeddings", t("dùng lại khi đầu vào không đổi", "reused when input is unchanged", "输入不变则复用")]),
     ])
@@ -607,7 +668,7 @@ def data():
         "项目包含文档与快照。每个快照条目将文档关联到一个版本和一个文本块集；文本块集包含文本块及其 FTS5 索引。")
 
 
-DIAGRAMS = {"system": system, "ask": ask, "publish": publish, "sync": sync, "retrieval": retrieval,
+DIAGRAMS = {"system": system, "ask": ask, "publish": publish, "rules": rules, "sync": sync, "retrieval": retrieval,
             "pairing": pairing, "crates": crates, "data": data}
 
 PAGE = """<!DOCTYPE html>
