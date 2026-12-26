@@ -147,6 +147,7 @@ fn document_routes() -> Router<AppState> {
         .route(api::DRAFT_PATH, get(docs::get_draft).put(docs::save_draft))
         .route(api::DOCUMENT_PUBLISH_PATH, post(docs::publish))
         .route(api::JOB_PATH, get(docs::get_job))
+        .route(api::JOB_CANCEL_PATH, post(docs::cancel_job))
         .route(api::DOCUMENT_WITHDRAW_PATH, post(docs::withdraw))
         .layer(DefaultBodyLimit::max(docs::DOCUMENT_BODY_BYTES))
 }

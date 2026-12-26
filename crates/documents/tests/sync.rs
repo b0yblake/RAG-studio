@@ -381,6 +381,66 @@ fn only_project_admins_sync_one_at_a_time_and_a_retry_is_the_same_job() {
 }
 
 #[test]
+fn a_sync_cancelled_between_two_steps_stops_and_changes_nothing_served() {
+    let t = team();
+    // More documents than one step rebuilds, all of them broken.
+    for n in 0..25 {
+        t.published(
+            &format!("policy/{n}.md"),
+            &format!("# Mục {n}\n\nNội dung {n}.\n"),
+        );
+    }
+    let before = t.snapshot();
+    t.lab
+        .write(|tx| {
+            tx.execute("DELETE FROM chunks", [])?;
+            Ok(Ok::<_, DocError>(()))
+        })
+        .expect("break");
+    let job = t
+        .ask(&t.admin, Some("sync-key-0001"))
+        .expect("accepted")
+        .job;
+    for _ in 0..2 {
+        worker::step(&t.lab.store, None).expect("step");
+    }
+    let (state, chunks) = (t.run(&job.id).state, "SELECT count(*) FROM chunks");
+    let built = t.lab.count(chunks);
+    assert_eq!(state, "indexing");
+    assert!(built > 0 && built < 25, "one step only: {built}");
+
+    let cancel = |who: &Principal| {
+        let (who, project, id) = (who.clone(), t.p1.clone(), job.id.clone());
+        t.lab
+            .write(move |tx| publish::cancel_job(tx, &who, &project, &id, Some("req")))
+    };
+    // The job is not theirs: it does not exist for them.
+    for who in [&t.editor, &t.reader, &t.op] {
+        assert!(matches!(
+            cancel(who),
+            Err(DocError::Auth(AuthError::NotFound))
+        ));
+    }
+    let done = cancel(&t.admin).expect("cancelled");
+    assert_eq!(
+        (done.state.as_str(), done.error_code.as_deref()),
+        ("cancelled", Some("cancelled_on_request"))
+    );
+    assert_eq!(cancel(&t.admin).expect("again"), done, "twice is once");
+    assert_eq!(t.lab.run_worker(), 0, "nothing goes on");
+    assert_eq!(t.lab.count(chunks), built);
+    assert_eq!(t.snapshot(), before);
+    assert_eq!(
+        t.lab
+            .count("SELECT count(*) FROM audit WHERE action = 'job.cancel' AND result = 'ok'"),
+        1
+    );
+    // The next sync does the rest.
+    let run = t.sync();
+    assert_eq!((run.state.as_str(), run.chunks.total), ("published", 25));
+}
+
+#[test]
 fn a_document_published_or_withdrawn_during_a_sync_ends_up_right() {
     let t = team();
     let (refunds, _) = t.published("policy/refunds.md", REFUNDS);

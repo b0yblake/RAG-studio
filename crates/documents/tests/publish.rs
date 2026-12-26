@@ -771,6 +771,78 @@ fn withdrawing_during_a_job_cancels_it_and_the_document_never_returns() {
 }
 
 #[test]
+fn a_publish_cancelled_at_any_step_leaves_the_head_and_the_draft() {
+    for steps in 0..3 {
+        let t = team();
+        let (doc, first) = t.create(&t.editor_a, PATH, V1);
+        t.lab.publish(&first);
+        let (head, active) = (t.head(&doc), t.active());
+        let id = t.queue(&doc, V2, "cancel-test-0001");
+        for _ in 0..steps {
+            worker::step(&t.lab.store, None).expect("step");
+        }
+        let cancel = |who: &Principal| {
+            let (who, project, id) = (who.clone(), t.p1.clone(), id.clone());
+            t.lab
+                .write(move |tx| publish::cancel_job(tx, &who, &project, &id, None))
+        };
+        // Another editor neither sees the job nor stops it.
+        for who in [&t.editor_e, &t.reader_b] {
+            assert_eq!(
+                cancel(who).unwrap_err(),
+                DocError::Auth(AuthError::NotFound)
+            );
+        }
+        let done = cancel(&t.editor_a).expect("cancelled");
+        assert_eq!(done.state, "cancelled", "after {steps} steps");
+        assert_eq!(t.lab.run_worker(), 0);
+        assert_eq!((t.head(&doc), t.active()), (head, active));
+        // The draft is open again, and publishing it works.
+        let draft = done.draft_id.expect("draft");
+        assert_eq!(t.draft_text(&t.editor_a, &draft), V2);
+        t.lab.publish(&draft);
+        let finished = t.lab.read(|conn| {
+            conn.query_row(
+                "SELECT max(id) FROM jobs WHERE state = 'published'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+        });
+        let (admin, project) = (t.admin.clone(), t.p1.clone());
+        let late = t
+            .lab
+            .write(move |tx| publish::cancel_job(tx, &admin, &project, &finished, None));
+        assert_eq!(late.unwrap_err(), DocError::Conflict("job_finished"));
+    }
+}
+
+#[test]
+fn a_withdrawal_cannot_be_cancelled() {
+    let t = team();
+    let (doc, first) = t.create(&t.editor_a, PATH, V1);
+    t.lab.publish(&first);
+    let etag = t.head(&doc).1;
+    let (admin, project) = (t.admin.clone(), t.p1.clone());
+    let refused = t.lab.write(move |tx| {
+        let (_, job) = publish::withdraw(
+            tx,
+            &admin,
+            &project,
+            &doc,
+            &IfMatch::Tags(vec![etag]),
+            "lab: thu hồi",
+            None,
+        )?
+        .expect("withdrawn");
+        publish::cancel_job(tx, &admin, &project, &job.expect("job").id, None)
+    });
+    assert_eq!(
+        refused.unwrap_err(),
+        DocError::Conflict("job_not_cancellable")
+    );
+}
+
+#[test]
 fn rollback_publishes_a_new_revision_with_the_old_bytes() {
     let t = team();
     let (doc, first) = t.create(&t.editor_a, PATH, V1);

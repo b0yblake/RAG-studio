@@ -30,6 +30,7 @@ pub const DRAFT_PATH: &str = "/api/v1/projects/{project_id}/drafts/{draft_id}";
 pub const DOCUMENT_PUBLISH_PATH: &str =
     "/api/v1/projects/{project_id}/documents/{document_id}/publish";
 pub const JOB_PATH: &str = "/api/v1/projects/{project_id}/jobs/{job_id}";
+pub const JOB_CANCEL_PATH: &str = "/api/v1/projects/{project_id}/jobs/{job_id}/cancel";
 pub const DOCUMENT_WITHDRAW_PATH: &str =
     "/api/v1/projects/{project_id}/documents/{document_id}/withdraw";
 /// The exact bytes of one published revision, as cited by a search hit.
@@ -135,6 +136,7 @@ pub const REGISTERED_ROUTES: &[&str] = &[
     DRAFT_PATH,
     DOCUMENT_PUBLISH_PATH,
     JOB_PATH,
+    JOB_CANCEL_PATH,
     DOCUMENT_WITHDRAW_PATH,
     DOCUMENT_REVISION_SOURCE_PATH,
     DOCUMENT_REVISIONS_PATH,

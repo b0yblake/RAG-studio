@@ -751,6 +751,36 @@ pub(crate) async fn get_job(
     respond(&ctx, result)
 }
 
+/// `POST P/jobs/{job_id}/cancel`: the job as it is now, `cancelled`; 409
+/// when it already finished.
+pub(crate) async fn cancel_job(
+    State(state): State<AppState>,
+    ctx: Ctx,
+    Auth(session): Auth,
+    Path((project_id, job_id)): Path<(String, String)>,
+) -> Response {
+    let result = async {
+        let (actor, p) = (session.principal.clone(), project_id.clone());
+        let request_id = ctx.request_id.clone();
+        match write(&state, move |tx| {
+            publish::cancel_job(tx, &actor, &p, &job_id, Some(&request_id))
+        })
+        .await?
+        {
+            Ok(job) => Ok(Json(JobReply {
+                job: job.into(),
+                replayed: false,
+            })
+            .into_response()),
+            Err(error) => {
+                Err(denied(&state, &ctx, &session, "job.cancel", &project_id, error).await)
+            }
+        }
+    }
+    .await;
+    respond(&ctx, result)
+}
+
 /// Read denials are audited outside the read; writes audit their own.
 pub(crate) async fn denied(
     state: &AppState,

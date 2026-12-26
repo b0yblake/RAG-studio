@@ -587,3 +587,69 @@ pub fn get_job(
         _ => Ok(Err(rag_auth::AuthError::NotFound.into())),
     }
 }
+
+/// Cancels a job that has not finished, for the person who requested it or
+/// a project admin. The worker advances a job one transaction at a time, so
+/// it stops before its next step: what is being served does not change, and
+/// the draft of a publish can be edited and published again. Cancelling
+/// twice is the same as once.
+///
+/// A withdrawal is not cancelled: its document is gone from every read
+/// already, the job only tidies up after it.
+pub fn cancel_job(
+    tx: &Transaction<'_>,
+    actor: &Principal,
+    project_id: &str,
+    job_id: &str,
+    request_id: Option<&str>,
+) -> DocResult<JobView> {
+    let job = match get_job(tx, actor, project_id, job_id)? {
+        Ok(job) => job,
+        Err(error) => return Ok(Err(error)),
+    };
+    if job.state == "cancelled" {
+        return Ok(Ok(job));
+    }
+    if !PENDING.contains(&job.state.as_str()) {
+        return Ok(Err(DocError::Conflict("job_finished")));
+    }
+    if job.kind == "withdraw" {
+        return Ok(Err(DocError::Conflict("job_not_cancellable")));
+    }
+    tx.execute(
+        &format!(
+            "UPDATE jobs SET state = 'cancelled', error_code = 'cancelled_on_request',
+                             updated_at = {NOW}
+             WHERE id = ?1"
+        ),
+        [job_id],
+    )?;
+    if let Some(draft) = &job.draft_id {
+        tx.execute(
+            &format!(
+                "UPDATE drafts SET state = 'open', updated_at = {NOW}
+                 WHERE id = ?1 AND state = 'publishing'"
+            ),
+            [draft],
+        )?;
+    }
+    tx.execute(
+        &format!(
+            "UPDATE outbox SET delivered_at = {NOW} WHERE job_id = ?1 AND delivered_at IS NULL"
+        ),
+        [job_id],
+    )?;
+    audit::record(
+        tx,
+        &Event {
+            request_id,
+            actor: Some(actor),
+            action: "job.cancel",
+            project_id: Some(project_id),
+            object_id: Some(job.document_id.as_deref().unwrap_or(job_id)),
+            ..Event::default()
+        },
+        Outcome::Ok,
+    )?;
+    Ok(Ok(must_job(tx, job_id)?))
+}

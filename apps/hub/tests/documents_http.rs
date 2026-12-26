@@ -963,6 +963,60 @@ fn publishing_over_http_is_conditional_and_safe_to_retry() {
     assert_eq!(t.lab.count("SELECT count(*) FROM revisions"), 2);
 }
 
+/// L13-T02 over REST: whoever asked for a job, or a project admin, stops it
+/// while it is not finished; nobody else learns that it exists.
+#[test]
+fn a_waiting_job_is_cancelled_by_its_requester_and_what_is_served_stays() {
+    let t = team();
+    let (doc, draft_id, _) = create_ok(&t.editor_a, &t.p1, P1_TEXT);
+    let revision = publish(&t.editor_a, &t.p1, &doc, &draft_id);
+    let job: String = t
+        .lab
+        .store()
+        .read(|conn| Ok(conn.query_row("SELECT id FROM jobs", [], |r| r.get(0))?))
+        .expect("job");
+    let location = format!("/api/v1/projects/{}/jobs/{job}", t.p1);
+    let cancel = |who: &Browser<'_>| who.request("POST", &format!("{location}/cancel"), None);
+
+    let finished = cancel(&t.editor_a);
+    assert_eq!(
+        (finished.status, finished.code().as_str()),
+        (409, "job_finished")
+    );
+    // The worker has just gone idle and is not told about this change: the
+    // job waits until its next look, two seconds later.
+    t.lab
+        .store()
+        .write(|tx| {
+            tx.execute("UPDATE jobs SET state = 'queued'", [])?;
+            Ok(())
+        })
+        .expect("queued");
+    assert_not_found(&cancel(&t.editor_e), "other editor");
+    assert_not_found(&cancel(&t.reader_b), "reader");
+    assert_not_found(&cancel(&t.admin2), "admin of another project");
+    let cancelled = cancel(&t.editor_a);
+    assert_eq!(cancelled.status, 200, "{}", cancelled.body);
+    assert_eq!(cancelled.json()["job"]["state"], "cancelled");
+    let again = cancel(&t.admin1);
+    assert_eq!(
+        (again.status, &again.json()["job"]["state"]),
+        (200, &json!("cancelled"))
+    );
+    let seen = t.editor_a.request("GET", &location, None).json();
+    assert_eq!(seen["job"]["error_code"], "cancelled_on_request");
+    let head = t
+        .editor_a
+        .request("GET", &document(&t.p1, &doc), None)
+        .json();
+    assert_eq!(head["document"]["head"]["revision_id"], revision.as_str());
+    assert_eq!(
+        t.lab
+            .count("SELECT count(*) FROM audit WHERE action = 'job.cancel' AND result = 'ok'"),
+        1
+    );
+}
+
 /// L03-T03 over REST: the hit cites the published revision, line 4 of the
 /// CRLF file, with a Hub URL that opens those exact bytes; other projects,
 /// outsiders and drafts give nothing; a superseded revision is history.

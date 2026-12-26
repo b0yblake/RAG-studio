@@ -6,6 +6,9 @@
 //!                                                   └──▶ conflict | cancelled
 //! ```
 //!
+//! A pending job may also be cancelled between two steps
+//! ([`crate::publish::cancel_job`]); the next step then finds no such job.
+//!
 //! A `sync` job ([`crate::sync`]) takes the same path for the whole
 //! project: it may stay in `indexing` for several steps, and ends in
 //! `published` with the active snapshot unchanged when nothing had to be
