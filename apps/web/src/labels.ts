@@ -1,5 +1,7 @@
 // Wording shared by the pages.
 
+export { CHANNEL_LABELS, when } from '@rag-studio/ui';
+
 import type { ProjectRole } from './session.ts';
 
 export const ROLE_LABELS: Readonly<Record<ProjectRole, string>> = {
@@ -7,8 +9,3 @@ export const ROLE_LABELS: Readonly<Record<ProjectRole, string>> = {
   editor: 'Biên tập',
   reader: 'Đọc',
 };
-
-/** The Hub's UTC time, to the minute. */
-export function when(iso: string | null): string {
-  return iso === null ? '—' : `${iso.replace('T', ' ').slice(0, 16)} UTC`;
-}

@@ -1,0 +1,10 @@
+{
+  "name": "@rag-studio/ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "What the Web app and the desktop app show the same way. Source only: each app compiles it with its own React.",
+  "peerDependencies": {
+    "react": "19.3.1"
+  }
+}

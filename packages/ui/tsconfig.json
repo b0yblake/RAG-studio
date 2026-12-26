@@ -1,0 +1,13 @@
+{
+  // For the editor and ESLint. Each app type-checks these files itself; the
+  // React types come from the Web app's packages.
+  "extends": "../../apps/web/tsconfig.json",
+  "compilerOptions": {
+    "types": [],
+    "paths": {
+      "react": ["../../apps/web/node_modules/@types/react"],
+      "react/*": ["../../apps/web/node_modules/@types/react/*"]
+    }
+  },
+  "include": ["src"]
+}

@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "lint": "eslint --max-warnings 0 .",
+    "lint": "eslint --max-warnings 0 . && cd ../.. && node apps/web/node_modules/eslint/bin/eslint.js --config apps/web/eslint.config.js --max-warnings 0 packages/ui/src",
     "test": "vitest run"
   },
   "dependencies": {

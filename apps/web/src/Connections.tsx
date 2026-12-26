@@ -25,17 +25,11 @@ import type {
   IssuedPairing,
   Pairing,
 } from './connectionsApi.ts';
-import { ROLE_LABELS, when } from './labels.ts';
+import { CHANNEL_LABELS, ROLE_LABELS, when } from './labels.ts';
 import type { ProjectSummary } from './session.ts';
 
 /** How often an open pairing is checked while the page waits. */
 export const PAIRING_POLL_MS = 2000;
-
-export const CHANNEL_LABELS: Readonly<Record<string, string>> = {
-  internal: 'Nội bộ (AI chạy trên máy trong LAN)',
-  claude_cloud: 'Claude cloud',
-  chatgpt: 'ChatGPT',
-};
 
 const STATUS_LABELS: Readonly<Record<string, string>> = {
   pending: 'Chờ thiết bị nhận',
