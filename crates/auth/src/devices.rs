@@ -255,7 +255,7 @@ pub struct PairingView {
     pub binding_id: Option<String>,
 }
 
-fn after(conn: &Connection, now: &str, seconds: i64) -> rusqlite::Result<String> {
+pub(crate) fn after(conn: &Connection, now: &str, seconds: i64) -> rusqlite::Result<String> {
     conn.query_row(
         "SELECT strftime('%Y-%m-%dT%H:%M:%SZ', ?1, ?2)",
         params![now, format!("{seconds:+} seconds")],
@@ -578,7 +578,10 @@ pub fn claim(
     }))
 }
 
-fn owner_principal(conn: &Connection, user_id: &str) -> rusqlite::Result<Option<Principal>> {
+pub(crate) fn owner_principal(
+    conn: &Connection,
+    user_id: &str,
+) -> rusqlite::Result<Option<Principal>> {
     conn.query_row(
         "SELECT id, login, display_name FROM users WHERE id = ?1 AND status = 'active'",
         [user_id],
@@ -612,6 +615,8 @@ pub struct BindingView {
     pub expires_at: Option<String>,
     pub last_used_at: Option<String>,
     pub revoked_at: Option<String>,
+    /// An AI client that signs in with OAuth, not a paired device.
+    pub oauth: bool,
 }
 
 /// The person confirms, on the Web, the device that claimed the code. The
@@ -1064,7 +1069,7 @@ pub fn refresh(
     Ok(Ok(credentials))
 }
 
-fn revoke_tokens_and_binding(
+pub(crate) fn revoke_tokens_and_binding(
     tx: &Transaction<'_>,
     binding_id: &str,
     reason: &str,
@@ -1089,9 +1094,10 @@ fn revoke_tokens_and_binding(
 
 // ------------------------------------------------------ authentication ----
 
-/// A device request that presented a valid access token. Built only by
-/// [`authenticate`]; the project and channel come from the binding, never
-/// from the request.
+/// A request that presented a valid access token: a paired device's, or one
+/// of the identity provider for an allowed AI client. Built only by
+/// [`authenticate`] and [`crate::oauth::authenticate`]; the project and
+/// channel come from the binding, never from the request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeviceSession {
     pub binding_id: String,
@@ -1142,19 +1148,28 @@ pub fn authenticate(
     let Some(principal) = owner_principal(conn, &binding.user_id)? else {
         return Ok(Err("credential_revoked"));
     };
-    let last_used: Option<String> = conn.query_row(
-        "SELECT last_used_at FROM bindings WHERE id = ?1",
-        [&binding.id],
-        |row| row.get(0),
-    )?;
-    let stale_before = after(conn, now, -TOUCH_SECS)?;
+    let needs_touch = needs_touch(conn, &binding.id, now)?;
     Ok(Ok(DeviceSession {
         binding_id: binding.id,
         project_id: binding.project_id,
         channel: binding.channel,
         principal,
-        needs_touch: last_used.is_none_or(|at| at < stale_before),
+        needs_touch,
     }))
+}
+
+pub(crate) fn needs_touch(
+    conn: &Connection,
+    binding_id: &str,
+    now: &str,
+) -> rusqlite::Result<bool> {
+    let last_used: Option<String> = conn.query_row(
+        "SELECT last_used_at FROM bindings WHERE id = ?1",
+        [binding_id],
+        |row| row.get(0),
+    )?;
+    let stale_before = after(conn, now, -TOUCH_SECS)?;
+    Ok(last_used.is_none_or(|at| at < stale_before))
 }
 
 /// Whether a binding authenticated earlier in this request may still read:
@@ -1173,7 +1188,7 @@ pub fn touch(tx: &Transaction<'_>, binding_id: &str, now: &str) -> rusqlite::Res
 
 // ----------------------------------------------------------- bindings ----
 
-fn load_binding_view(
+pub(crate) fn load_binding_view(
     conn: &Connection,
     binding_id: &str,
     viewer: &Principal,
@@ -1182,7 +1197,8 @@ fn load_binding_view(
     let view = conn
         .query_row(
             "SELECT b.id, b.user_id, b.project_id, p.name, b.channel, b.device_label, b.device_name,
-                    b.status, b.created_at, b.expires_at, b.last_used_at, b.revoked_at
+                    b.status, b.created_at, b.expires_at, b.last_used_at, b.revoked_at,
+                    b.oauth_client IS NOT NULL
              FROM bindings b LEFT JOIN projects p ON p.id = b.project_id
              WHERE b.id = ?1",
             [binding_id],
@@ -1200,6 +1216,7 @@ fn load_binding_view(
                     expires_at: row.get(9)?,
                     last_used_at: row.get(10)?,
                     revoked_at: row.get(11)?,
+                    oauth: row.get(12)?,
                 })
             },
         )

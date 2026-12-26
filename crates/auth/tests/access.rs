@@ -932,3 +932,89 @@ fn a_disabled_account_is_refused_even_if_a_session_was_not_revoked() {
     assert_eq!(open, 1, "the session row is still open");
     assert!(lab.session(&session.token.plain).is_none());
 }
+
+// ------------------------------------------- AI clients over OAuth (L09) ----
+
+/// A permission ends after its 30 days, and does not follow a client the
+/// operator moves to another channel.
+#[test]
+fn a_client_permission_ends_and_stays_on_its_channel() {
+    use rag_auth::devices;
+    use rag_auth::oauth::{self, Bearer, Client};
+
+    const ISSUER: &str = "https://idp.lab.test";
+    let Fixture {
+        lab,
+        op,
+        admin,
+        reader,
+        project,
+        ..
+    } = fixture();
+    let client = |channel: &'static str| Client {
+        id: "app".into(),
+        channel,
+        label: "App",
+    };
+    let (who, id) = (admin.clone(), project.clone());
+    lab.write(move |tx| {
+        let open = ["chatgpt".to_owned(), "claude_cloud".to_owned()];
+        devices::set_project_channels(tx, &who, &id, &open, None)
+    })
+    .expect("channels");
+    let (who, user) = (op.clone(), reader.user_id.clone());
+    lab.write(move |tx| oauth::set_identity(tx, &who, &user, ISSUER, Some("sub-1"), NOW, None))
+        .expect("link");
+    let allow = |channel: &'static str, now: &'static str| {
+        let (who, id, client) = (reader.clone(), project.clone(), client(channel));
+        lab.write(move |tx| oauth::allow(tx, &who, &id, &client, ISSUER, now, None))
+            .expect("allow")
+            .id
+    };
+    let read = |channel: &'static str, now: &str| {
+        let client = client(channel);
+        let bearer = Bearer {
+            issuer: ISSUER,
+            subject: "sub-1",
+            client: &client,
+        };
+        lab.read(|conn| oauth::authenticate(conn, &bearer, &project, now))
+            .map(|session| (session.binding_id, session.channel))
+    };
+
+    // NOW is 2026-12-18: thirty days end on 2027-01-17.
+    let first = allow("chatgpt", NOW);
+    assert_eq!(
+        read("chatgpt", "2027-01-16T23:59:59Z"),
+        Ok((first.clone(), "chatgpt".into()))
+    );
+    assert_eq!(
+        read("chatgpt", "2027-01-17T00:00:00Z"),
+        Err("client_not_allowed")
+    );
+    // Allowed again in time: the same permission, thirty days more.
+    assert_eq!(allow("chatgpt", "2027-01-10T00:00:00Z"), first);
+    assert!(read("chatgpt", "2027-02-08T00:00:00Z").is_ok());
+
+    // The same client on another channel would send the text elsewhere: the
+    // person has to allow that, and the old permission ends.
+    assert_eq!(
+        read("claude_cloud", "2027-01-11T00:00:00Z"),
+        Err("client_not_allowed")
+    );
+    let second = allow("claude_cloud", "2027-01-11T00:00:00Z");
+    assert_ne!(second, first);
+    assert_eq!(
+        read("chatgpt", "2027-01-11T00:00:00Z"),
+        Err("client_not_allowed")
+    );
+    // Another issuer's person of the same name is someone else.
+    let client = client("claude_cloud");
+    let bearer = Bearer {
+        issuer: "https://idp.other.test",
+        subject: "sub-1",
+        client: &client,
+    };
+    let other = lab.read(|conn| oauth::authenticate(conn, &bearer, &project, NOW));
+    assert_eq!(other.err(), Some("identity_not_linked"));
+}

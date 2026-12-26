@@ -10,6 +10,7 @@
 pub mod accounts;
 pub mod audit;
 pub mod devices;
+pub mod oauth;
 pub mod password;
 pub mod policy;
 pub mod projects;
