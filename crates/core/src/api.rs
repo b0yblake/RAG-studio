@@ -35,6 +35,16 @@ pub const DOCUMENT_WITHDRAW_PATH: &str =
 /// The exact bytes of one published revision, as cited by a search hit.
 pub const DOCUMENT_REVISION_SOURCE_PATH: &str =
     "/api/v1/projects/{project_id}/documents/{document_id}/revisions/{revision_id}/source";
+/// The published revisions of a document, for people who may write it (L12).
+pub const DOCUMENT_REVISIONS_PATH: &str =
+    "/api/v1/projects/{project_id}/documents/{document_id}/revisions";
+/// Who answers for a document, when it is in effect and what it replaces:
+/// read, and proposed by a writer (L12, K03).
+pub const DOCUMENT_PROFILE_PATH: &str =
+    "/api/v1/projects/{project_id}/documents/{document_id}/profile";
+/// Approval, refusal or withdrawal of a proposed profile.
+pub const DOCUMENT_PROFILE_DECISION_PATH: &str =
+    "/api/v1/projects/{project_id}/documents/{document_id}/profile/decision";
 /// Keyword search over what the caller may read now (L03-T03, PLAN 4.2).
 pub const SEARCH_PATH: &str = "/api/v1/projects/{project_id}/search";
 /// Index status over what the caller may read now (L03-T05, PLAN 4.2).
@@ -127,6 +137,9 @@ pub const REGISTERED_ROUTES: &[&str] = &[
     JOB_PATH,
     DOCUMENT_WITHDRAW_PATH,
     DOCUMENT_REVISION_SOURCE_PATH,
+    DOCUMENT_REVISIONS_PATH,
+    DOCUMENT_PROFILE_PATH,
+    DOCUMENT_PROFILE_DECISION_PATH,
     SEARCH_PATH,
     STATUS_PATH,
     CHUNK_PATH,

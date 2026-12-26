@@ -122,6 +122,7 @@ fn upload_routes() -> Router<AppState> {
 /// Document routes accept larger bodies than the 64 KiB default.
 fn document_routes() -> Router<AppState> {
     use crate::docs_routes as docs;
+    use crate::knowledge_routes as know;
     Router::new()
         .route(
             api::DOCUMENTS_PATH,
@@ -132,6 +133,15 @@ fn document_routes() -> Router<AppState> {
         .route(
             api::DOCUMENT_REVISION_SOURCE_PATH,
             get(docs::get_revision_source),
+        )
+        .route(api::DOCUMENT_REVISIONS_PATH, get(know::list_revisions))
+        .route(
+            api::DOCUMENT_PROFILE_PATH,
+            get(know::get_profile).put(know::propose_profile),
+        )
+        .route(
+            api::DOCUMENT_PROFILE_DECISION_PATH,
+            post(know::decide_profile),
         )
         .route(api::DOCUMENT_DRAFTS_PATH, post(docs::create_draft))
         .route(api::DRAFT_PATH, get(docs::get_draft).put(docs::save_draft))

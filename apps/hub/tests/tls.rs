@@ -568,7 +568,11 @@ fn only_approved_endpoints_are_exposed() {
         // Documents are routes since L03; their storage internals are not.
         "/api/v1/projects/x/blobs",
         "/api/v1/projects/x/chunks",
-        "/api/v1/projects/x/documents/y/revisions",
+        // The list of revisions is a route since L12; one revision has only
+        // its text, and going back has no shortcut past a draft.
+        "/api/v1/projects/x/documents/y/revisions/z",
+        "/api/v1/projects/x/documents/y/rollback",
+        "/api/v1/projects/x/rules",
     ] {
         let reply = send(addr, Some(&tls), &host, "GET", path, &[], None).expect("https");
         assert_eq!(reply.status, 404, "{path}: {}", reply.body);

@@ -6,12 +6,16 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Json, Response};
 use rag_core::api;
+use rag_documents::profiles::{self, Kind};
 use rag_documents::publish::{self, JobView, PublishRequest};
 use rag_documents::service::{self, DocumentView, DraftView, NewDocument, Origin};
-use rag_documents::{DocError, IfMatch};
+use rag_documents::{DocError, IfMatch, history};
 use serde::{Deserialize, Serialize};
 
-use crate::routes::{ApiJson, Auth, Fail, denial_reason, read, record_denial, respond, write};
+use crate::knowledge_routes::{RowProfile, row_knowledge};
+use crate::routes::{
+    ApiJson, Auth, Fail, clock, denial_reason, read, record_denial, respond, write,
+};
 use crate::server::{AppState, Ctx};
 use crate::upload_routes::GitBody;
 
@@ -30,12 +34,15 @@ struct HeadBody {
     published_at: Option<String>,
     #[serde(flatten)]
     origin: OriginBody,
+    /// The earlier revision whose text this one brought back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restored_from: Option<String>,
 }
 
 /// Where a text came from: `web`, `sync` (a folder, L11) or `rollback`,
 /// and the commit it was sent from.
 #[derive(Debug, Serialize)]
-struct OriginBody {
+pub(crate) struct OriginBody {
     source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     git: Option<GitBody>,
@@ -57,6 +64,7 @@ struct DocumentBody {
     path: String,
     media_type: &'static str,
     restricted: bool,
+    kind: Option<String>,
     state: String,
     etag: String,
     head: Option<HeadBody>,
@@ -72,6 +80,7 @@ impl From<DocumentView> for DocumentBody {
             path: view.path,
             media_type: view.media_type.as_str(),
             restricted: view.restricted,
+            kind: view.kind,
             state: view.state,
             etag: view.etag,
             head: view.head.map(|head| HeadBody {
@@ -81,6 +90,7 @@ impl From<DocumentView> for DocumentBody {
                 size: head.size,
                 published_at: head.published_at,
                 origin: head.origin.into(),
+                restored_from: head.restored_from,
             }),
             created_at: view.created_at,
             updated_at: view.updated_at,
@@ -102,6 +112,9 @@ struct DraftBody {
     updated_at: String,
     #[serde(flatten)]
     origin: OriginBody,
+    /// The earlier revision whose text this is, unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restored_from: Option<String>,
 }
 
 impl From<DraftView> for DraftBody {
@@ -118,6 +131,7 @@ impl From<DraftView> for DraftBody {
             created_at: view.created_at,
             updated_at: view.updated_at,
             origin: view.origin.into(),
+            restored_from: view.restored_from,
         }
     }
 }
@@ -153,6 +167,10 @@ pub(crate) struct NewDocumentBody {
     sha256: Option<String>,
     #[serde(default)]
     restricted: bool,
+    /// The template it was started from: such a document needs an approved
+    /// profile before it is published (L12).
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +179,12 @@ pub(crate) struct NewDraftBody {
     content: Option<String>,
     #[serde(default)]
     sha256: Option<String>,
+    /// Take the text of this earlier revision instead of `content` (L12).
+    #[serde(default)]
+    from_revision_id: Option<String>,
+    /// ETag of the caller's unfinished draft, which this one replaces.
+    #[serde(default)]
+    discard_draft: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -170,14 +194,14 @@ pub(crate) struct SaveDraftBody {
     sha256: Option<String>,
 }
 
-fn with_etag(mut response: Response, etag: &str) -> Response {
+pub(crate) fn with_etag(mut response: Response, etag: &str) -> Response {
     if let Ok(value) = HeaderValue::from_str(&format!("\"{etag}\"")) {
         response.headers_mut().insert(header::ETAG, value);
     }
     response
 }
 
-fn if_match(headers: &HeaderMap) -> IfMatch {
+pub(crate) fn if_match(headers: &HeaderMap) -> IfMatch {
     // A header that is not visible ASCII cannot name one of our tags.
     match headers.get(header::IF_MATCH).map(HeaderValue::to_str) {
         None => IfMatch::Missing,
@@ -197,8 +221,13 @@ pub(crate) async fn create_document(
 ) -> Response {
     let result = async {
         let (actor, request_id) = (session.principal.clone(), ctx.request_id.clone());
-        let (document, draft) = write(&state, move |tx| {
-            service::create_document(
+        let kind = match body.kind.as_deref().map(Kind::parse) {
+            None => None,
+            Some(Some(kind)) => Some(kind),
+            Some(None) => return Err(DocError::Invalid("invalid_kind").into()),
+        };
+        let (mut document, draft) = write(&state, move |tx| {
+            let made = service::create_document(
                 tx,
                 &actor,
                 &project_id,
@@ -210,9 +239,14 @@ pub(crate) async fn create_document(
                     restricted: body.restricted,
                 },
                 Some(&request_id),
-            )
+            )?;
+            if let (Ok((document, _)), Some(kind)) = (&made, kind) {
+                profiles::declare_kind(tx, &document.id, kind)?;
+            }
+            Ok(made)
         })
         .await??;
+        document.kind = kind.map(|kind| kind.as_str().to_owned());
         let etag = draft.etag.clone();
         let reply = CreatedReply {
             document: document.into(),
@@ -274,6 +308,11 @@ struct ListedBody {
     head_author_name: Option<String>,
     can_write: bool,
     can_withdraw: bool,
+    /// What its profile says and how it stands now; `null` without one.
+    profile: Option<RowProfile>,
+    /// Cloud channels it is shared with; only told to project admins.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    channels: Option<Vec<String>>,
     /// The caller's own unfinished draft, if any.
     my_draft: Option<MyDraftBody>,
 }
@@ -300,12 +339,19 @@ pub(crate) async fn list_documents(
 ) -> Response {
     let result = async {
         let (actor, p) = (session.principal.clone(), project_id.clone());
-        let library = match read(&state, move |conn| {
-            service::list_documents(conn, &actor, &p)
+        let fixed = state.test_clock();
+        let (library, mut known) = match read(&state, move |conn| {
+            let library = match service::list_documents(conn, &actor, &p)? {
+                Ok(library) => library,
+                Err(error) => return Ok(Err(error)),
+            };
+            let now = clock(conn, fixed)?;
+            let known = row_knowledge(conn, &actor, &p, &now, &library)?;
+            Ok(Ok((library, known)))
         })
         .await?
         {
-            Ok(library) => library,
+            Ok(found) => found,
             Err(error) => {
                 return Err(
                     denied(&state, &ctx, &session, "document.list", &project_id, error).await,
@@ -320,6 +366,8 @@ pub(crate) async fn list_documents(
                 .documents
                 .into_iter()
                 .map(|row| ListedBody {
+                    profile: known.profiles.remove(&row.view.id),
+                    channels: known.channels.remove(&row.view.id),
                     document: row.view.into(),
                     head_author_name: row.head_author_name,
                     can_write: row.can_write,
@@ -449,7 +497,21 @@ pub(crate) async fn create_draft(
 ) -> Response {
     let result = async {
         let (actor, request_id) = (session.principal.clone(), ctx.request_id.clone());
+        if body.from_revision_id.is_some() && (body.content.is_some() || body.sha256.is_some()) {
+            return Err(DocError::Invalid("content_or_revision").into());
+        }
         let draft = write(&state, move |tx| {
+            if let Some(revision_id) = &body.from_revision_id {
+                return history::restore_draft(
+                    tx,
+                    &actor,
+                    &project_id,
+                    &document_id,
+                    revision_id,
+                    body.discard_draft.as_deref(),
+                    Some(&request_id),
+                );
+            }
             service::create_draft(
                 tx,
                 &actor,

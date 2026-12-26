@@ -12,6 +12,7 @@ mod docs_routes;
 pub mod embed_jobs;
 mod index_routes;
 pub mod jobs;
+mod knowledge_routes;
 pub mod limiter;
 pub mod logging;
 pub mod mcp_routes;

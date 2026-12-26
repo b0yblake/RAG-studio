@@ -1509,6 +1509,29 @@ pub struct DocumentChannels {
     pub allowed_channels: Vec<String>,
 }
 
+/// The cloud channels each document of a project is shared with. Documents
+/// that are `internal_only` have an empty list. For project admins: the
+/// caller decides that first.
+pub fn shared_documents(
+    conn: &Connection,
+    project_id: &str,
+) -> rusqlite::Result<std::collections::HashMap<String, Vec<String>>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT d.id, c.value FROM documents d
+         LEFT JOIN json_each(d.allowed_channels) c ON d.classification = 'cloud_allowed'
+         WHERE d.project_id = ?1 ORDER BY d.id, c.value",
+    )?;
+    let rows = stmt.query_map([project_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+    })?;
+    let mut out = std::collections::HashMap::<String, Vec<String>>::new();
+    for row in rows {
+        let (id, channel) = row?;
+        out.entry(id).or_default().extend(channel);
+    }
+    Ok(out)
+}
+
 /// Shares a document with cloud channels the project has opened, or makes
 /// it `internal_only` again with an empty list (project admins). The text
 /// and its ETag do not change; the next request of a cloud channel sees
