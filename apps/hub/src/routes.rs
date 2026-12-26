@@ -56,6 +56,10 @@ pub(crate) fn api_routes(state: AppState) -> Router<AppState> {
             get(crate::index_routes::list_runs).post(crate::index_routes::sync),
         )
         .route(api::INDEX_RUN_PATH, get(crate::index_routes::get_run))
+        .route(
+            api::MEASUREMENTS_PATH,
+            get(crate::measure_routes::measurements),
+        )
         .route(api::ADMIN_MODELS_PATH, get(crate::models::list_models))
         .route(
             api::ADMIN_MODEL_PUBLISH_PATH,
@@ -164,6 +168,11 @@ pub(crate) enum Fail {
     /// What was asked cannot run now (e.g. `hybrid_unavailable`): 503 with
     /// that code.
     Unavailable(&'static str),
+    /// Too many searches wait already: 503, try again in a second.
+    Busy,
+    /// The search was stopped at its time limit: 504. Not a 503, which
+    /// clients send again by themselves.
+    TookTooLong,
 }
 
 impl From<AuthError> for Fail {
@@ -194,6 +203,28 @@ impl From<DocError> for Fail {
 }
 
 impl Fail {
+    /// The code of the reply, for counting (L13-T01).
+    pub(crate) fn code(&self) -> &'static str {
+        match self {
+            Self::Auth(error) => match error {
+                AuthError::Unauthenticated => error_code::UNAUTHENTICATED,
+                AuthError::NotFound => error_code::NOT_FOUND,
+                AuthError::InvalidCredentials => error_code::INVALID_CREDENTIALS,
+                AuthError::RateLimited { .. } => error_code::RATE_LIMITED,
+                AuthError::Internal(_) => error_code::INTERNAL,
+                AuthError::Forbidden(code)
+                | AuthError::Invalid(code)
+                | AuthError::Conflict(code)
+                | AuthError::CredentialRejected(code) => code,
+            },
+            Self::Doc(_) => "document",
+            Self::Store(_) | Self::NotReady => error_code::UNAVAILABLE,
+            Self::Unavailable(code) => code,
+            Self::Busy => error_code::SEARCH_BUSY,
+            Self::TookTooLong => error_code::SEARCH_TIMEOUT,
+        }
+    }
+
     pub(crate) fn respond(self, ctx: &Ctx) -> Response {
         match self {
             Self::Doc(error) => doc_error(ctx, error),
@@ -259,6 +290,22 @@ impl Fail {
                 StatusCode::SERVICE_UNAVAILABLE,
                 code,
                 "this search mode is not available now; use mode auto",
+            ),
+            Self::Busy => {
+                let mut response = ctx.error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    error_code::SEARCH_BUSY,
+                    "too many searches are waiting; nothing was searched",
+                );
+                response
+                    .headers_mut()
+                    .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+                response
+            }
+            Self::TookTooLong => ctx.error(
+                StatusCode::GATEWAY_TIMEOUT,
+                error_code::SEARCH_TIMEOUT,
+                "the search took too long and was stopped",
             ),
         }
     }

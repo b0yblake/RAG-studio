@@ -219,7 +219,12 @@ fn next_step(code: &str) -> &'static str {
         "not_found" => {
             "This chunk or project is not available to this connection (unknown id, another project, or access withdrawn). Search again; do not guess its content."
         }
-        "rate_limited" => "Too many calls: wait a moment, then retry. Nothing was searched.",
+        "rate_limited" | "search_busy" => {
+            "Too many calls: wait a moment, then retry. Nothing was searched."
+        }
+        "search_timeout" => {
+            "The search was stopped because it took too long: this is not evidence that the knowledge base lacks an answer. Ask again with fewer words, or with mode keyword."
+        }
         "hybrid_unavailable" => {
             "Hybrid search is not ready on the Hub (model not loaded or vectors still being built): call search_knowledge again with mode auto, which searches by keywords and says so."
         }
@@ -744,6 +749,8 @@ mod tests {
             (Origin::PairAgain, None, "credential_missing"),
             (Origin::Refused, Some("stale_snapshot"), "stale_snapshot"),
             (Origin::Refused, Some("rate_limited"), "rate_limited"),
+            (Origin::Network, Some("search_busy"), "search_busy"),
+            (Origin::Network, Some("search_timeout"), "search_timeout"),
             (Origin::Refused, None, "hub_refused"),
             (Origin::Local, None, "bridge_error"),
         ] {

@@ -20,6 +20,7 @@ use rag_auth::policy::{self, Action, Decision};
 use serde::Serialize;
 
 use crate::device_routes::Reader;
+use crate::measure::{Trace, server_timing};
 use crate::routes::{Fail, read, respond};
 use crate::server::{AppState, Ctx};
 
@@ -116,21 +117,26 @@ pub(crate) fn admit(state: &AppState, reader: &Reader, project_id: &str) -> Resu
 
 /// Builds the reply of a read and counts it: its bytes against the
 /// identity's budget, whatever the outcome, and into the project's totals
-/// unless the reader has no access (those are audited, not counted).
+/// and measurements unless the reader has no access (those are audited, not
+/// counted).
 pub(crate) async fn finish(
     state: &AppState,
     ctx: &Ctx,
     reader: &Reader,
     project_id: &str,
     tool: &'static str,
-    query_embeddings: u64,
+    trace: Trace,
     result: Result<Response, Fail>,
 ) -> Response {
-    let response = respond(ctx, result);
+    let failure = result.as_ref().err().map(Fail::code);
+    let mut response = respond(ctx, result);
+    let total = trace.total();
+    server_timing(&mut response, total);
     let bytes = response.body().size_hint().exact().unwrap_or_default();
     let reading = reader.reading(project_id);
     state.byte_limiter().spend(reading.clone(), bytes);
     let ok = response.status() == StatusCode::OK;
+    let query_embeddings = trace.query_embeddings;
     if ok || may_read(state, reader, project_id).await {
         state.usage().add(
             &reading,
@@ -142,6 +148,11 @@ pub(crate) async fn finish(
                 query_embeddings,
             },
         );
+        let read = (project_id, reading.channel, tool);
+        match failure {
+            None => state.measures().answered(ctx, read, trace, total, bytes),
+            Some(code) => state.measures().failed(ctx, read, code, total),
+        }
     }
     response
 }

@@ -25,6 +25,7 @@ use embed::{Fake, fake_preview};
 use mcp_lab::{
     CHATGPT, CLAUDE, Lab, SUB_B, Setup, allowed, list_tools, ok, result_json, team, tool_call,
 };
+use rag_hub::turns::{RUNNING_EACH, SearchLimits};
 use rag_models::registry;
 use rmcp::model::ProtocolVersion;
 use rmcp::service::ClientLifecycleMode;
@@ -447,15 +448,37 @@ fn running_requests_are_limited_and_end_with_their_connection() {
     allowed(&t.reader_b, &t.p1, CHATGPT);
     let token = lab.idp.token(&lab.mcp_url(&t.p1), SUB_B, CHATGPT);
 
-    // Every search waits inside the model.
-    let mut open = Vec::new();
+    // As many searches as one person may run wait inside the model, the
+    // others for their turn: longer than this test takes.
+    lab.state().set_search_limits(SearchLimits {
+        wait: Duration::from_secs(60),
+        work: Duration::from_secs(60),
+    });
+    let open = |searches: usize| {
+        let started = Instant::now();
+        while lab.state().open_searches() != searches {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{} searches open, not {searches}",
+                lab.state().open_searches()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let (mut running, mut waiting) = (Vec::new(), Vec::new());
     for i in 0..rag_hub::mcp_routes::IN_FLIGHT {
-        let (entered, release) = fake.hold();
-        let request = begin(&lab, &t.p1, &token, &format!("ALPHA731 {i}"));
-        entered
-            .recv_timeout(Duration::from_secs(10))
-            .expect("the model is asked");
-        open.push((request, release));
+        let ask = || begin(&lab, &t.p1, &token, &format!("ALPHA731 {i}"));
+        if i < RUNNING_EACH {
+            let (entered, release) = fake.hold();
+            let request = ask();
+            entered
+                .recv_timeout(Duration::from_secs(10))
+                .expect("the model is asked");
+            running.push((request, release));
+        } else {
+            waiting.push(ask());
+        }
+        open(i + 1);
     }
     let list = || lab.post(&t.p1, Some(&token), &[], &list_tools());
     let refused = list();
@@ -471,10 +494,8 @@ fn running_requests_are_limited_and_end_with_their_connection() {
     let reply = lab.post(&t.p1, Some(&other), &[], &list_tools());
     assert_eq!(reply.status, 200, "{}", reply.body);
 
-    // The client gives one up: that request ends, though the model has not
-    // answered it, and its place is free.
-    let (request, held) = open.pop().expect("open");
-    drop(request);
+    // The client gives one up that still waits: its place is free.
+    drop(waiting.pop().expect("waiting"));
     let started = Instant::now();
     while list().status != 200 {
         assert!(
@@ -483,7 +504,13 @@ fn running_requests_are_limited_and_end_with_their_connection() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
-    drop((open, held));
+    open(rag_hub::mcp_routes::IN_FLIGHT - 1);
+    // And one that runs: it ends, though the model has not answered it, and
+    // the others get its turn one after the other.
+    let (request, held) = running.remove(0);
+    drop(request);
+    open(1);
+    drop((running, waiting, held));
 }
 
 /// Sends a search and leaves the connection open without reading.

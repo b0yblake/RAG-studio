@@ -16,6 +16,8 @@ mod knowledge_routes;
 pub mod limiter;
 pub mod logging;
 pub mod mcp_routes;
+pub mod measure;
+mod measure_routes;
 pub mod models;
 pub mod rerank;
 pub mod rerankers;
@@ -26,7 +28,9 @@ pub mod server;
 #[cfg(windows)]
 pub mod service;
 pub mod site;
+mod stop;
 pub mod tls;
+pub mod turns;
 mod upload_routes;
 pub mod usage;
 

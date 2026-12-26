@@ -112,6 +112,11 @@ pub struct IndexOverview {
     pub runs: Vec<runs::RunView>,
 }
 
+/// Whether the actor manages the project's index, as every read here asks.
+pub fn may_manage(conn: &Connection, actor: &Principal, project_id: &str) -> DocResult<()> {
+    Ok(allow_read(conn, actor, project_id, Action::ManageIndex)?.map(|_| ()))
+}
+
 pub fn overview(
     conn: &Connection,
     actor: &Principal,

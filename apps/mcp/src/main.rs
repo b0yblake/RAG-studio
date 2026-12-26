@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use rag_bridge::hub::{self, Failure, Session};
 use rag_bridge::store::{self, BindingRecord, Home, valid_binding_id};
-use rag_mcp_tools::server::{DEADLINE, Hub, Target, ToolServer};
+use rag_mcp_tools::server::{DEADLINE, Hub, Target, ToolServer, Trip};
 use rag_mcp_tools::{self as tools, Origin, Request, ToolError};
 use rmcp::service::RequestContext;
 use rmcp::{RoleServer, ServiceExt};
@@ -139,21 +139,31 @@ impl Hub for BoundHub {
         Ok((target, record))
     }
 
-    async fn read(&self, record: BindingRecord, request: Request) -> Result<Value, ToolError> {
+    async fn read(
+        &self,
+        record: BindingRecord,
+        request: Request,
+    ) -> (Result<Value, ToolError>, Option<Trip>) {
         let home_dir = self.home_dir.clone();
-        let job = tokio::task::spawn_blocking(move || -> Result<Value, Failure> {
+        let job = tokio::task::spawn_blocking(move || {
             let home = Home::at(home_dir);
-            let mut session = Session::open(&home, record)?;
-            session.read(request.method, &request.path, request.body.as_deref())
+            let mut session = match Session::open(&home, record) {
+                Ok(session) => session,
+                Err(failure) => return (Err(failure), None),
+            };
+            let reply = session.read(request.method, &request.path, request.body.as_deref());
+            (reply, session.trip().cloned())
         });
-        match job.await {
-            Ok(Ok(reply)) => Ok(reply),
-            Ok(Err(failure)) => Err(from_failure(&failure)),
-            Err(_) => Err(ToolError::new(
-                "bridge_error",
-                "the read stopped unexpectedly",
-            )),
-        }
+        let Ok((reply, trip)) = job.await else {
+            let message = "the read stopped unexpectedly";
+            return (Err(ToolError::new("bridge_error", message)), None);
+        };
+        let trip = trip.map(|trip| Trip {
+            trace: trip.trace,
+            hub: trip.hub,
+            network: Some(trip.took.saturating_sub(trip.hub)),
+        });
+        (reply.map_err(|failure| from_failure(&failure)), trip)
     }
 
     fn log(&self, line: &str) {

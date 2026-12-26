@@ -58,6 +58,8 @@ pub const CHUNK_PATH: &str =
 /// L08-T01, PLAN 4.2). A run of a job has the job's id.
 pub const INDEX_RUNS_PATH: &str = "/api/v1/projects/{project_id}/index-runs";
 pub const INDEX_RUN_PATH: &str = "/api/v1/projects/{project_id}/index-runs/{job_id}";
+/// Where the time of the project's reads went (project admins only, L13).
+pub const MEASUREMENTS_PATH: &str = "/api/v1/projects/{project_id}/measurements";
 
 // Device pairing and read-only AI credentials (L05, ADR 0007).
 /// A signed-in person asks for a one-time pairing code.
@@ -147,6 +149,7 @@ pub const REGISTERED_ROUTES: &[&str] = &[
     CHUNK_PATH,
     INDEX_RUNS_PATH,
     INDEX_RUN_PATH,
+    MEASUREMENTS_PATH,
     PAIRINGS_PATH,
     PAIRING_PATH,
     PAIRING_CONFIRM_PATH,
@@ -197,6 +200,10 @@ pub mod error_code {
     pub const UNAUTHENTICATED: &str = "unauthenticated";
     pub const INVALID_CREDENTIALS: &str = "invalid_credentials";
     pub const RATE_LIMITED: &str = "rate_limited";
+    /// Too many searches are waiting; ask again in a moment (503).
+    pub const SEARCH_BUSY: &str = "search_busy";
+    /// The search took too long and was stopped (504).
+    pub const SEARCH_TIMEOUT: &str = "search_timeout";
     pub const INVALID_REQUEST: &str = "invalid_request";
     pub const PAYLOAD_TOO_LARGE: &str = "payload_too_large";
     /// The store could not answer; the request is denied (fail closed).

@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use embed::*;
+use rag_hub::turns::SearchLimits;
 use rag_models::manifest::TOKENIZER_FILES;
 use rag_models::manifest::sha256_hex;
 use rag_models::registry;
@@ -709,4 +710,361 @@ fn access_lost_while_the_reranker_runs_stops_the_answer() {
     });
     assert_eq!(reply.status, 401, "{}", reply.body);
     assert!(!reply.body.contains("Hoàn tiền"), "{}", reply.body);
+}
+
+// -------------------------------------------------------- measurements ----
+
+fn measurements(who: &common::Browser<'_>, project: &str) -> Value {
+    let path = format!("/api/v1/projects/{project}/measurements");
+    let reply = who.request("GET", &path, None);
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    reply.json()
+}
+
+fn row<'a>(rows: &'a Value, channel: &str, tool: &str, mode: &str) -> &'a Value {
+    rows["answers"]
+        .as_array()
+        .expect("answers")
+        .iter()
+        .find(|r| {
+            r["channel"] == channel && r["tool"] == tool && r["mode"].as_str().unwrap_or("") == mode
+        })
+        .unwrap_or_else(|| panic!("no {channel} {tool} {mode}: {rows}"))
+}
+
+fn step(row: &Value, name: &str) -> f64 {
+    row["steps"]
+        .as_array()
+        .expect("steps")
+        .iter()
+        .find(|s| s["step"] == name)
+        .and_then(|s| s["max_ms"].as_f64())
+        .unwrap_or_else(|| panic!("no step {name}: {row}"))
+}
+
+#[test]
+fn measurements_tell_cold_warm_fallback_error_and_timeout_apart() {
+    let row_of = fake_reranker("fake-reranker");
+    let (lab, t) = rerank_lab(&row_of);
+    let models = lab.state().models();
+    let ask = |body: Value| search(&t.editor, &t.p1, body);
+    let question = json!({ "query": "hoàn tiền thẻ" });
+
+    // Warm: reranked; then a scorer that is too slow.
+    let scorer = install_scorer(&lab, &row_of.id);
+    let warm = ask(question.clone());
+    let timing = warm.header("server-timing").expect("timing").to_owned();
+    let hub_ms: f64 = timing
+        .strip_prefix("hub;dur=")
+        .expect("dur")
+        .parse()
+        .expect("ms");
+    models.rerankers().set_budget(Duration::from_millis(300));
+    let (_entered, release) = scorer.hold();
+    let late = ask(question.clone());
+    release.send(()).expect("release");
+    models.rerankers().set_budget(Duration::from_secs(20));
+    // Cold: the model is still loading. A search that asked for vectors is
+    // a fallback; one that asked for keywords is not; an explicit hybrid
+    // search is an error.
+    let model = models.embedder().expect("model");
+    models.loading(model.model_id());
+    let cold = ask(question.clone());
+    let keyword = ask(json!({ "query": "hoàn tiền thẻ", "mode": "keyword" }));
+    let refused = ask(json!({ "query": "hoàn tiền thẻ", "mode": "hybrid" }));
+    assert_eq!(refused.status, 503);
+    assert!(refused.header("server-timing").is_some());
+    models.install(model, None);
+    // A passage opened after the search is a read of its own.
+    let hit = warm.json()["hits"][0].clone();
+    let snapshot = warm.json()["snapshot"]
+        .as_str()
+        .expect("snapshot")
+        .to_owned();
+    let chunk = format!(
+        "/api/v1/projects/{}/snapshots/{snapshot}/chunks/{}",
+        t.p1,
+        hit["chunk_id"].as_str().expect("chunk")
+    );
+    let opened = t.editor.request("GET", &chunk, None);
+    assert_eq!(opened.status, 200);
+
+    let seen = measurements(&t.admin, &t.p1);
+    let hits = |reply: &common::Reply| reply.json()["hits"].as_array().expect("hits").len();
+    let hybrid = row(&seen, "web", "search", "hybrid");
+    assert_eq!(hybrid["calls"], 2);
+    assert_eq!(
+        hybrid["notes"],
+        json!({ "rerank_timeout": 1, "reranked": 1 })
+    );
+    assert_eq!(hybrid["statuses"], json!({ "ok": 2 }));
+    assert_eq!(hybrid["query_embeddings"], 2);
+    assert_eq!(hybrid["passages"], hits(&warm) + hits(&late));
+    assert_eq!(hybrid["response_bytes"], warm.body.len() + late.body.len());
+    // The late question was being scored, not waiting, when time ran out,
+    // and the steps say where the time went.
+    assert!(step(hybrid, "rerank") >= 200.0, "{hybrid}");
+    assert!(step(hybrid, "rerank_queue") < 200.0, "{hybrid}");
+    assert!(step(hybrid, "total") >= step(hybrid, "rerank"));
+    assert!(hub_ms <= step(hybrid, "total") + 0.1);
+    let fallback = row(&seen, "web", "search", "fallback");
+    assert_eq!(
+        (&fallback["calls"], &fallback["notes"]),
+        (&json!(1), &json!({ "model_loading": 1 }))
+    );
+    assert_eq!(fallback["response_bytes"], cold.body.len());
+    assert_eq!(fallback["query_embeddings"], 0);
+    let asked = row(&seen, "web", "search", "keyword");
+    assert_eq!((&asked["calls"], &asked["notes"]), (&json!(1), &json!({})));
+    assert_eq!(asked["response_bytes"], keyword.body.len());
+    let open = row(&seen, "web", "get_chunk", "open");
+    assert_eq!((&open["calls"], &open["passages"]), (&json!(1), &json!(1)));
+    assert_eq!(open["response_bytes"], opened.body.len());
+    assert_eq!(
+        seen["failures"],
+        json!([{ "channel": "web", "tool": "search", "code": "hybrid_unavailable", "calls": 1 }])
+    );
+    assert_eq!(
+        seen["models"],
+        json!({ "embedding": "ready", "reranker": "ready" })
+    );
+
+    // The bridge's reads are a row of their own.
+    let token = pair(lab.addr, &t.editor, &t.p1);
+    let path = format!("/api/v1/projects/{}/search", t.p1);
+    let device = device_call(lab.addr, "POST", &path, Some(&token), Some(&question));
+    assert_eq!(device.status, 200);
+    let seen = measurements(&t.admin, &t.p1);
+    assert_eq!(row(&seen, "internal", "search", "hybrid")["calls"], 1);
+    assert_eq!(row(&seen, "web", "search", "hybrid")["calls"], 2);
+
+    // Figures only: no question, text, name or identifier.
+    let text = seen.to_string();
+    for private in [
+        "hoàn tiền",
+        "refunds",
+        "editor",
+        &t.p1,
+        &snapshot,
+        warm.header("x-request-id").expect("id"),
+    ] {
+        assert!(!text.contains(private), "{private} in {text}");
+    }
+}
+
+#[test]
+fn only_project_admins_see_where_the_time_went() {
+    let m1 = fake_preview("fake-one", 8);
+    let lab = Lab::new(&m1);
+    lab.install(&Fake::new(&m1));
+    let t = team(&lab);
+    create(&t.editor, &t.p1, "policy/refunds.md", POLICY);
+    settle(&t.op);
+    assert_eq!(
+        search(&t.editor, &t.p1, json!({ "query": "hoàn tiền" })).status,
+        200
+    );
+    let path = |project: &str| format!("/api/v1/projects/{project}/measurements");
+    for (who, status) in [(&t.editor, 403), (&t.op, 404)] {
+        let refused = who.request("GET", &path(&t.p1), None);
+        assert_eq!(refused.status, status);
+        assert!(!refused.body.contains("answers"), "{}", refused.body);
+    }
+    let token = pair(lab.addr, &t.admin, &t.p1);
+    let refused = device_call(lab.addr, "GET", &path(&t.p1), Some(&token), None);
+    assert_eq!(
+        (refused.status, refused.code().as_str()),
+        (401, "session_required")
+    );
+    assert_eq!(
+        lab.count(
+            "SELECT count(*) FROM audit WHERE action = ?1 AND result = 'denied'",
+            "measurements.view".to_owned()
+        ),
+        2
+    );
+    // Another project's figures are its own: a search here is not there.
+    let here = measurements(&t.admin, &t.p1);
+    assert_eq!(row(&here, "web", "search", "hybrid")["calls"], 1);
+    let there = measurements(&t.admin, &t.p2);
+    assert_eq!(
+        (&there["answers"], &there["failures"]),
+        (&json!([]), &json!([]))
+    );
+    // A stranger's refused search is audited, not measured.
+    assert_eq!(
+        search(&t.op, &t.p1, json!({ "query": "hoàn tiền" })).status,
+        404
+    );
+    assert_eq!(measurements(&t.admin, &t.p1)["failures"], json!([]));
+}
+
+// ------------------------------------------------ turns and limits (L13) ----
+
+fn wait_open(lab: &Lab, searches: usize) {
+    let started = Instant::now();
+    while lab.state().open_searches() != searches {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{} searches open, not {searches}",
+            lab.state().open_searches()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn one_person_with_many_questions_waits_behind_their_own_and_holds_up_nobody() {
+    let row = fake_reranker("fake-reranker");
+    let (lab, t) = rerank_lab(&row);
+    let scorer = install_scorer(&lab, &row.id);
+    lab.state()
+        .models()
+        .rerankers()
+        .set_budget(Duration::from_secs(20));
+    let ask = |who: &common::Browser<'_>, mode: &str| {
+        search(
+            who,
+            &t.p1,
+            json!({ "query": "hoàn tiền thẻ", "mode": mode }),
+        )
+    };
+    let (ask, editor) = (&ask, &t.editor);
+    let (entered, release) = scorer.hold();
+    std::thread::scope(|scope| {
+        // Two run (both at the reranker), six wait for them.
+        let mut asked = Vec::new();
+        for n in 1..=8 {
+            let mode = if n <= 2 { "hybrid" } else { "keyword" };
+            asked.push(scope.spawn(move || ask(editor, mode)));
+            wait_open(&lab, n);
+        }
+        entered
+            .recv_timeout(Duration::from_secs(20))
+            .expect("scoring");
+        let ninth = ask(editor, "keyword");
+        assert_eq!(
+            (ninth.status, ninth.code(), ninth.header("retry-after")),
+            (429, "rate_limited".to_owned(), Some("1"))
+        );
+        // Someone else is answered while all of them wait.
+        let other = ask(&t.admin, "keyword");
+        assert_eq!(other.status, 200, "{}", other.body);
+        assert_eq!(lab.state().open_searches(), 8);
+        release.send(()).expect("release");
+        for reply in asked {
+            let reply = reply.join().expect("search");
+            assert_eq!(reply.status, 200, "{}", reply.body);
+        }
+    });
+    wait_open(&lab, 0);
+}
+
+#[test]
+fn a_question_that_waited_too_long_is_told_to_come_back() {
+    let row = fake_reranker("fake-reranker");
+    let (lab, t) = rerank_lab(&row);
+    let scorer = install_scorer(&lab, &row.id);
+    lab.state()
+        .models()
+        .rerankers()
+        .set_budget(Duration::from_secs(20));
+    let ask = |mode: &str| {
+        search(
+            &t.editor,
+            &t.p1,
+            json!({ "query": "hoàn tiền thẻ", "mode": mode }),
+        )
+    };
+    let (_entered, release) = scorer.hold();
+    std::thread::scope(|scope| {
+        let running: Vec<_> = (1..=2)
+            .map(|n| {
+                let asked = scope.spawn(|| ask("hybrid"));
+                wait_open(&lab, n);
+                asked
+            })
+            .collect();
+        let started = Instant::now();
+        let third = ask("keyword");
+        assert_eq!(
+            (third.status, third.code(), third.header("retry-after")),
+            (503, "search_busy".to_owned(), Some("1"))
+        );
+        assert!(started.elapsed() >= Duration::from_secs(2));
+        assert!(started.elapsed() < Duration::from_secs(8));
+        release.send(()).expect("release");
+        for reply in running {
+            assert_eq!(reply.join().expect("search").status, 200);
+        }
+    });
+    let seen = measurements(&t.admin, &t.p1);
+    assert_eq!(
+        seen["failures"],
+        json!([{ "channel": "web", "tool": "search", "code": "search_busy", "calls": 1 }])
+    );
+}
+
+#[test]
+fn a_search_over_its_time_is_stopped_and_one_whose_client_left_ends() {
+    use std::io::Write;
+
+    let row = fake_reranker("fake-reranker");
+    let (lab, t) = rerank_lab(&row);
+    let scorer = install_scorer(&lab, &row.id);
+    lab.state()
+        .models()
+        .rerankers()
+        .set_budget(Duration::from_secs(15));
+    let question = json!({ "query": "hoàn tiền thẻ" });
+    let scored = || scorer.questions.lock().expect("questions").len();
+
+    // Too long: an error of its own, not an empty answer and not a 503,
+    // which clients send again by themselves.
+    lab.state().set_search_limits(SearchLimits {
+        work: Duration::from_millis(400),
+        ..SearchLimits::default()
+    });
+    let (entered, release) = scorer.hold();
+    let late = search(&t.editor, &t.p1, question.clone());
+    assert_eq!(
+        (late.status, late.code()),
+        (504, "search_timeout".to_owned())
+    );
+    entered.try_recv().expect("the scorer was asked");
+    release.send(()).expect("release");
+    // Only the passage in progress is scored; then the place is free.
+    wait_open(&lab, 0);
+    assert_eq!(scored(), 1);
+    lab.state().set_search_limits(SearchLimits::default());
+    assert_eq!(
+        measurements(&t.admin, &t.p1)["failures"],
+        json!([{ "channel": "web", "tool": "search", "code": "search_timeout", "calls": 1 }])
+    );
+
+    // The client closes its connection while its question is scored.
+    let (entered, release) = scorer.hold();
+    let body = question.to_string();
+    let request = format!(
+        "POST /api/v1/projects/{}/search HTTP/1.1\r\nHost: {}\r\nOrigin: {}\r\nCookie: {}={}\r\nX-CSRF-Token: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        t.p1,
+        t.editor.host,
+        t.editor.origin,
+        t.editor.session_cookie,
+        t.editor.session.as_deref().expect("session"),
+        t.editor.csrf.as_deref().expect("csrf"),
+        body.len()
+    );
+    let mut client = std::net::TcpStream::connect(lab.addr).expect("connect");
+    client.write_all(request.as_bytes()).expect("send");
+    entered
+        .recv_timeout(Duration::from_secs(20))
+        .expect("scoring");
+    assert_eq!(lab.state().open_searches(), 1);
+    drop(client);
+    std::thread::sleep(Duration::from_millis(500));
+    release.send(()).expect("release");
+    wait_open(&lab, 0);
+    assert_eq!(scored(), 2, "nothing more is scored for nobody");
+    assert_eq!(search(&t.editor, &t.p1, question).status, 200);
 }

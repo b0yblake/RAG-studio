@@ -23,6 +23,7 @@ use tower_http::services::ServeDir;
 use crate::limiter::{self, Limiter, LoginLimiter};
 use crate::mcp_routes::OAuth;
 use crate::site::{Profile, Site};
+use crate::turns::{SearchLimits, Turns};
 
 /// Largest request body the API accepts.
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -63,6 +64,13 @@ struct Inner {
     byte_limiter: Limiter<crate::usage::Reading>,
     /// What reading cost since the Hub started.
     usage: crate::usage::Usage,
+    /// Where the time of reads went since the Hub started (L13).
+    measures: crate::measure::Measures,
+    /// Whose search runs next (L13).
+    turns: Arc<Turns>,
+    /// Limits a test may change; release builds have the default ones.
+    #[cfg(debug_assertions)]
+    search_limits: RwLock<SearchLimits>,
     slot: RwLock<StoreSlot>,
     shutting_down: AtomicBool,
     /// Wakes the publish worker when a job is accepted.
@@ -101,6 +109,10 @@ impl AppState {
                 person_limiter: Limiter::new(limiter::PERSON_READS_PER_MINUTE, MINUTE),
                 byte_limiter: Limiter::new(limiter::READ_BYTES_PER_MINUTE, MINUTE),
                 usage: crate::usage::Usage::default(),
+                measures: crate::measure::Measures::default(),
+                turns: Arc::default(),
+                #[cfg(debug_assertions)]
+                search_limits: RwLock::default(),
                 slot: RwLock::new(StoreSlot::Starting),
                 shutting_down: AtomicBool::new(false),
                 worker_wake: tokio::sync::Notify::new(),
@@ -198,6 +210,44 @@ impl AppState {
         &self.inner.usage
     }
 
+    /// Where the time of reads went since the Hub started.
+    pub fn measures(&self) -> &crate::measure::Measures {
+        &self.inner.measures
+    }
+
+    /// Whose search runs next.
+    pub(crate) fn turns(&self) -> &Arc<Turns> {
+        &self.inner.turns
+    }
+
+    /// How long a search may wait and work.
+    pub(crate) fn search_limits(&self) -> SearchLimits {
+        #[cfg(debug_assertions)]
+        return *self
+            .inner
+            .search_limits
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        #[cfg(not(debug_assertions))]
+        SearchLimits::default()
+    }
+
+    /// Changes those limits. For tests of debug builds; no route reaches it.
+    #[cfg(debug_assertions)]
+    pub fn set_search_limits(&self, limits: SearchLimits) {
+        *self
+            .inner
+            .search_limits
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = limits;
+    }
+
+    /// Searches running or waiting now. For tests of debug builds.
+    #[cfg(debug_assertions)]
+    pub fn open_searches(&self) -> usize {
+        self.inner.turns.open()
+    }
+
     /// Changes the read budgets: requests per person and minute, bytes per
     /// identity, channel, project and minute. For tests of debug builds; no
     /// route reaches it.
@@ -280,6 +330,10 @@ impl AppState {
 
 #[derive(Debug, Clone)]
 pub(crate) struct RequestId(pub(crate) String);
+
+/// When the Hub had the headers of the request.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Arrived(pub(crate) std::time::Instant);
 
 /// Per-request facts every handler may need. Never fails.
 #[derive(Debug, Clone)]
@@ -500,6 +554,9 @@ async fn common_headers(
     next: Next,
 ) -> Response {
     let request_id = uuid::Uuid::new_v4().to_string();
+    request
+        .extensions_mut()
+        .insert(Arrived(std::time::Instant::now()));
     request
         .extensions_mut()
         .insert(RequestId(request_id.clone()));

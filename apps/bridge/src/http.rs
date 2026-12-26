@@ -6,7 +6,7 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls::pki_types::{CertificateDer, ServerName};
 
@@ -138,6 +138,8 @@ pub struct Response {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// From before the connection to the last byte of the reply.
+    pub took: Duration,
 }
 
 impl Response {
@@ -163,6 +165,17 @@ impl Response {
 
     pub fn retry_after(&self) -> Option<u64> {
         self.header("retry-after")?.trim().parse().ok()
+    }
+
+    /// How long the Hub says it worked on the reply (`Server-Timing`).
+    pub fn hub_time(&self) -> Option<Duration> {
+        let ms: f64 = self
+            .header("server-timing")?
+            .split(',')
+            .find_map(|entry| entry.trim().strip_prefix("hub;dur="))?
+            .parse()
+            .ok()?;
+        Duration::try_from_secs_f64(ms / 1000.0).ok()
     }
 }
 
@@ -328,6 +341,7 @@ impl Client {
         let mut wire = request.into_bytes();
         wire.extend_from_slice(body);
 
+        let started = Instant::now();
         let tcp = self.connect()?;
         let raw = match &self.tls {
             None => exchange(tcp, &wire)?,
@@ -339,7 +353,8 @@ impl Client {
                 exchange(rustls::StreamOwned::new(conn, tcp), &wire)?
             }
         };
-        parse_reply(&raw)
+        let took = started.elapsed();
+        parse_reply(&raw).map(|reply| Response { took, ..reply })
     }
 }
 
@@ -420,6 +435,7 @@ pub fn parse_reply(raw: &[u8]) -> Result<Response, HttpError> {
         status,
         headers,
         body,
+        took: Duration::ZERO,
     })
 }
 

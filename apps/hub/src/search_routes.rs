@@ -10,6 +10,7 @@
 //! without the query or the chunk. Every reply is counted in bytes, per
 //! identity against its budget and per project ([`crate::usage`]).
 
+use std::cell::RefCell;
 use std::time::Instant;
 
 use axum::extract::{Path, RawQuery, State};
@@ -19,22 +20,34 @@ use rag_auth::AuthError;
 use rag_search::evidence::{self, ChunkRequest};
 use rag_search::query::Query;
 use rag_search::service::{
-    self, ModelState, QueryVector, Rerank, Reranking, SearchRequest, Vectors,
+    self, ModelState, QueryVector, Rerank, Reranking, SearchRequest, SearchResponse, Timer, Vectors,
 };
 use rag_search::wire::{ChunkReply, SearchReply, StatusReply};
 use rag_search::{Caller, SearchError};
+use rag_store::rusqlite;
 use serde::Deserialize;
 
 use crate::device_routes::Reader;
+use crate::measure::{Answered, Spent, Step, Trace};
 use crate::models::ModelSlot;
 use crate::rerank::NoScores;
 use crate::rerankers::RerankSlot;
 use crate::routes::{ApiJson, Fail, clock, denial_reason, read};
 use crate::server::{AppState, Ctx};
+use crate::stop::{Stop, Waiting};
+use crate::turns::{Refused, Turn};
 use crate::usage::{admit, finish};
 
 /// The warning while the published reranker is loading or broken.
 const RERANKER_UNAVAILABLE: &str = "reranker_unavailable";
+/// The warning while the published embedding model is loading or broken.
+const MODEL_UNAVAILABLE: &str = "model_unavailable";
+/// The warnings of a search that asked for vectors and went without.
+const FALLBACKS: [&str; 3] = [
+    MODEL_UNAVAILABLE,
+    "query_embedding_failed",
+    "embedding_pending",
+];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -59,7 +72,7 @@ async fn embed_query(state: &AppState, body: &SearchBody) -> Result<QueryEmbeddi
     let model = match models.slot() {
         ModelSlot::Off => return Ok(QueryEmbedding::Off),
         ModelSlot::Loading { .. } | ModelSlot::Failed { .. } => {
-            return Ok(QueryEmbedding::Unavailable("model_unavailable"));
+            return Ok(QueryEmbedding::Unavailable(MODEL_UNAVAILABLE));
         }
         ModelSlot::Ready { model, .. } => model,
     };
@@ -123,12 +136,55 @@ impl QueryEmbedding {
     }
 }
 
+/// The caller's turn to search ([`crate::turns`]).
+async fn turn(state: &AppState, reader: &Reader) -> Result<Turn, Fail> {
+    let who = &reader.principal().user_id;
+    match state.turns().take(who, state.search_limits().wait).await {
+        Ok(turn) => Ok(turn),
+        Err(Refused::TooMany) => Err(AuthError::RateLimited {
+            retry_after_secs: 1,
+        }
+        .into()),
+        Err(Refused::Busy) => Err(Fail::Busy),
+    }
+}
+
 /// The model side of `GET P/status`.
 fn model_state(state: &AppState) -> (Option<String>, Option<&'static str>) {
     match state.models().slot() {
         ModelSlot::Off => (None, None),
-        ModelSlot::Loading { .. } | ModelSlot::Failed { .. } => (None, Some("model_unavailable")),
+        ModelSlot::Loading { .. } | ModelSlot::Failed { .. } => (None, Some(MODEL_UNAVAILABLE)),
         ModelSlot::Ready { model, .. } => (Some(model.model_id().to_owned()), None),
+    }
+}
+
+/// How a search ran, for the measurements. A search that wanted vectors and
+/// went without is a fallback; a cold model is told from a broken one.
+fn answered(state: &AppState, found: &SearchResponse) -> Answered {
+    let fallback = found.warnings.iter().any(|w| FALLBACKS.contains(w));
+    let mut notes: Vec<&'static str> = found
+        .warnings
+        .iter()
+        .map(|warning| match *warning {
+            MODEL_UNAVAILABLE => match state.models().slot() {
+                ModelSlot::Failed { .. } => "model_failed",
+                _ => "model_loading",
+            },
+            other => other,
+        })
+        .collect();
+    if found.reranked {
+        notes.push("reranked");
+    }
+    Answered {
+        mode: if fallback {
+            "fallback"
+        } else {
+            found.mode_used
+        },
+        status: Some(found.status),
+        notes,
+        passages: found.hits.len(),
     }
 }
 
@@ -154,32 +210,52 @@ pub(crate) async fn search(
     State(state): State<AppState>,
     ctx: Ctx,
     reader: Reader,
+    mut trace: Trace,
     Path(project_id): Path<String>,
     ApiJson(body): ApiJson<SearchBody>,
 ) -> Response {
-    let mut query_embeddings = 0;
-    let result = async {
+    let stop = Stop::default();
+    let _waiting = Waiting(stop.clone());
+    let work = async {
         reader
             .check_project(&state, &ctx, "search", &project_id)
             .await?;
         admit(&state, &reader, &project_id)?;
-        let deadline = Instant::now() + state.models().rerankers().budget();
+        let queued = Instant::now();
+        let deadline = queued + state.models().rerankers().budget();
+        let turn = turn(&state, &reader).await?;
+        trace.spent.add(Step::Queue, queued.elapsed());
+        let embedding = Instant::now();
         let embedded = embed_query(&state, &body).await?;
-        query_embeddings = u64::from(matches!(embedded, QueryEmbedding::Ready { .. }));
+        if !matches!(embedded, QueryEmbedding::Off) {
+            trace.spent.add(Step::Embedding, embedding.elapsed());
+        }
+        trace.query_embeddings = u64::from(matches!(embedded, QueryEmbedding::Ready { .. }));
         let (credential, hub) = (reader.credential(), state.clone());
         let (actor, channel) = (reader.principal().clone(), reader.channel());
         let project = project_id.clone();
         let base_url = state.site().base_url().to_owned();
         let fixed = state.test_clock();
-        let found = read(&state, move |conn| {
+        let queued = Instant::now();
+        let (found, spent) = read(&state, move |conn| {
+            if !stop.also_ends(conn) {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            let spent = RefCell::new(Spent::default());
+            spent.borrow_mut().add(Step::Queue, queued.elapsed());
+            let timer = Timer::default();
             let now = clock(conn, fixed.clone())?;
             let rerankers = hub.models().rerankers();
             let slot = rerankers.slot();
             let scores = |question: &str, passages: Vec<String>| match &slot {
                 RerankSlot::Ready { reranker, .. } => {
-                    let outcome = reranker.scores(question, passages, deadline);
-                    rerankers.stats().count(&outcome);
-                    outcome.map_err(NoScores::warning)
+                    turn.step_aside();
+                    let asked = reranker.ask(question, passages, deadline, &stop);
+                    rerankers.stats().count(&asked.outcome);
+                    let mut spent = spent.borrow_mut();
+                    spent.add(Step::RerankQueue, asked.waited);
+                    spent.add(Step::Rerank, asked.scored);
+                    asked.outcome.map_err(NoScores::warning)
                 }
                 _ => Err(RERANKER_UNAVAILABLE),
             };
@@ -196,8 +272,7 @@ pub(crate) async fn search(
                     vectors: embedded.vectors(),
                     eval_modes: false,
                     min_coverage: None,
-                    vector_cache: None,
-                    timer: None,
+                    vector_cache: Some(hub.models().vectors()),
                     reranking: match &slot {
                         RerankSlot::Off => Reranking::Off,
                         RerankSlot::Loading { .. } | RerankSlot::Failed { .. } => {
@@ -209,6 +284,7 @@ pub(crate) async fn search(
                             min_each: reranker.scorer().min_each(),
                         }),
                     },
+                    timer: Some(&timer),
                 },
                 &base_url,
                 &now,
@@ -216,31 +292,34 @@ pub(crate) async fn search(
             // The search decided account, project and documents again; the
             // credential may have been revoked while it ran.
             let still = credential.recheck(conn, &clock(conn, fixed)?)?;
-            Ok(found.and_then(|found| still.map_err(SearchError::from).map(|()| found)))
+            let mut spent = spent.into_inner();
+            spent.add(Step::Access, timer.access.get());
+            spent.add(Step::Keyword, timer.keyword.get());
+            spent.add(Step::Vector, timer.vector.get());
+            let found = found.and_then(|found| still.map_err(SearchError::from).map(|()| found));
+            Ok((found, spent))
         })
         .await?;
+        trace.spent.merge(&spent);
         match found {
-            Ok(found) => Ok((StatusCode::OK, Json(SearchReply::from(found))).into_response()),
+            Ok(found) => {
+                trace.answered = answered(&state, &found);
+                Ok((StatusCode::OK, Json(SearchReply::from(found))).into_response())
+            }
             Err(error) => Err(denied(&state, &ctx, &reader, "search", &project_id, error).await),
         }
-    }
-    .await;
-    finish(
-        &state,
-        &ctx,
-        &reader,
-        &project_id,
-        "search",
-        query_embeddings,
-        result,
-    )
-    .await
+    };
+    let result = tokio::time::timeout(state.search_limits().work, work)
+        .await
+        .unwrap_or(Err(Fail::TookTooLong));
+    finish(&state, &ctx, &reader, &project_id, "search", trace, result).await
 }
 
 pub(crate) async fn status(
     State(state): State<AppState>,
     ctx: Ctx,
     reader: Reader,
+    mut trace: Trace,
     Path(project_id): Path<String>,
 ) -> Response {
     let result = async {
@@ -253,7 +332,9 @@ pub(crate) async fn status(
         let base_url = state.site().base_url().to_owned();
         let fixed = state.test_clock();
         let (model_id, unavailable) = model_state(&state);
-        let found = read(&state, move |conn| {
+        let queued = Instant::now();
+        let (found, waited) = read(&state, move |conn| {
+            let waited = queued.elapsed();
             let now = clock(conn, fixed)?;
             let model = match (&model_id, unavailable) {
                 (Some(id), _) => ModelState::Ready(id),
@@ -271,15 +352,17 @@ pub(crate) async fn status(
                 },
                 model,
             )
+            .map(|found| (found, waited))
         })
         .await?;
+        trace.spent.add(Step::Queue, waited);
         match found {
             Ok(found) => Ok((StatusCode::OK, Json(StatusReply::from(found))).into_response()),
             Err(error) => Err(denied(&state, &ctx, &reader, "status", &project_id, error).await),
         }
     }
     .await;
-    finish(&state, &ctx, &reader, &project_id, "status", 0, result).await
+    finish(&state, &ctx, &reader, &project_id, "status", trace, result).await
 }
 
 /// The only query parameter is `cursor`, at most once; anything else is
@@ -304,6 +387,7 @@ pub(crate) async fn get_chunk(
     State(state): State<AppState>,
     ctx: Ctx,
     reader: Reader,
+    mut trace: Trace,
     Path((project_id, snapshot_id, chunk_id)): Path<(String, String, String)>,
     RawQuery(query): RawQuery,
 ) -> Response {
@@ -313,12 +397,19 @@ pub(crate) async fn get_chunk(
             .await?;
         admit(&state, &reader, &project_id)?;
         let cursor = cursor_param(query.as_deref())?;
+        trace.answered = Answered {
+            mode: if cursor.is_none() { "open" } else { "more" },
+            passages: 1,
+            ..Answered::default()
+        };
         let key = state.cursor_key().ok_or(Fail::NotReady)?.clone();
         let (actor, channel) = (reader.principal().clone(), reader.channel());
         let project = project_id.clone();
         let base_url = state.site().base_url().to_owned();
         let fixed = state.test_clock();
-        let found = read(&state, move |conn| {
+        let queued = Instant::now();
+        let (found, waited) = read(&state, move |conn| {
+            let waited = queued.elapsed();
             let now = clock(conn, fixed)?;
             evidence::get_chunk(
                 conn,
@@ -336,13 +427,24 @@ pub(crate) async fn get_chunk(
                 },
                 &key,
             )
+            .map(|found| (found, waited))
         })
         .await?;
+        trace.spent.add(Step::Queue, waited);
         match found {
             Ok(window) => Ok((StatusCode::OK, Json(ChunkReply::from(window))).into_response()),
             Err(error) => Err(denied(&state, &ctx, &reader, "get_chunk", &project_id, error).await),
         }
     }
     .await;
-    finish(&state, &ctx, &reader, &project_id, "get_chunk", 0, result).await
+    finish(
+        &state,
+        &ctx,
+        &reader,
+        &project_id,
+        "get_chunk",
+        trace,
+        result,
+    )
+    .await
 }

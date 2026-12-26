@@ -459,6 +459,19 @@ pub struct Session<'a> {
     home: &'a Home,
     record: BindingRecord,
     client: Client,
+    trip: Option<Trip>,
+}
+
+/// How the last request of a session went: what the Hub calls it in its
+/// own log, and where the time went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trip {
+    /// The Hub's `x-request-id`.
+    pub trace: String,
+    /// The connection, the request and the reply, seen from here.
+    pub took: Duration,
+    /// The part of it the Hub says it worked.
+    pub hub: Duration,
 }
 
 impl<'a> Session<'a> {
@@ -472,11 +485,17 @@ impl<'a> Session<'a> {
             home,
             record,
             client,
+            trip: None,
         })
     }
 
     pub fn record(&self) -> &BindingRecord {
         &self.record
+    }
+
+    /// The last request the Hub answered with a time of its own.
+    pub fn trip(&self) -> Option<&Trip> {
+        self.trip.as_ref()
     }
 
     fn secrets(&self) -> Result<Secrets, Failure> {
@@ -521,6 +540,14 @@ impl<'a> Session<'a> {
         let mut recoveries = 0;
         loop {
             let reply = self.authed(method, path, body, &access)?;
+            self.trip = reply
+                .header("x-request-id")
+                .zip(reply.hub_time())
+                .map(|(trace, hub)| Trip {
+                    trace: trace.chars().take(64).collect(),
+                    took: reply.took,
+                    hub,
+                });
             if reply.status == 401 && recoveries < 2 {
                 match reply.error_code().as_deref() {
                     Some("token_expired") => {
@@ -648,6 +675,7 @@ mod tests {
                 .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
                 .collect(),
             body: body.as_bytes().to_vec(),
+            took: Duration::ZERO,
         })
     }
 

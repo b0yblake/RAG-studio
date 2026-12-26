@@ -38,13 +38,14 @@ pub trait Hub: Clone + Send + Sync + 'static {
     fn access(&self, ctx: &RequestContext<RoleServer>)
     -> Result<(Target, Self::Access), ToolError>;
 
-    /// One read with that access. Dropped when the call is cancelled or
-    /// runs out of time.
+    /// One read with that access, and how the trip to the Hub went when
+    /// the Hub answered. Dropped when the call is cancelled or runs out of
+    /// time.
     fn read(
         &self,
         access: Self::Access,
         request: Request,
-    ) -> impl Future<Output = Result<Value, ToolError>> + Send;
+    ) -> impl Future<Output = (Result<Value, ToolError>, Option<Trip>)> + Send;
 
     /// One line per call: tool, outcome, time and size. Never arguments or
     /// content.
@@ -52,6 +53,28 @@ pub trait Hub: Clone + Send + Sync + 'static {
 
     fn deadline(&self) -> Duration {
         DEADLINE
+    }
+}
+
+/// The trip of one read, for the log line: the Hub's name for it, so that
+/// both logs can be read together, and where the time went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trip {
+    pub trace: String,
+    pub hub: Duration,
+    /// What the client waited beyond the Hub's own time: the network. None
+    /// inside the Hub.
+    pub network: Option<Duration>,
+}
+
+impl std::fmt::Display for Trip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        write!(f, "; trace {}, Hub {:.1} ms", self.trace, ms(self.hub))?;
+        match self.network {
+            Some(network) => write!(f, ", network {:.1} ms", ms(network)),
+            None => Ok(()),
+        }
     }
 }
 
@@ -171,8 +194,9 @@ impl<H: Hub> ToolServer<H> {
         call: Result<Call, ToolError>,
     ) -> CallToolResult {
         let started = Instant::now();
+        let mut trip = None;
         let outcome = match call {
-            Ok(call) => self.run(ctx, call).await,
+            Ok(call) => self.run(ctx, call, &mut trip).await,
             Err(error) => Err(error),
         };
         let (text, failed, outcome) = match outcome {
@@ -188,9 +212,10 @@ impl<H: Hub> ToolServer<H> {
             ),
         };
         self.hub.log(&format!(
-            "{tool} -> {outcome} in {} ms, {} bytes",
-            started.elapsed().as_millis(),
-            text.len()
+            "{tool} -> {outcome} in {:.1} ms, {} bytes{}",
+            started.elapsed().as_secs_f64() * 1000.0,
+            text.len(),
+            trip.map(|trip| trip.to_string()).unwrap_or_default()
         ));
         let content = vec![ContentBlock::text(text)];
         if failed {
@@ -200,7 +225,12 @@ impl<H: Hub> ToolServer<H> {
         }
     }
 
-    async fn run(&self, ctx: &RequestContext<RoleServer>, call: Call) -> Result<Value, ToolError> {
+    async fn run(
+        &self,
+        ctx: &RequestContext<RoleServer>,
+        call: Call,
+        trip: &mut Option<Trip>,
+    ) -> Result<Value, ToolError> {
         let (target, access) = self.hub.access(ctx)?;
         let project = &target.project_id;
         let request = match &call {
@@ -210,7 +240,10 @@ impl<H: Hub> ToolServer<H> {
         };
         let deadline = self.hub.deadline();
         let reply = tokio::select! {
-            reply = self.hub.read(access, request) => reply?,
+            (reply, went) = self.hub.read(access, request) => {
+                *trip = went;
+                reply?
+            }
             () = ctx.ct.cancelled() => {
                 return Err(ToolError::new("cancelled", "the host cancelled this call"));
             }

@@ -17,6 +17,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use axum::Router;
 use axum::body::Body;
@@ -33,7 +34,7 @@ use rag_mcp_http::McpService;
 use rag_mcp_http::issuer::Issuer;
 use rag_mcp_http::resource::{Challenge, Resource};
 use rag_mcp_http::token::{self, Refusal};
-use rag_mcp_tools::server::{Hub, Target};
+use rag_mcp_tools::server::{Hub, Target, Trip};
 use rag_mcp_tools::{Origin, Request as Read, ToolError, bridge_error};
 use rmcp::RoleServer;
 use rmcp::service::RequestContext;
@@ -45,7 +46,7 @@ use crate::device_routes::{Admitted, BindingBody, ambiguous, bearer, record_devi
 use crate::routes::{
     ApiJson, Auth, Fail, clock, cookie, rate_limited, read, record_denial, respond, write,
 };
-use crate::server::{AppState, Ctx, RequestId};
+use crate::server::{AppState, Arrived, Ctx, RequestId};
 
 /// Requests one allowed client may have running for one project at a time.
 /// There are no MCP sessions to count, so this is the limit on what a
@@ -84,6 +85,7 @@ struct InProcess {
 struct Caller {
     session: DeviceSession,
     request_id: RequestId,
+    arrived: Option<Arrived>,
 }
 
 impl Hub for InProcess {
@@ -102,7 +104,24 @@ impl Hub for InProcess {
         Ok((target, caller.clone()))
     }
 
-    async fn read(&self, caller: Caller, read: Read) -> Result<Value, ToolError> {
+    async fn read(&self, caller: Caller, read: Read) -> (Result<Value, ToolError>, Option<Trip>) {
+        let (trace, started) = (caller.request_id.0.clone(), Instant::now());
+        let reply = self.fetch(caller, read).await;
+        let trip = Trip {
+            trace,
+            hub: started.elapsed(),
+            network: None,
+        };
+        (reply, Some(trip))
+    }
+
+    fn log(&self, line: &str) {
+        tracing::info!(target: "rag_hub::mcp", "{line}");
+    }
+}
+
+impl InProcess {
+    async fn fetch(&self, caller: Caller, read: Read) -> Result<Value, ToolError> {
         let lost = || ToolError::new("bad_reply", "the Hub sent an unreadable reply");
         let mut request = Request::builder()
             .method(read.method)
@@ -111,6 +130,9 @@ impl Hub for InProcess {
             .body(read.body.map_or_else(Body::empty, Body::from))
             .map_err(|_| lost())?;
         request.extensions_mut().insert(caller.request_id);
+        if let Some(arrived) = caller.arrived {
+            request.extensions_mut().insert(arrived);
+        }
         request.extensions_mut().insert(Admitted(caller.session));
         let response = match self.reads.clone().oneshot(request).await {
             Ok(response) => response,
@@ -143,10 +165,6 @@ impl Hub for InProcess {
             code,
             &format!("the Hub refused the request (HTTP {})", status.as_u16()),
         ))
-    }
-
-    fn log(&self, line: &str) {
-        tracing::info!(target: "rag_hub::mcp", "{line}");
     }
 }
 
@@ -418,9 +436,11 @@ async fn mcp(endpoint: Endpoint, ctx: Ctx, project_id: String, mut request: Requ
     // The token has done its work: nothing after this line can pass it on.
     request.headers_mut().remove(header::AUTHORIZATION);
     request.headers_mut().remove(header::COOKIE);
+    let arrived = request.extensions().get::<Arrived>().copied();
     request.extensions_mut().insert(Caller {
         session,
         request_id: RequestId(ctx.request_id.clone()),
+        arrived,
     });
     endpoint.service.handle(request).await.map(Body::new)
 }

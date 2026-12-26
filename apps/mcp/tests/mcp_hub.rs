@@ -870,6 +870,22 @@ fn three_read_only_tools_answer_for_the_bound_project_only() {
         assert!(!log.contains(secret), "stderr leaks {secret}: {log}");
     }
     assert!(log.contains("search_knowledge -> ok"), "{log}");
+    // An answered call names the Hub's trace and tells the Hub's time from
+    // the network's.
+    let answered: Vec<&str> = log.lines().filter(|l| l.contains(" -> ok")).collect();
+    for line in &answered {
+        let (_, trip) = line
+            .split_once("; trace ")
+            .unwrap_or_else(|| panic!("{line}"));
+        let (trace, times) = trip.split_once(", Hub ").expect("Hub");
+        assert_eq!(trace.len(), 36, "{line}");
+        let (hub, network) = times.split_once(" ms, network ").expect("network");
+        assert!(hub.parse::<f64>().is_ok(), "{line}");
+        assert!(
+            network.trim_end_matches(" ms").parse::<f64>().is_ok(),
+            "{line}"
+        );
+    }
     // Closing the bridge leaves the Hub serving.
     assert_eq!(common::get(t.lab.addr, "/readyz").0, 200);
 }

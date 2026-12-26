@@ -21,6 +21,7 @@ use rag_core::api::error_code;
 use rag_models::engine::ProbeReport;
 use rag_models::registry::{self, ModelRow};
 use rag_models::{Embedder, ModelError, rerank_registry};
+use rag_search::VectorCache;
 use rag_store::rusqlite::Transaction;
 use serde::Serialize;
 
@@ -96,6 +97,19 @@ pub struct Models {
     /// [`DEFAULT_MIN_SIMILARITY`].
     min_similarity: RwLock<Option<f32>>,
     rerankers: Rerankers,
+    vectors: Vectors,
+}
+
+/// Memory for the vectors searched lately: some 85,000 passages of 384
+/// dimensions, over eight times the pilot library (ADR 0015).
+const VECTOR_BYTES: usize = 128 * 1024 * 1024;
+
+struct Vectors(VectorCache);
+
+impl Default for Vectors {
+    fn default() -> Self {
+        Self(VectorCache::new(VECTOR_BYTES))
+    }
 }
 
 /// Provisional vector threshold for `multilingual-e5-small`, whose cosines
@@ -104,6 +118,11 @@ pub struct Models {
 pub const DEFAULT_MIN_SIMILARITY: f32 = 0.85;
 
 impl Models {
+    /// Vectors kept from earlier searches.
+    pub(crate) fn vectors(&self) -> &VectorCache {
+        &self.vectors.0
+    }
+
     /// The data root's models folder; set once at start.
     pub fn set_dir(&self, dir: PathBuf) {
         let _ = self.dir.set(dir);
@@ -126,6 +145,11 @@ impl Models {
         if ready {
             self.wake();
         }
+    }
+
+    /// The published model is being loaded: searches use keywords and say so.
+    pub fn loading(&self, id: &str) {
+        self.set(ModelSlot::Loading { id: id.to_owned() });
     }
 
     /// Uses `model` for embeddings from now on. The Hub calls it after a
@@ -214,7 +238,7 @@ fn load_embedder(state: &AppState) {
         models.set(ModelSlot::Off);
         return;
     };
-    models.set(ModelSlot::Loading { id: row.id.clone() });
+    models.loading(&row.id);
     match registry::load_installed(&dir, &row) {
         Ok(model) => {
             tracing::info!(
