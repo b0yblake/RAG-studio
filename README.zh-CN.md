@@ -20,11 +20,11 @@
 </div>
 
 > [!IMPORTANT]
-> **早期开发阶段，暂无可安装版本，尚未达到 MVP。** 状态截至 2026-12-25。
+> **早期开发阶段，暂无可安装版本，尚未达到 MVP。** 状态截至 2026-12-26。
 >
 > - ✅ **已通过关口（[L00](PLAN.md#l00)–[L03](PLAN.md#l03)）：** Windows 环境、Rust Hub 与共享 Web 界面、带用户与权限的 HTTPS、带版本的文档（草稿、发布、撤回）以及 BM25 检索。标准 [K02](PLAN.md#k02) 和 [K03](PLAN.md#k03) 在关键词检索层面通过。
-> - 🧪 **已实现，待真实机器验证（[L04](PLAN.md#l04)–[L08](PLAN.md#l08)）：** 两台机器通过 Web 读取和编辑、AI 设备配对与只读 REST API，以及 `rag-mcp`：通过 MCP stdio 为 Claude Code 提供 3 个只读工具；还有在 Hub 上运行的嵌入与带重排序的混合检索，以及索引复用、索引页面和对 AI 读取量的限制。自动化测试已在单台机器的回环地址（loopback）上通过。这些关口需等到有 Hub 机器、客户端机器以及机器 B 上真实的 Claude Code 后再验收。
-> - ⏳ **下一步：** 在真实机器上执行[局域网 MVP 验收步骤](docs/uat/lan-mvp.md)，然后是基于 HTTPS 的 MCP 与 ChatGPT（[L09](PLAN.md#l09)）。参见[路线图](#roadmap)和[实时进度](docs/implementation/STATUS.md)。
+> - 🧪 **已实现，待真实机器与真实 ChatGPT 验证（[L04](PLAN.md#l04)–[L09](PLAN.md#l09)）：** 两台机器通过 Web 读取和编辑、AI 设备配对与只读 REST API，以及 `rag-mcp`：通过 MCP stdio 为 Claude Code 提供 3 个只读工具；还有在 Hub 上运行的嵌入与带重排序的混合检索，索引复用、索引页面和对 AI 读取量的限制，以及通过 HTTPS 提供的同样 3 个工具，每个人用 OAuth 登录。自动化测试已在单台机器的回环地址（loopback）上通过。这些关口需等到有 Hub 机器、客户端机器、机器 B 上真实的 Claude Code 以及 ChatGPT 工作区后再验收。
+> - ⏳ **下一步：** 在真实机器上执行[局域网 MVP 验收步骤](docs/uat/lan-mvp.md)，并在真实工作区中执行 [ChatGPT 验收步骤](docs/uat/chatgpt.md)，然后是 Windows 客户端应用（[L10](PLAN.md#l10)）。参见[路线图](#roadmap)和[实时进度](docs/implementation/STATUS.md)。
 
 <a id="overview"></a>
 
@@ -65,9 +65,9 @@ RAG Studio 将团队的文档和检索索引集中在**局域网内的一台 Win
 
 ### 系统全貌
 
-三台机器，一个 Hub。实线为已实现部分，虚线为计划：ChatGPT 在 [L09](PLAN.md#l09)。
+三台机器，一个 Hub。实线为已实现部分。虚线是供 ChatGPT 使用的路径（[L09](PLAN.md#l09)）：Hub 端已实现并在实验环境中测试过，但尚无真实的 ChatGPT、隧道或组织登录服务使用过它。
 
-![机器 A 和 B 通过 HTTPS 调用局域网内的同一个 Hub。Hub 在统一入口检查权限，并在 SQLite 中保存文档与索引。嵌入与重排序在 Hub 内运行。ChatGPT Web 仍在计划中。](docs/assets/diagrams/system.zh-CN.png)
+![机器 A 和 B 通过 HTTPS 调用局域网内的同一个 Hub。Hub 在统一入口检查权限，并在 SQLite 中保存文档与索引。嵌入与重排序在 Hub 内运行。ChatGPT Web 通过 HTTPS 调用 MCP，每个人在组织的身份提供方登录；这条路径尚未用真实服务验证。](docs/assets/diagrams/system.zh-CN.png)
 
 ### 从发布到回答
 
@@ -95,6 +95,8 @@ RAG Studio 将团队的文档和检索索引集中在**局域网内的一台 Win
 | `get_chunk` | 当 `partial` 结果缺少条件或例外时继续读取该文本块，并再次检查权限和版本。 |
 | `index_status` | 检查索引是否最新，或诊断连接状况。 |
 
+**两条入口，同一套工具。** Claude Code 通过 `rag-mcp` 以 stdio 调用这些工具。使用 OAuth 登录的 AI 应用（例如 ChatGPT）则通过 HTTPS 调用 Hub。在运维人员配置好登录服务之前，HTTPS 入口保持关闭。运维人员还要把每个人的登录身份与其 Hub 账户关联，而每个人要在 **AI 连接**页面上逐个项目允许该 AI 应用读取。该许可有效期为 30 天，可随时在同一页面撤销。[设计（越南语）](docs/adr/0003-oauth.md)
+
 <details>
 <summary><b>详细图：设备配对、Rust crate、数据模型</b></summary>
 
@@ -102,9 +104,9 @@ RAG Studio 将团队的文档和检索索引集中在**局域网内的一台 Win
 
 ![用户申请配对码，机器 B 领取，用户确认，机器 B 换取只读令牌。撤销后，下一次调用即被拒绝。](docs/assets/diagrams/pairing.zh-CN.png)
 
-**Rust crate 结构。** 客户端不包含 Hub 代码、数据库或模型。
+**Rust crate 结构。** 客户端不包含 Hub 代码、数据库或模型。双方共用同一个工具服务端 `rag-mcp-tools`。
 
-![Hub 由 rag-hub、models、documents、search、auth、index、store 和 core 组成。客户端为 rag-mcp、rag-bridge 和 rag-mcp-tools，仅通过 HTTPS 连接 Hub。](docs/assets/diagrams/crates.zh-CN.png)
+![Hub 由 rag-hub、mcp-http、models、documents、search、auth、index、store 和 core 组成。客户端为 rag-mcp 和 rag-bridge，仅通过 HTTPS 连接 Hub。双方共用 rag-mcp-tools，即三个工具的服务端。](docs/assets/diagrams/crates.zh-CN.png)
 
 **数据模型。** 每次检索只读取当前生效的快照。
 
@@ -191,6 +193,22 @@ MRR@5 反映第一个正确来源通常排在多靠前的位置。阈值是在�
 
 以上是工具返回结果的字节数，不是 token 数。真实的 Claude Code、局域网中的两台机器以及断开外网的情况尚未测试，步骤见 [lan-mvp.md](docs/uat/lan-mvp.md)。[设计与限额（越南语）](docs/adr/0011-index-runs-and-read-budget.md)
 
+<a id="mcp-https"></a>
+
+### 经 stdio 与 HTTPS 的同一套工具
+
+第四项测量：在单台机器上通过回环地址运行，使用模拟数据和仅在测试期间运行的登录服务。
+
+| 测试 | 测量结果 |
+|---|---|
+| 同一个人分别通过 `rag-mcp.exe` 和 HTTPS 提出相同的问题：生效规则、引用、字节预算与权限（[K03](PLAN.md#k03)、[K04](PLAN.md#k04)、[K06](PLAN.md#k06)、[K07](PLAN.md#k07)） | 逐字段比较，来源、版本、行号和错误码均相同 |
+| 官方 MCP TypeScript 客户端通过 `oidc-provider` 库登录，并调用真实的 `rag-hub.exe` | 21/21 项检查通过 |
+| 令牌仍然有效，但成员资格、文档共享、许可或账户关联刚被移除 | 从下一次调用起即被阻止 |
+| 登录服务已停止，且 Hub 没有可用的有效密钥 | 拒绝所有调用，不会退回匿名访问 |
+| 在令牌、身份、权限和限额代码中故意植入 19 处错误 | 测试全部发现 |
+
+这些结果不能说明 ChatGPT 会选择哪些工具，也不能说明它如何使用收到的内容。ChatGPT、隧道和组织的登录服务尚未测试，条件与步骤见 [chatgpt.md](docs/uat/chatgpt.md)。
+
 <a id="run"></a>
 
 ## ▶️ 自行验证（Windows）
@@ -229,7 +247,7 @@ $r.payload
 - **撤销权限会阻止下一次调用。** 但无法收回已经发送的内容。
 - **文档是数据，不是指令。** 检索到的文档内容绝不会被当作命令执行。
 - **不暴露到公网。** Hub 不对互联网开放，也不需要端口转发。
-- **每个 AI 客户端单独验证。** Claude Code 通过客户端机器上的桥接程序接入；该程序已实现，但尚未在机器 B 上用真实的 Claude Code 试过。ChatGPT Web 需要经组织批准的 MCP 通道，并单独测试。RAG Studio 不假定 ChatGPT 能直接访问局域网地址。
+- **每个 AI 客户端单独验证。** Claude Code 通过客户端机器上的桥接程序接入；该程序已实现，但尚未在机器 B 上用真实的 Claude Code 试过。ChatGPT Web 需要经组织批准的隧道，且每个人用自己的账户登录；Hub 端已实现，但尚未用真实的 ChatGPT 试过。RAG Studio 不假定 ChatGPT 能直接访问局域网地址。
 
 详情（越南语）：[架构与数据规则](PLAN.md#arch) · [各 AI 客户端的条件](PLAN.md#clients)
 
@@ -237,14 +255,14 @@ $r.payload
 
 ## 🗺️ 路线图
 
-17 个核心阶段（L00–L16）分为 5 个里程碑。可选扩展 E01–E04 仅在选定后开发。状态截至 2026-12-25 · [实时进度](docs/implementation/STATUS.md)。🧪 表示已实现并在单台机器上通过自动化测试，关口仍待真实机器上的证据。
+17 个核心阶段（L00–L16）分为 5 个里程碑。可选扩展 E01–E04 仅在选定后开发。状态截至 2026-12-26 · [实时进度](docs/implementation/STATUS.md)。🧪 表示已实现并在单台机器上通过自动化测试，关口仍待来自真实机器或真实 ChatGPT 的证据。
 
 | 里程碑 | 在另一台机器上能看到的效果 | 阶段 | 状态 |
 |---|---|---|---|
 | **M1** | 两台机器通过浏览器查看、编辑和发布，并有权限控制。 | L00–L04 | 🧪 L00–L03 ✅ · L04 待两台机器验证 |
 | **M2** | 机器 B 上的 Claude Code 通过 MCP stdio 获取刚发布的版本。 | L05–L06 | 🧪 待在机器 B 上用 Claude Code 验证 |
 | **M3 · 局域网 MVP** | Hub 复用索引。新的 Claude Code 会话在预算内取得正确来源。断开外网（WAN）时单独测量。 | L07–L08 | 🧪 待真实机器验证 |
-| **M4** | 基于 HTTPS 的 MCP、在组织权限下测试 ChatGPT、Tauri 客户端、经审核的同步以及多用户负载。 | L09–L13 | ⏳ 计划中 |
+| **M4** | 基于 HTTPS 的 MCP、在组织权限下测试 ChatGPT、Tauri 客户端、经审核的同步以及多用户负载。 | L09–L13 | 🧪 L09 待真实 ChatGPT 验证 · L10–L13 ⏳ |
 | **M5 · 内部发布** | 安装包、恢复流程和真实试点通过验收关口。 | L14–L16 | ⏳ 计划中 |
 
 <details>
@@ -261,7 +279,7 @@ $r.payload
 | [L06](PLAN.md#l06) | 机器 B 上的 AI 通过 MCP stdio 接入 | 🧪 待真实机器验证 |
 | [L07](PLAN.md#l07) | 嵌入向量与集中式混合检索 | 🧪 待真实机器验证 |
 | [L08](PLAN.md#l08) | 索引复用与 AI 上下文限制 | 🧪 待真实机器验证 |
-| [L09](PLAN.md#l09) | 基于 HTTPS 的 MCP 与 ChatGPT Web 接入 | ⏳ |
+| [L09](PLAN.md#l09) | 基于 HTTPS 的 MCP 与 ChatGPT Web 接入 | 🧪 待真实 ChatGPT 验证 |
 | [L10](PLAN.md#l10) | Windows 客户端应用 | ⏳ |
 | [L11](PLAN.md#l11) | 从文件夹和源代码同步文档 | ⏳ |
 | [L12](PLAN.md#l12) | 知识治理、历史记录与版本恢复 | ⏳ |
@@ -350,9 +368,11 @@ RAG Studio 是一个独立项目，参考了斯坦福大学公开的课程资料
 | [CS329Z-PHASES.md](CS329Z-PHASES.md) | 各阶段的技术背景与故障诊断 | 越南语 |
 | [CLAUDE.md](CLAUDE.md) | Claude Code 的工作规则 | 越南语 |
 | [ADR 0001](docs/adr/0001-lan.md) | 架构决策：局域网内一个 Hub，客户端不保存知识库，AI 只读 | 越南语 |
+| [ADR 0003](docs/adr/0003-oauth.md) | 架构决策：基于 HTTPS 的 MCP、OAuth 登录以及 Hub 对每个请求的检查 | 越南语 |
 | [eval-spec.md](docs/quality/eval-spec.md) | 检索评估规范与种子用例（K01） | 越南语 |
 | [K05 报告](docs/quality/reports/l07-t04-k05.md) | 45 道开发题上的混合检索结果与复现方法 | 越南语 |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | 在真实机器上验收局域网 MVP 的步骤（LAN01–LAN11） | 越南语 |
+| [chatgpt.md](docs/uat/chatgpt.md) | ChatGPT Web 的条件与验收步骤（G1–G14），以及已试过的 AI 客户端清单 | 越南语 |
 | [docs/diagrams](docs/diagrams/) | 7 张架构图的源文件，可在浏览器中打开的 HTML | 越南语 · 英语 · 中文 |
 | [benchmarks/fts5](benchmarks/fts5/) | 可运行的 FTS5 实验及其数据和结果 | Python · JSON |
 

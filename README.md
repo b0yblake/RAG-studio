@@ -20,11 +20,11 @@
 </div>
 
 > [!IMPORTANT]
-> **Early development. Nothing to install yet, and not at MVP.** Status as of 2026-12-25.
+> **Early development. Nothing to install yet, and not at MVP.** Status as of 2026-12-26.
 >
 > - ✅ **Gates passed ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** the Windows environment, the Rust Hub and shared web UI, HTTPS with users and permissions, versioned documents (draft, publish, withdraw) and BM25 search. Criteria [K02](PLAN.md#k02) and [K03](PLAN.md#k03) pass at the keyword-search level.
-> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L08](PLAN.md#l08)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio, embeddings with reranked hybrid search on the Hub, and index reuse with an index page and limits on what the AI reads. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
-> - ⏳ **Next:** the [LAN MVP checks](docs/uat/lan-mvp.md) on real machines, then MCP over HTTPS and ChatGPT ([L09](PLAN.md#l09)). See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
+> - 🧪 **Built, waiting for real machines and a real ChatGPT ([L04](PLAN.md#l04)–[L09](PLAN.md#l09)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio, embeddings with reranked hybrid search on the Hub, index reuse with an index page and limits on what the AI reads, and the same 3 tools over HTTPS, where each person signs in with OAuth. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine, a real Claude Code on machine B and a ChatGPT workspace.
+> - ⏳ **Next:** the [LAN MVP checks](docs/uat/lan-mvp.md) on real machines and the [ChatGPT checks](docs/uat/chatgpt.md) in a real workspace, then the Windows client app ([L10](PLAN.md#l10)). See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -65,9 +65,9 @@ In a [Retrieval-Augmented Generation](https://arxiv.org/abs/2005.11401) system, 
 
 ### The whole system
 
-Three machines, one Hub. Solid lines are built. Dashed lines are planned: ChatGPT in [L09](PLAN.md#l09).
+Three machines, one Hub. Solid lines are built. The dashed path is for ChatGPT ([L09](PLAN.md#l09)): the Hub's side is built and tested in a lab, but no real ChatGPT, tunnel or company sign-in has used it yet.
 
-![Machines A and B call one Hub in the LAN over HTTPS. The Hub checks access at a single entry point and keeps documents and index in SQLite. Embeddings and the reranker run inside the Hub. ChatGPT Web is planned.](docs/assets/diagrams/system.en.png)
+![Machines A and B call one Hub in the LAN over HTTPS. The Hub checks access at a single entry point and keeps documents and index in SQLite. Embeddings and the reranker run inside the Hub. ChatGPT Web calls MCP over HTTPS and each person signs in at the organization's identity provider; this path has not been tried with the real services.](docs/assets/diagrams/system.en.png)
 
 ### From publishing to an answer
 
@@ -95,6 +95,8 @@ Three machines, one Hub. Solid lines are built. Dashed lines are planned: ChatGP
 | `get_chunk` | To read on in a `partial` hit when a condition or exception is missing. Permission and version are re-checked. |
 | `index_status` | To check index freshness or diagnose the connection. |
 
+**Two ways in, one set of tools.** Claude Code reaches the tools through `rag-mcp` over stdio. An AI app that signs in with OAuth, such as ChatGPT, calls the Hub over HTTPS. The HTTPS way stays off until an operator configures a sign-in server. The operator also links each person's sign-in to their Hub account, and each person allows the AI app, one project at a time, on the **AI connections** page. That permission lasts 30 days and can be revoked there at any time. [Design (Vietnamese)](docs/adr/0003-oauth.md)
+
 <details>
 <summary><b>Detailed diagrams: device pairing, Rust crates, data model</b></summary>
 
@@ -102,9 +104,9 @@ Three machines, one Hub. Solid lines are built. Dashed lines are planned: ChatGP
 
 ![A person asks for a code, machine B claims it, the person confirms, and machine B redeems a read-only token. After a revoke the next call is refused.](docs/assets/diagrams/pairing.en.png)
 
-**Rust crates.** The client contains no Hub code, no database and no model.
+**Rust crates.** The client contains no Hub code, no database and no model. Both sides use the same tool server, `rag-mcp-tools`.
 
-![The Hub is made of rag-hub, models, documents, search, auth, index, store and core. The client is rag-mcp, rag-bridge and rag-mcp-tools, joined to the Hub only by HTTPS.](docs/assets/diagrams/crates.en.png)
+![The Hub is made of rag-hub, mcp-http, models, documents, search, auth, index, store and core. The client is rag-mcp and rag-bridge, joined to the Hub only by HTTPS. Both sides share rag-mcp-tools, the server of the three tools.](docs/assets/diagrams/crates.en.png)
 
 **Data model.** Each search reads only the active snapshot.
 
@@ -191,6 +193,22 @@ A third measurement: the Rust Hub with a real embedding model, `rag-mcp.exe` and
 
 These are bytes of tool results, not tokens. Claude Code itself, two machines on a LAN and a disconnected WAN have not been tested yet; [lan-mvp.md](docs/uat/lan-mvp.md) lists the steps. [Design and limits (Vietnamese)](docs/adr/0011-index-runs-and-read-budget.md)
 
+<a id="mcp-https"></a>
+
+### The same tools over stdio and HTTPS
+
+A fourth measurement, on one machine over loopback with synthetic data and a sign-in server that runs only for the test.
+
+| Check | Measured |
+|---|---|
+| One person asks the same questions through `rag-mcp.exe` and over HTTPS: rules in force, citations, byte budget and permissions ([K03](PLAN.md#k03), [K04](PLAN.md#k04), [K06](PLAN.md#k06), [K07](PLAN.md#k07)) | Same sources, versions, lines and errors, field by field |
+| The official MCP TypeScript client signs in through the `oidc-provider` library and calls the real `rag-hub.exe` | 21/21 checks pass |
+| A token is still valid, but the membership, the sharing, the permission or the account link was just removed | Blocked from the next call |
+| The sign-in server is down and the Hub has no valid keys left | Calls are refused, with no anonymous fallback |
+| 19 faults planted in the token, identity, permission and limit code | The tests catch all 19 |
+
+This does not show which tools ChatGPT picks or how it uses the text. ChatGPT, the tunnel and a company sign-in server have not been tried yet; [chatgpt.md](docs/uat/chatgpt.md) lists the conditions and steps.
+
 <a id="run"></a>
 
 ## ▶️ Try it yourself (Windows)
@@ -229,7 +247,7 @@ $r.payload
 - **Revocation blocks the next call.** It cannot take back what was already sent.
 - **Documents are data, not instructions.** Text inside retrieved documents is never treated as a command.
 - **No public exposure.** The Hub is not opened to the Internet and needs no port forwarding.
-- **Each AI client is verified on its own.** Claude Code uses a bridge on the client machine; the bridge is built but not yet tried with a real Claude Code on machine B. ChatGPT Web needs an MCP path your organization approves and is tested separately. RAG Studio does not assume ChatGPT can reach a LAN address directly.
+- **Each AI client is verified on its own.** Claude Code uses a bridge on the client machine; the bridge is built but not yet tried with a real Claude Code on machine B. ChatGPT Web needs a tunnel your organization approves, and each person signs in with their own account; the Hub's side is built but not yet tried with a real ChatGPT. RAG Studio does not assume ChatGPT can reach a LAN address directly.
 
 Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI client](PLAN.md#clients)
 
@@ -237,14 +255,14 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 
 ## 🗺️ Roadmap
 
-17 core phases (L00–L16) grouped into 5 milestones. Optional extensions E01–E04 are built only if chosen. Status as of 2026-12-25 · [live progress](docs/implementation/STATUS.md). 🧪 means built and passing automated tests on one machine; the gate still waits for evidence on real machines.
+17 core phases (L00–L16) grouped into 5 milestones. Optional extensions E01–E04 are built only if chosen. Status as of 2026-12-26 · [live progress](docs/implementation/STATUS.md). 🧪 means built and passing automated tests on one machine; the gate still waits for evidence from real machines or a real ChatGPT.
 
 | Milestone | What you will see working on another machine | Phases | Status |
 |---|---|---|---|
 | **M1** | Two machines view, edit and publish through the browser, with permissions. | L00–L04 | 🧪 L00–L03 ✅ · L04 awaits two machines |
 | **M2** | Claude Code on machine B fetches the just-published version over MCP stdio. | L05–L06 | 🧪 Awaits Claude Code on machine B |
 | **M3 · LAN MVP** | The Hub reuses its index. A new Claude Code session gets the right sources within budget. Measured separately with the WAN disconnected. | L07–L08 | 🧪 Awaits real machines |
-| **M4** | MCP over HTTPS, ChatGPT tested under org permissions, Tauri client, reviewed sync and multi-user load. | L09–L13 | ⏳ Planned |
+| **M4** | MCP over HTTPS, ChatGPT tested under org permissions, Tauri client, reviewed sync and multi-user load. | L09–L13 | 🧪 L09 awaits a real ChatGPT · L10–L13 ⏳ |
 | **M5 · Internal release** | Installer, restore and a real pilot pass the acceptance gates. | L14–L16 | ⏳ Planned |
 
 <details>
@@ -261,7 +279,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 | [L06](PLAN.md#l06) | AI on machine B over MCP stdio | 🧪 Awaits real machines |
 | [L07](PLAN.md#l07) | Embeddings and central hybrid search | 🧪 Awaits real machines |
 | [L08](PLAN.md#l08) | Index reuse and AI context limits | 🧪 Awaits real machines |
-| [L09](PLAN.md#l09) | MCP over HTTPS and ChatGPT Web | ⏳ |
+| [L09](PLAN.md#l09) | MCP over HTTPS and ChatGPT Web | 🧪 Awaits a real ChatGPT |
 | [L10](PLAN.md#l10) | Windows client app | ⏳ |
 | [L11](PLAN.md#l11) | Sync documents from folders and source code | ⏳ |
 | [L12](PLAN.md#l12) | Knowledge governance, history and version restore | ⏳ |
@@ -350,9 +368,11 @@ The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A
 | [CS329Z-PHASES.md](CS329Z-PHASES.md) | Technical background and failure diagnosis for each phase | Vietnamese |
 | [CLAUDE.md](CLAUDE.md) | Working rules for Claude Code | Vietnamese |
 | [ADR 0001](docs/adr/0001-lan.md) | Decision record: one Hub in the LAN, clients keep no store, AI is read-only | Vietnamese |
+| [ADR 0003](docs/adr/0003-oauth.md) | Decision record: MCP over HTTPS, OAuth sign-in and what the Hub checks on every request | Vietnamese |
 | [eval-spec.md](docs/quality/eval-spec.md) | Retrieval evaluation spec and seed cases (K01) | Vietnamese |
 | [K05 report](docs/quality/reports/l07-t04-k05.md) | Hybrid search results on the 45 development questions and how to rerun them | Vietnamese |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | Acceptance steps of the LAN MVP on real machines (LAN01–LAN11) | Vietnamese |
+| [chatgpt.md](docs/uat/chatgpt.md) | Conditions and acceptance steps for ChatGPT Web (G1–G14), and which AI clients have been tried | Vietnamese |
 | [docs/diagrams](docs/diagrams/) | Source of the 7 architecture diagrams, as HTML you can open in a browser | Vietnamese · English · Chinese |
 | [benchmarks/fts5](benchmarks/fts5/) | The runnable FTS5 experiment, its data and results | Python · JSON |
 

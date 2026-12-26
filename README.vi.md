@@ -20,11 +20,11 @@
 </div>
 
 > [!IMPORTANT]
-> **Đang phát triển, chưa có bản cài đặt và chưa đạt MVP.** Trạng thái ngày 2026-12-25.
+> **Đang phát triển, chưa có bản cài đặt và chưa đạt MVP.** Trạng thái ngày 2026-12-26.
 >
 > - ✅ **Đã đạt cổng ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** môi trường Windows, Hub Rust và giao diện Web dùng chung, HTTPS với người dùng và phân quyền, tài liệu có phiên bản (nháp, công bố, rút lại) và tìm kiếm BM25. Tiêu chí [K02](PLAN.md#k02) và [K03](PLAN.md#k03) đạt ở mức tìm theo từ khóa.
-> - 🧪 **Đã code, chờ thử trên máy thật ([L04](PLAN.md#l04)–[L08](PLAN.md#l08)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code, embedding và tìm kiếm hybrid có xếp hạng lại chạy trên Hub, tái sử dụng chỉ mục cùng trang Chỉ mục và giới hạn dữ liệu AI phải đọc. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách và Claude Code thật trên máy B.
-> - ⏳ **Tiếp theo:** chạy [các bước nghiệm thu MVP LAN](docs/uat/lan-mvp.md) trên máy thật, rồi tới MCP qua HTTPS và ChatGPT ([L09](PLAN.md#l09)). Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
+> - 🧪 **Đã code, chờ thử trên máy thật và với ChatGPT thật ([L04](PLAN.md#l04)–[L09](PLAN.md#l09)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code, embedding và tìm kiếm hybrid có xếp hạng lại chạy trên Hub, tái sử dụng chỉ mục cùng trang Chỉ mục và giới hạn dữ liệu AI phải đọc, và chính 3 công cụ đó qua HTTPS, mỗi người đăng nhập bằng OAuth. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách, Claude Code thật trên máy B và một workspace ChatGPT.
+> - ⏳ **Tiếp theo:** chạy [các bước nghiệm thu MVP LAN](docs/uat/lan-mvp.md) trên máy thật và [các bước thử ChatGPT](docs/uat/chatgpt.md) trong workspace thật, rồi tới ứng dụng Windows cho máy khách ([L10](PLAN.md#l10)). Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -65,9 +65,9 @@ Trong kiến trúc [Retrieval-Augmented Generation](https://arxiv.org/abs/2005.1
 
 ### Toàn cảnh hệ thống
 
-Ba máy, một Hub. Nét liền là phần đã có code, nét đứt là kế hoạch: ChatGPT ở [L09](PLAN.md#l09).
+Ba máy, một Hub. Nét liền là phần đã có code. Nét đứt là đường dành cho ChatGPT ([L09](PLAN.md#l09)): phần Hub đã có và đã thử trong lab, nhưng chưa có ChatGPT, tunnel hay máy chủ đăng nhập thật nào dùng đường này.
 
-![Máy A và máy B gọi một Hub trong LAN qua HTTPS. Hub kiểm quyền ở một cổng chung, giữ tài liệu và chỉ mục trong SQLite. Embedding và reranker chạy trong Hub. ChatGPT Web là kế hoạch.](docs/assets/diagrams/system.vi.png)
+![Máy A và máy B gọi một Hub trong LAN qua HTTPS. Hub kiểm quyền ở một cổng chung, giữ tài liệu và chỉ mục trong SQLite. Embedding và reranker chạy trong Hub. ChatGPT Web gọi MCP qua HTTPS, mỗi người đăng nhập ở máy chủ đăng nhập của tổ chức; đường này chưa thử với dịch vụ thật.](docs/assets/diagrams/system.vi.png)
 
 ### Từ công bố đến câu trả lời
 
@@ -95,6 +95,8 @@ Ba máy, một Hub. Nét liền là phần đã có code, nét đứt là kế h
 | `get_chunk` | Đọc tiếp một kết quả `partial` khi còn thiếu điều kiện hoặc ngoại lệ, có kiểm tra lại quyền và phiên bản. |
 | `index_status` | Kiểm tra độ mới của chỉ mục hoặc chẩn đoán tình trạng kết nối. |
 
+**Hai đường vào, một bộ công cụ.** Claude Code gọi công cụ qua `rag-mcp` bằng stdio. Ứng dụng AI đăng nhập bằng OAuth, chẳng hạn ChatGPT, gọi MCP của Hub qua HTTPS. Đường HTTPS tắt cho tới khi người vận hành cấu hình máy chủ đăng nhập. Người vận hành cũng liên kết danh tính đăng nhập của từng người với tài khoản trên Hub, còn mỗi người tự cho phép ứng dụng AI đọc từng project ở trang **Kết nối AI**. Quyền này có hạn 30 ngày và thu hồi được bất cứ lúc nào tại đó. [Thiết kế](docs/adr/0003-oauth.md)
+
 <details>
 <summary><b>Sơ đồ chi tiết: ghép thiết bị, crate Rust, mô hình dữ liệu</b></summary>
 
@@ -102,9 +104,9 @@ Ba máy, một Hub. Nét liền là phần đã có code, nét đứt là kế h
 
 ![Người dùng xin mã, máy B nhận mã, người dùng xác nhận, máy B đổi lấy token chỉ đọc. Sau khi thu hồi, lượt gọi kế tiếp bị từ chối.](docs/assets/diagrams/pairing.vi.png)
 
-**Các crate Rust.** Máy khách không chứa code Hub, cơ sở dữ liệu hay model.
+**Các crate Rust.** Máy khách không chứa code Hub, cơ sở dữ liệu hay model. Hai bên dùng chung máy chủ công cụ `rag-mcp-tools`.
 
-![Hub gồm rag-hub, models, documents, search, auth, index, store và core. Client gồm rag-mcp, rag-bridge và rag-mcp-tools, chỉ nối với Hub qua HTTPS.](docs/assets/diagrams/crates.vi.png)
+![Hub gồm rag-hub, mcp-http, models, documents, search, auth, index, store và core. Client gồm rag-mcp và rag-bridge, chỉ nối với Hub qua HTTPS. rag-mcp-tools là máy chủ của ba công cụ, dùng chung cho cả hai bên.](docs/assets/diagrams/crates.vi.png)
 
 **Mô hình dữ liệu.** Mỗi lượt tìm chỉ đọc snapshot đang hiệu lực.
 
@@ -191,6 +193,22 @@ Phép đo thứ ba: Hub Rust với model embedding thật, `rag-mcp.exe` và m�
 
 Đây là số byte của kết quả công cụ, không phải token. Claude Code thật, hai máy trong LAN và lúc ngắt WAN chưa được thử; các bước nằm trong [lan-mvp.md](docs/uat/lan-mvp.md). [Thiết kế và các mức giới hạn](docs/adr/0011-index-runs-and-read-budget.md)
 
+<a id="mcp-https"></a>
+
+### Cùng bộ công cụ qua stdio và HTTPS
+
+Phép đo thứ tư, trên một máy qua loopback, với dữ liệu giả lập và một máy chủ đăng nhập chỉ chạy trong lúc thử.
+
+| Phép thử | Kết quả đo |
+|---|---|
+| Một người hỏi cùng các câu qua `rag-mcp.exe` và qua HTTPS: quy định đang hiệu lực, trích dẫn, số byte và quyền ([K03](PLAN.md#k03), [K04](PLAN.md#k04), [K06](PLAN.md#k06), [K07](PLAN.md#k07)) | Cùng nguồn, phiên bản, dòng và mã lỗi, so từng trường |
+| Client MCP TypeScript chính thức đăng nhập qua thư viện `oidc-provider` rồi gọi `rag-hub.exe` thật | Đạt 21/21 kiểm tra |
+| Token còn hạn, nhưng người dùng vừa bị gỡ khỏi project, tài liệu vừa bị gỡ chia sẻ, quyền vừa bị thu hồi hoặc liên kết tài khoản vừa bị gỡ | Bị chặn từ lần gọi kế tiếp |
+| Máy chủ đăng nhập ngừng chạy và Hub không còn khóa hợp lệ | Từ chối mọi lần gọi, không chuyển sang ẩn danh |
+| Cố ý làm sai 19 chỗ trong phần kiểm token, danh tính, quyền và hạn mức | Test phát hiện cả 19 |
+
+Kết quả này không cho biết ChatGPT sẽ chọn công cụ nào hay dùng nội dung nhận được ra sao. ChatGPT, tunnel và máy chủ đăng nhập của tổ chức chưa được thử; điều kiện và các bước nằm trong [chatgpt.md](docs/uat/chatgpt.md).
+
 <a id="run"></a>
 
 ## ▶️ Tự kiểm chứng trên Windows
@@ -229,7 +247,7 @@ $r.payload
 - **Thu hồi chặn lần lấy tiếp theo.** Thu hồi không xóa được bản đã gửi.
 - **Tài liệu là dữ liệu, không phải lệnh.** Nội dung trong tài liệu truy xuất không bao giờ được coi là chỉ dẫn.
 - **Không mở ra Internet.** Hub không public ra Internet và không cần port forwarding.
-- **Mỗi client AI được kiểm riêng.** Claude Code dùng bridge trên máy khách; bridge đã có code nhưng chưa thử với Claude Code thật trên máy B. ChatGPT Web cần đường kết nối MCP được tổ chức cho phép và kiểm thử riêng. RAG Studio không giả định ChatGPT truy cập trực tiếp địa chỉ LAN.
+- **Mỗi client AI được kiểm riêng.** Claude Code dùng bridge trên máy khách; bridge đã có code nhưng chưa thử với Claude Code thật trên máy B. ChatGPT Web cần một tunnel được tổ chức cho phép và mỗi người đăng nhập bằng tài khoản của mình; phần Hub đã có code nhưng chưa thử với ChatGPT thật. RAG Studio không giả định ChatGPT truy cập trực tiếp địa chỉ LAN.
 
 Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều kiện từng kênh AI](PLAN.md#clients)
 
@@ -237,14 +255,14 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 
 ## 🗺️ Lộ trình
 
-17 phase chính (L00–L16) chia thành 5 mốc. Bốn nhánh mở rộng E01–E04 chỉ làm khi được chọn. Trạng thái ngày 2026-12-25 · [tiến độ thực tế](docs/implementation/STATUS.md). 🧪 nghĩa là đã code và qua kiểm thử tự động trên một máy, cổng còn chờ bằng chứng trên máy thật.
+17 phase chính (L00–L16) chia thành 5 mốc. Bốn nhánh mở rộng E01–E04 chỉ làm khi được chọn. Trạng thái ngày 2026-12-26 · [tiến độ thực tế](docs/implementation/STATUS.md). 🧪 nghĩa là đã code và qua kiểm thử tự động trên một máy, cổng còn chờ bằng chứng từ máy thật hoặc ChatGPT thật.
 
 | Mốc | Kết quả phải thấy trên máy khác | Phase | Trạng thái |
 |---|---|---|---|
 | **M1** | Hai máy xem, sửa và xuất bản qua trình duyệt với phân quyền. | L00–L04 | 🧪 L00–L03 ✅ · L04 chờ thử hai máy |
 | **M2** | Claude Code trên máy B dùng MCP stdio để lấy bản vừa công bố. | L05–L06 | 🧪 Chờ thử Claude Code trên máy B |
 | **M3 · MVP LAN** | Hub tái dùng chỉ mục. B mở phiên Claude Code mới, lấy đúng nguồn trong ngân sách. Đo riêng khi ngắt WAN. | L07–L08 | 🧪 Chờ thử trên máy thật |
-| **M4** | MCP HTTP, kiểm thử ChatGPT theo quyền, Tauri client, đồng bộ có duyệt và đo nhiều người. | L09–L13 | ⏳ Kế hoạch |
+| **M4** | MCP HTTP, kiểm thử ChatGPT theo quyền, Tauri client, đồng bộ có duyệt và đo nhiều người. | L09–L13 | 🧪 L09 chờ thử với ChatGPT thật · L10–L13 ⏳ |
 | **M5 · Phát hành nội bộ** | Bộ cài, restore và pilot thực tế đạt cổng nghiệm thu. | L14–L16 | ⏳ Kế hoạch |
 
 <details>
@@ -261,7 +279,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 | [L06](PLAN.md#l06) | Kết nối AI trên máy B qua MCP stdio | 🧪 Chờ thử trên máy thật |
 | [L07](PLAN.md#l07) | Embedding và tìm kiếm hybrid tập trung | 🧪 Chờ thử trên máy thật |
 | [L08](PLAN.md#l08) | Tái sử dụng chỉ mục và giới hạn ngữ cảnh AI | 🧪 Chờ thử trên máy thật |
-| [L09](PLAN.md#l09) | MCP qua HTTPS và kết nối ChatGPT Web | ⏳ |
+| [L09](PLAN.md#l09) | MCP qua HTTPS và kết nối ChatGPT Web | 🧪 Chờ thử với ChatGPT thật |
 | [L10](PLAN.md#l10) | Ứng dụng Windows cho máy khách | ⏳ |
 | [L11](PLAN.md#l11) | Đồng bộ tài liệu từ thư mục và nguồn code | ⏳ |
 | [L12](PLAN.md#l12) | Quản trị tri thức, lịch sử và khôi phục phiên bản | ⏳ |
@@ -347,9 +365,11 @@ Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04
 | [CS329Z-PHASES.md](CS329Z-PHASES.md) | Cơ sở kỹ thuật và cách phát hiện lỗi theo từng phase | Tiếng Việt |
 | [CLAUDE.md](CLAUDE.md) | Quy tắc làm việc cho Claude Code | Tiếng Việt |
 | [ADR 0001](docs/adr/0001-lan.md) | Quyết định: một Hub trong LAN, máy khách không giữ kho, AI chỉ đọc | Tiếng Việt |
+| [ADR 0003](docs/adr/0003-oauth.md) | Quyết định: MCP qua HTTPS, đăng nhập OAuth và những gì Hub kiểm ở mỗi yêu cầu | Tiếng Việt |
 | [eval-spec.md](docs/quality/eval-spec.md) | Đặc tả đánh giá truy xuất và các ca mẫu (K01) | Tiếng Việt |
 | [Báo cáo K05](docs/quality/reports/l07-t04-k05.md) | Kết quả đo tìm kiếm hybrid trên 45 câu phát triển và cách chạy lại | Tiếng Việt |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | Các bước nghiệm thu MVP LAN trên máy thật (LAN01–LAN11) | Tiếng Việt |
+| [chatgpt.md](docs/uat/chatgpt.md) | Điều kiện và các bước nghiệm thu ChatGPT Web (G1–G14), cùng danh sách client AI đã thử | Tiếng Việt |
 | [docs/diagrams](docs/diagrams/) | Nguồn của 7 sơ đồ kiến trúc, dạng HTML mở được trong trình duyệt | Việt · Anh · Trung |
 | [benchmarks/fts5](benchmarks/fts5/) | Phép thử FTS5 chạy được, dữ liệu và kết quả | Python · JSON |
 
