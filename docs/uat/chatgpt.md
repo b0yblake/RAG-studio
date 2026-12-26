@@ -2,7 +2,7 @@
 
 Phép thử này nghiệm thu [L09-T03](../../PLAN.md#l09) cho kênh ChatGPT: người dùng hỏi trong ChatGPT, ChatGPT gọi MCP của Hub qua tunnel, mỗi người đọc bằng danh tính của mình. Nó cần ChatGPT, tunnel và máy chủ đăng nhập thật. Không được thay bằng loopback, client thử nghiệm hay kết quả của Claude Code.
 
-> **Trạng thái hiện tại: `BLOCKED`.** Chưa có workspace ChatGPT, quyền tunnel, máy chủ đăng nhập của tổ chức và quyết định mở kênh cloud (mục 2). Chưa có bằng chứng nào cho thấy ChatGPT dùng được kho này.
+> **Trạng thái hiện tại: ngoài phạm vi bản đầu, `NOT_RUN`.** Ngày 2026-12-26 người dùng chọn bản đầu chỉ hỗ trợ Claude Code ([D30](../implementation/STATUS.md#blockers)). Muốn mở lại thì cần các điều kiện ở mục 2: chưa có workspace ChatGPT, quyền tunnel, máy chủ đăng nhập của tổ chức và quyết định mở kênh cloud (mục 2). Chưa có bằng chứng nào cho thấy ChatGPT dùng được kho này.
 
 Thiết kế: [ADR 0003](../adr/0003-oauth.md). Kết quả ghi vào hàng L09-T03 và cổng L09 trong [STATUS](../implementation/STATUS.md#tasks-l09).
 
@@ -16,7 +16,7 @@ Mỗi hàng chỉ nói về đúng host và phiên bản đã thử. Kết quả
 | Client MCP SDK TypeScript 1.32.3, giao thức 2025-11-25 | HTTPS | OAuth, PKCE, IdP `oidc-provider` 9.16.3 | Loopback, DEV, `rag-hub.exe` thật | Đạt trong lab | `scripts/smoke-http-mcp.ps1 -Profile lab` |
 | Cùng một người qua `rag-mcp.exe` và qua HTTPS | stdio và HTTPS | Thiết bị đã ghép; OAuth | Loopback, DEV | Đạt trong lab: K03, K04, K06, K07 trả lời giống nhau | `apps/mcp/tests/two_transports.rs` |
 | Claude Code | stdio | Thiết bị đã ghép | Máy B trong LAN | `BLOCKED` | [UAT L08](lan-mvp.md) |
-| **ChatGPT Web** | Tunnel → HTTPS | OAuth theo từng người | Workspace thật | **`BLOCKED`** | Mục 4 của tài liệu này |
+| **ChatGPT Web** | Tunnel → HTTPS | OAuth theo từng người | Workspace thật | **`NOT_RUN`**, ngoài bản đầu | Mục 4 của tài liệu này |
 | Claude trên cloud (connector) | HTTPS | OAuth | — | `NOT_RUN`, chưa được chọn | — |
 
 Client trong lab không phải AI. Nó không cho biết ChatGPT chọn tool nào, gọi bao nhiêu lần, hay có dùng đúng nguồn không.
