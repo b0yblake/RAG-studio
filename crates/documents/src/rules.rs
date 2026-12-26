@@ -4,8 +4,9 @@
 //! `(rule_id, scope)`, effective over the UTC interval `[from, to)`, which
 //! version it supersedes and which exception documents must be shown with
 //! it. Nothing is extracted from the text. Search then picks the versions
-//! in effect before ranking (`rag-search`). Until the editing screens of
-//! L12 these relations come from an admin fixture, through [`approve`].
+//! in effect before ranking (`rag-search`). People declare them through the
+//! profile of a document ([`crate::profiles`], L12); [`approve`] writes one
+//! directly, for data brought in and for tests.
 //!
 //! Relations are refused when they would be a cycle, point outside the
 //! project, be ambiguous (another key, or a version already superseded),
@@ -23,6 +24,7 @@ use std::collections::HashSet;
 use rag_auth::Principal;
 use rag_auth::audit::{self, Event, Outcome};
 use rag_auth::policy::Action;
+use rag_index::fold::composed;
 use rag_store::rusqlite::{self, Connection, OptionalExtension, Transaction, params};
 
 use crate::service::{allow_write, load_document};
@@ -101,14 +103,23 @@ pub fn is_utc_second(value: &str) -> bool {
         return false;
     }
     let number = |range: std::ops::Range<usize>| value[range].parse::<u32>().unwrap_or(99);
-    (1..=12).contains(&number(5..7))
-        && (1..=31).contains(&number(8..10))
+    let year = value[0..4].parse::<u32>().unwrap_or(0);
+    let days = match number(5..7) {
+        4 | 6 | 9 | 11 => 30,
+        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
+            29
+        }
+        2 => 28,
+        1..=12 => 31,
+        _ => return false,
+    };
+    (1..=days).contains(&number(8..10))
         && number(11..13) <= 23
         && number(14..16) <= 59
         && number(17..19) <= 59
 }
 
-fn valid_key(value: &str) -> bool {
+pub(crate) fn valid_key(value: &str) -> bool {
     let trimmed = value.trim();
     !trimmed.is_empty()
         && trimmed == value
@@ -116,18 +127,18 @@ fn valid_key(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
-struct Version {
-    id: String,
-    rule_id: String,
-    scope: String,
-    document_id: String,
+pub(crate) struct Version {
+    pub(crate) id: String,
+    pub(crate) rule_id: String,
+    pub(crate) scope: String,
+    pub(crate) document_id: String,
     from: String,
     to: Option<String>,
     supersedes: Option<String>,
     origin: String,
 }
 
-fn versions(conn: &Connection, project_id: &str) -> rusqlite::Result<Vec<Version>> {
+pub(crate) fn versions(conn: &Connection, project_id: &str) -> rusqlite::Result<Vec<Version>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, rule_id, scope, document_id, effective_from, effective_to, supersedes_id, origin
          FROM rule_versions WHERE project_id = ?1",
@@ -270,6 +281,30 @@ pub fn approve(
     )? {
         return Ok(Err(error));
     }
+    let all = versions(tx, project_id)?;
+    let required = match check(tx, project_id, new, &all, None)? {
+        Ok(required) => required,
+        Err(error) => return Ok(Err(error)),
+    };
+    let id = store(tx, actor, project_id, new, &required, None)?;
+    audit::record(tx, &event, Outcome::Ok)?;
+    Ok(Ok(
+        view(tx, &id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?
+    ))
+}
+
+/// Everything that must hold before a version is stored; `own` is the
+/// stored version it takes the place of, on the same document. Returns the
+/// exceptions, sorted and without repeats.
+pub(crate) fn check<'a>(
+    conn: &Connection,
+    project_id: &str,
+    new: &NewRuleVersion<'a>,
+    all: &[Version],
+    own: Option<&Version>,
+) -> DocResult<Vec<&'a str>> {
+    let own_id = own.map(|v| v.id.as_str());
+    let others = || all.iter().filter(|v| Some(v.id.as_str()) != own_id);
     if !valid_key(new.rule_id) || !valid_key(new.scope) {
         return Ok(Err(DocError::Invalid("invalid_rule_key")));
     }
@@ -279,28 +314,44 @@ pub fn approve(
     if new.effective_to.is_some_and(|to| to <= new.effective_from) {
         return Ok(Err(DocError::Invalid("invalid_effective_range")));
     }
-    if load_document(tx, project_id, new.document_id)?.is_none_or(|doc| doc.state != "active") {
+    if load_document(conn, project_id, new.document_id)?.is_none_or(|doc| doc.state != "active") {
         return Ok(Err(DocError::Conflict("rule_target_not_found")));
     }
-    let all = versions(tx, project_id)?;
-    if all.iter().any(|v| {
+    // Two spellings of one key would be two rules that never meet.
+    let spelled = |text: &str| composed(text).to_lowercase();
+    let (rule, scope) = (spelled(new.rule_id), spelled(new.scope));
+    if others().any(|v| {
+        (v.rule_id != new.rule_id || v.scope != new.scope)
+            && spelled(&v.rule_id) == rule
+            && spelled(&v.scope) == scope
+    }) {
+        return Ok(Err(DocError::Conflict("rule_key_spelling")));
+    }
+    // A version that another one replaces keeps its key.
+    if own.is_some_and(|own| {
+        (own.rule_id != new.rule_id || own.scope != new.scope)
+            && others().any(|v| v.supersedes.as_deref() == Some(own.id.as_str()))
+    }) {
+        return Ok(Err(DocError::Conflict("rule_ambiguous")));
+    }
+    if others().any(|v| {
         v.document_id == new.document_id && v.rule_id == new.rule_id && v.scope == new.scope
     }) {
         return Ok(Err(DocError::Conflict("rule_exists")));
     }
     let mut ancestors: Vec<&str> = Vec::new();
     if let Some(target) = new.supersedes {
-        let Some(old) = all.iter().find(|v| v.id == target) else {
+        let Some(old) = others().find(|v| v.id == target) else {
             // Unknown here, or a version of another project.
             return Ok(Err(DocError::Conflict("rule_target_not_found")));
         };
         if old.rule_id != new.rule_id || old.scope != new.scope {
             return Ok(Err(DocError::Conflict("rule_ambiguous")));
         }
-        if all.iter().any(|v| v.supersedes.as_deref() == Some(target)) {
+        if others().any(|v| v.supersedes.as_deref() == Some(target)) {
             return Ok(Err(DocError::Conflict("rule_ambiguous")));
         }
-        ancestors = chain(&all, &old.id);
+        ancestors = chain(all, &old.id);
         if ancestors.iter().any(|id| {
             all.iter()
                 .any(|v| v.id == *id && v.document_id == new.document_id)
@@ -308,33 +359,33 @@ pub fn approve(
             return Ok(Err(DocError::Conflict("rule_cycle")));
         }
     }
-    let mut required: Vec<&str> = new.requires.to_vec();
+    let mut required: Vec<&'a str> = new.requires.to_vec();
     required.sort_unstable();
     required.dedup();
     for doc in &required {
         if *doc == new.document_id {
             return Ok(Err(DocError::Conflict("rule_cycle")));
         }
-        if load_document(tx, project_id, doc)?.is_none() {
+        if load_document(conn, project_id, doc)?.is_none() {
             return Ok(Err(DocError::Conflict("rule_target_not_found")));
         }
-        if !published_active(tx, project_id, doc)? {
+        if !published_active(conn, project_id, doc)? {
             return Ok(Err(DocError::Conflict("rule_dependency_unapproved")));
         }
-        if requires_reaches(tx, project_id, doc, new.document_id)? {
+        if requires_reaches(conn, project_id, doc, new.document_id)? {
             return Ok(Err(DocError::Conflict("rule_cycle")));
         }
     }
     if new.origin == Origin::Approved
         && conflicting(
-            &all,
+            all,
             &Probe {
                 rule_id: new.rule_id,
                 scope: new.scope,
                 document_id: new.document_id,
                 from: new.effective_from,
                 to: new.effective_to,
-                own_id: None,
+                own_id,
             },
             &ancestors,
         )
@@ -342,12 +393,30 @@ pub fn approve(
     {
         return Ok(Err(DocError::Conflict("rule_conflict")));
     }
-    let id = new_id();
+    Ok(Ok(required))
+}
+
+/// Writes a checked version: a new one, or over `own` (its id stays, so
+/// the version that replaces it still names it).
+pub(crate) fn store(
+    tx: &Transaction<'_>,
+    actor: &Principal,
+    project_id: &str,
+    new: &NewRuleVersion<'_>,
+    required: &[&str],
+    own: Option<&str>,
+) -> rusqlite::Result<String> {
+    let id = own.map_or_else(new_id, str::to_owned);
     tx.execute(
         &format!(
             "INSERT INTO rule_versions (id, project_id, rule_id, scope, document_id, effective_from,
                                         effective_to, supersedes_id, origin, approved_by, approved_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, {NOW})"
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, {NOW})
+             ON CONFLICT(id) DO UPDATE SET
+                 rule_id = excluded.rule_id, scope = excluded.scope,
+                 effective_from = excluded.effective_from, effective_to = excluded.effective_to,
+                 supersedes_id = excluded.supersedes_id, origin = excluded.origin,
+                 approved_by = excluded.approved_by, approved_at = excluded.approved_at"
         ),
         params![
             id,
@@ -362,16 +431,17 @@ pub fn approve(
             actor.user_id
         ],
     )?;
-    for doc in &required {
+    tx.execute(
+        "DELETE FROM rule_requires WHERE rule_version_id = ?1",
+        [&id],
+    )?;
+    for doc in required {
         tx.execute(
             "INSERT INTO rule_requires (rule_version_id, required_document_id) VALUES (?1, ?2)",
             params![id, doc],
         )?;
     }
-    audit::record(tx, &event, Outcome::Ok)?;
-    Ok(Ok(
-        view(tx, &id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?
-    ))
+    Ok(id)
 }
 
 fn view(conn: &Connection, id: &str) -> rusqlite::Result<Option<RuleVersionView>> {
@@ -447,12 +517,16 @@ mod tests {
     fn utc_seconds_sort_as_time() {
         assert!(is_utc_second("2026-12-31T23:59:59Z"));
         assert!(is_utc_second("2027-01-01T00:00:00Z"));
+        assert!(is_utc_second("2028-02-29T00:00:00Z"));
         assert!("2026-12-31T23:59:59Z" < "2027-01-01T00:00:00Z");
         for bad in [
             "2027-01-01",
             "2027-01-01T00:00:00",
             "2027-01-01T00:00:00+07:00",
             "2027-13-01T00:00:00Z",
+            "2027-02-29T00:00:00Z",
+            "2027-04-31T00:00:00Z",
+            "2027-01-00T00:00:00Z",
             "2027-01-01T24:00:00Z",
             "2027-01-01 00:00:00Z",
             "2027-01-01T00:00:00.000Z",

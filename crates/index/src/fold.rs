@@ -29,6 +29,12 @@ pub fn fold(text: &str) -> String {
         .collect()
 }
 
+/// `text` with accents composed (NFC): one spelling for text that reads the
+/// same, whatever the keyboard or file it came from.
+pub fn composed(text: &str) -> String {
+    text.nfc().collect()
+}
+
 /// Folded words: maximal runs of letters and digits.
 pub fn words(text: &str) -> Vec<String> {
     fold(text)

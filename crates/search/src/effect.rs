@@ -31,6 +31,73 @@ pub struct Relations {
     pub conflicts: HashMap<String, Vec<String>>,
 }
 
+/// Why a published document that carries a rule is, or is not, what a
+/// search serves this caller now. For people who look at the library: the
+/// tools of an AI never say it (K03).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    InEffect,
+    /// Its interval has not started.
+    Scheduled,
+    /// Its interval is over.
+    Expired,
+    /// Another document took its place. Name it only to people who may see
+    /// that document; to others it is [`Self::Withheld`].
+    Replaced {
+        by: String,
+    },
+    /// Not served, for a reason this caller may not be told.
+    Withheld,
+}
+
+/// The standing of every document of the project that carries a rule, for
+/// the caller `served` was computed for (the documents in their scope).
+pub fn standings(
+    conn: &Connection,
+    project_id: &str,
+    now: &str,
+    served: &HashSet<&str>,
+) -> rusqlite::Result<HashMap<String, Standing>> {
+    let versions = load(conn, project_id)?;
+    if versions.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let published = published_ever(conn, project_id)?;
+    let mut out: HashMap<String, Standing> = HashMap::new();
+    for v in &versions {
+        let standing = if served.contains(v.document_id.as_str()) {
+            Standing::InEffect
+        } else if let Some(by) = replacement(&versions, &published, now, v) {
+            Standing::Replaced {
+                by: by.document_id.clone(),
+            }
+        } else if v.from.as_str() > now {
+            Standing::Scheduled
+        } else if v.to.as_deref().is_some_and(|to| to <= now) {
+            Standing::Expired
+        } else {
+            Standing::Withheld
+        };
+        out.entry(v.document_id.clone()).or_insert(standing);
+    }
+    Ok(out)
+}
+
+/// The version that has taken the place of `v` at `now`: published at least
+/// once and started.
+fn replacement<'a>(
+    versions: &'a [Version],
+    published: &HashSet<String>,
+    now: &str,
+    v: &Version,
+) -> Option<&'a Version> {
+    versions.iter().find(|w| {
+        w.supersedes.as_deref() == Some(v.id.as_str())
+            && published.contains(&w.document_id)
+            && w.from.as_str() <= now
+    })
+}
+
 struct Version {
     id: String,
     key: (String, String),
@@ -89,17 +156,12 @@ pub fn apply(
         return Ok((docs, Relations::default()));
     }
     let published = published_ever(conn, project_id)?;
-    let superseded: HashSet<&str> = versions
-        .iter()
-        .filter(|w| published.contains(&w.document_id) && w.from.as_str() <= now)
-        .filter_map(|w| w.supersedes.as_deref())
-        .collect();
     let in_effect: Vec<&Version> = versions
         .iter()
         .filter(|v| {
             v.from.as_str() <= now
                 && v.to.as_deref().is_none_or(|to| now < to)
-                && !superseded.contains(v.id.as_str())
+                && replacement(&versions, &published, now, v).is_none()
         })
         .collect();
     let carriers: HashSet<&str> = versions.iter().map(|v| v.document_id.as_str()).collect();

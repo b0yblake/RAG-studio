@@ -11,6 +11,8 @@
 //! error rolls back, the inner one is a business outcome.
 
 pub mod content;
+pub mod history;
+pub mod profiles;
 pub mod publish;
 pub mod rules;
 pub mod service;

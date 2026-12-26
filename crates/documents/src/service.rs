@@ -69,6 +69,8 @@ pub struct HeadView {
     pub size: i64,
     pub published_at: Option<String>,
     pub origin: Origin,
+    /// The earlier revision whose text this one brought back (L12).
+    pub restored_from: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +80,8 @@ pub struct DocumentView {
     pub path: String,
     pub media_type: MediaType,
     pub restricted: bool,
+    /// What the document is, when a person said so (`crate::profiles`).
+    pub kind: Option<String>,
     /// `active` or `withdrawn`.
     pub state: String,
     /// Changes whenever the head changes (publish, rollback, withdraw).
@@ -101,6 +105,8 @@ pub struct DraftView {
     pub created_at: String,
     pub updated_at: String,
     pub origin: Origin,
+    /// The earlier revision whose text this is, unchanged (L12).
+    pub restored_from: Option<String>,
 }
 
 /// A view together with the text it names.
@@ -191,6 +197,7 @@ pub(crate) struct DocRow {
     pub(crate) path: String,
     pub(crate) media_type: String,
     pub(crate) restricted: bool,
+    pub(crate) kind: Option<String>,
     pub(crate) state: String,
     pub(crate) etag: String,
     pub(crate) head_revision_id: Option<String>,
@@ -205,7 +212,7 @@ pub(crate) fn load_document(
 ) -> rusqlite::Result<Option<DocRow>> {
     conn.query_row(
         "SELECT id, project_id, path, media_type, restricted, state, etag, head_revision_id,
-                created_at, updated_at
+                created_at, updated_at, kind
          FROM documents WHERE id = ?1 AND project_id = ?2",
         params![document_id, project_id],
         |row| {
@@ -220,6 +227,7 @@ pub(crate) fn load_document(
                 head_revision_id: row.get(7)?,
                 created_at: row.get(8)?,
                 updated_at: row.get(9)?,
+                kind: row.get(10)?,
             })
         },
     )
@@ -229,7 +237,7 @@ pub(crate) fn load_document(
 pub(crate) fn head_view(conn: &Connection, revision_id: &str) -> rusqlite::Result<HeadView> {
     conn.query_row(
         "SELECT r.id, r.author_id, r.blob_hash, b.size, r.published_at,
-                r.source, r.git_commit, r.git_modified
+                r.source, r.git_commit, r.git_modified, r.restored_from
          FROM revisions r JOIN blobs b ON b.hash = r.blob_hash WHERE r.id = ?1",
         [revision_id],
         |row| {
@@ -240,6 +248,7 @@ pub(crate) fn head_view(conn: &Connection, revision_id: &str) -> rusqlite::Resul
                 size: row.get(3)?,
                 published_at: row.get(4)?,
                 origin: Origin::from_row(row, 5)?,
+                restored_from: row.get(8)?,
             })
         },
     )
@@ -256,6 +265,7 @@ pub(crate) fn document_view(conn: &Connection, row: DocRow) -> rusqlite::Result<
         path: row.path,
         media_type: MediaType::parse(&row.media_type).unwrap_or(MediaType::Text),
         restricted: row.restricted,
+        kind: row.kind,
         state: row.state,
         etag: row.etag,
         head,
@@ -268,7 +278,7 @@ pub(crate) fn load_draft(conn: &Connection, draft_id: &str) -> rusqlite::Result<
     conn.query_row(
         "SELECT d.id, d.document_id, d.base_revision_id, d.author_id, d.blob_hash, b.size,
                 d.etag, d.state, d.created_at, d.updated_at,
-                d.source, d.git_commit, d.git_modified
+                d.source, d.git_commit, d.git_modified, d.restored_from
          FROM drafts d JOIN blobs b ON b.hash = d.blob_hash WHERE d.id = ?1",
         [draft_id],
         |row| {
@@ -284,6 +294,7 @@ pub(crate) fn load_draft(conn: &Connection, draft_id: &str) -> rusqlite::Result<
                 created_at: row.get(8)?,
                 updated_at: row.get(9)?,
                 origin: Origin::from_row(row, 10)?,
+                restored_from: row.get(13)?,
             })
         },
     )
@@ -347,7 +358,8 @@ pub(crate) fn insert_draft(
     Ok(id)
 }
 
-/// Replaces the text of an open draft that still has `etag`.
+/// Replaces the text of an open draft that still has `etag`. A text taken
+/// from an earlier revision stays marked as such only while it is that text.
 pub(crate) fn update_draft(
     tx: &Transaction<'_>,
     draft: &DraftView,
@@ -358,7 +370,8 @@ pub(crate) fn update_draft(
     tx.execute(
         &format!(
             "UPDATE drafts SET blob_hash = ?2, etag = ?3, updated_at = {NOW},
-                               source = ?5, git_commit = ?6, git_modified = ?7
+                               source = ?5, git_commit = ?6, git_modified = ?7,
+                               restored_from = CASE WHEN blob_hash = ?2 THEN restored_from END
              WHERE id = ?1 AND etag = ?4 AND state = 'open'"
         ),
         params![
@@ -634,7 +647,7 @@ pub fn get_draft(
 /// Visibility of a document beyond the membership check: a document with
 /// no published head is visible only to people who may write it; a
 /// withdrawn one only to project admins (metadata, no text).
-fn visible_document(
+pub(crate) fn visible_document(
     conn: &Connection,
     actor: &Principal,
     project_id: &str,
@@ -801,7 +814,7 @@ pub fn list_documents(
 
 /// The caller's newest open or publishing draft of the document, with the
 /// last job the caller requested on it.
-fn my_draft(
+pub(crate) fn my_draft(
     conn: &Connection,
     user_id: &str,
     document_id: &str,

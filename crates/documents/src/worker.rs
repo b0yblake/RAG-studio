@@ -357,6 +357,9 @@ fn activate(
     if let Some(code) = crate::rules::publish_conflict(tx, &job.project_id, &doc.id)? {
         return finish(tx, job, "conflict", code, "open");
     }
+    if let Some(code) = crate::profiles::needs_approval(tx, &doc.id)? {
+        return finish(tx, job, "conflict", code, "open");
+    }
     let (Some(blob), Some(chunk_set)) = (&job.blob_hash, &job.chunk_set_id) else {
         return finish(tx, job, "failed", "not_indexed", "open");
     };
@@ -370,12 +373,20 @@ fn activate(
     };
     // The text of a rollback is the one of the revision it returns to, mark
     // included; the revision itself is a new one.
-    let origin = match (&job.draft_id, &job.source_revision_id) {
-        (Some(draft), _) => must_draft(tx, draft)?.origin,
-        (None, Some(revision)) => Origin {
+    let draft = match &job.draft_id {
+        Some(id) => Some(must_draft(tx, id)?),
+        None => None,
+    };
+    let restored_from = match &draft {
+        Some(draft) => draft.restored_from.clone(),
+        None => job.source_revision_id.clone(),
+    };
+    let origin = match (&restored_from, draft) {
+        (Some(revision), _) => Origin {
             source: "rollback".into(),
             ..head_view(tx, revision)?.origin
         },
+        (None, Some(draft)) => draft.origin,
         (None, None) => Origin::web(),
     };
     let (git_commit, git_modified) = origin.git_columns();
@@ -383,8 +394,9 @@ fn activate(
     tx.execute(
         &format!(
             "INSERT INTO revisions (id, document_id, parent_revision_id, author_id, blob_hash, state,
-                                    source, created_at, published_at, git_commit, git_modified)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'published', ?6, {NOW}, {NOW}, ?7, ?8)"
+                                    source, created_at, published_at, git_commit, git_modified,
+                                    restored_from)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'published', ?6, {NOW}, {NOW}, ?7, ?8, ?9)"
         ),
         params![
             revision,
@@ -394,7 +406,8 @@ fn activate(
             blob,
             origin.source,
             git_commit,
-            git_modified
+            git_modified,
+            restored_from
         ],
     )?;
     if let Some(previous) = &doc.head_revision_id {

@@ -57,6 +57,11 @@ pub static MIGRATIONS: &[Migration] = &[
         name: "folder_sync",
         sql: include_str!("../migrations/0009_folder_sync.sql"),
     },
+    Migration {
+        version: 10,
+        name: "knowledge",
+        sql: include_str!("../migrations/0010_knowledge.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {

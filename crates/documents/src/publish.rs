@@ -313,6 +313,9 @@ pub fn request_publish(
             etag: doc.etag,
         }));
     }
+    if let Some(code) = crate::profiles::needs_approval(tx, &doc.id)? {
+        return Ok(Err(DocError::Conflict(code)));
+    }
     if pending_job(tx, &doc.id)?.is_some() {
         return Ok(Err(DocError::Conflict("publish_in_progress")));
     }
@@ -412,6 +415,9 @@ pub fn request_rollback(
     }
     if doc.head_revision_id.as_deref() == Some(revision_id) {
         return Ok(Err(DocError::Conflict("already_head")));
+    }
+    if let Some(code) = crate::profiles::needs_approval(tx, &doc.id)? {
+        return Ok(Err(DocError::Conflict(code)));
     }
     if pending_job(tx, &doc.id)?.is_some() {
         return Ok(Err(DocError::Conflict("publish_in_progress")));
