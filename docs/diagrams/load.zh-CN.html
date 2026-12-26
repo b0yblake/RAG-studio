@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>多人同时提问时</title>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500&amp;family=Noto+Serif&amp;family=Noto+Sans+SC:wght@400;500;600&amp;family=Noto+Serif+SC&amp;display=swap" rel="stylesheet">
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: 'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif; background: #f5f5f5; color: #2d3142; padding: 3rem 2rem; }
+.frame { max-width: 1200px; margin: 0 auto; }
+.diagram-container { width: 100%; overflow-x: auto; }
+.eyebrow { font-family: 'Geist Mono', 'Noto Sans SC', ui-monospace, monospace; font-size: 0.7rem; color: #4f5d75; margin-bottom: 0.5rem; }
+h1 { font-family: 'Noto Serif SC', serif; font-size: 2rem; font-weight: 400; line-height: 1.2; margin-bottom: 1.5rem; }
+svg { width: 100%; min-width: 960px; display: block; }
+@media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+</style>
+</head>
+<body>
+<div class="frame">
+<p class="eyebrow">RAG Studio LAN</p>
+<h1>多人同时提问时</h1>
+<div class="diagram-container">
+<svg viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="load-zh-cn-title load-zh-cn-desc">
+<title id="load-zh-cn-title">多人同时提问时</title>
+<desc id="load-zh-cn-desc">Hub 先检查权限，然后让每人最多 2 个问题运行、6 个等待。等待超过 3 秒或运行超过 10 秒的问题会得到专门的错误代码，与找不到文档不同。Hub 会先估算重排序的时间；来不及的问题按 RRF 顺序返回，并附警告。</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker><marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker><marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker></defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<rect x="205" y="24" width="731" height="176" rx="8" fill="#f1f1f1" stroke="rgba(45,49,66,0.22)" stroke-width="1"/><text x="221" y="44" fill="#5a6580" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">Hub 内 · 一个问题的处理过程</text>
+<rect x="24" y="264" width="350" height="96" rx="8" fill="#ffffff" stroke="rgba(45,49,66,0.12)"/>
+<rect x="24" y="388" width="912" height="104" rx="8" fill="#ffffff" stroke="rgba(45,49,66,0.12)"/>
+<path d="M 188,104 L 223,104" fill="none" stroke="#2e5aa8" stroke-width="1.3" marker-end="url(#arrow-link)"/>
+<path d="M 371,104 L 406,104" fill="none" stroke="#4f5d75" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M 554,104 L 589,104" fill="none" stroke="#4f5d75" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M 737,104 L 772,104" fill="none" stroke="#4f5d75" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M 480,148 L 480,268" fill="none" stroke="#4f5d75" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M 663,148 L 663,268" fill="none" stroke="#4f5d75" stroke-width="1.3" marker-end="url(#arrow)"/>
+<path d="M 800,148 L 800,268" fill="none" stroke="#bf4520" stroke-width="1.3" marker-end="url(#arrow-accent)"/>
+<path d="M 862,148 L 862,268" fill="none" stroke="#4f5d75" stroke-width="1.3" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+<rect x="488" y="224" width="41" height="16" rx="2" fill="#f5f5f5"/><text x="492" y="236" fill="#5a6580" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">未轮到</text>
+<rect x="671" y="224" width="30" height="16" rx="2" fill="#f5f5f5"/><text x="675" y="236" fill="#5a6580" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">超时</text>
+<rect x="751" y="224" width="41" height="16" rx="2" fill="#f5f5f5"/><text x="788" y="236" fill="#5a6580" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="end">来得及</text>
+<rect x="870" y="224" width="41" height="16" rx="2" fill="#f5f5f5"/><text x="874" y="236" fill="#5a6580" font-size="11" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">来不及</text>
+<rect x="40" y="60" width="148" height="88" rx="6" fill="#e4e6e9" stroke="#5a6580"/><text x="114.0" y="92.0" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">问题</text><text x="114.0" y="109.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">Claude Code、API</text><text x="114.0" y="125.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">或资料库页面</text>
+<rect x="223" y="60" width="148" height="88" rx="6" fill="#ffffff" stroke="#2d3142"/><text x="297.0" y="92.0" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">1 · 权限</text><text x="297.0" y="109.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">人员、项目、渠道、</text><text x="297.0" y="125.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">每分钟限额</text>
+<rect x="406" y="60" width="148" height="88" rx="6" fill="#f1e7e4" stroke="#bf4520"/><text x="480.0" y="92.0" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">2 · 排队</text><text x="480.0" y="109.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">每人 2 个运行、</text><text x="480.0" y="125.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">6 个等待</text>
+<rect x="589" y="60" width="148" height="88" rx="6" fill="#ffffff" stroke="#2d3142"/><text x="663.0" y="92.0" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">3 · 检索</text><text x="663.0" y="109.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">BM25 与向量，</text><text x="663.0" y="125.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">向量保存在内存中</text>
+<rect x="772" y="60" width="148" height="88" rx="6" fill="#ffffff" stroke="#2d3142"/><text x="846.0" y="92.0" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">4 · 重排序</text><text x="846.0" y="109.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">先估算时间，</text><text x="846.0" y="125.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">来得及才评分</text>
+<rect x="406" y="268" width="148" height="88" rx="6" fill="#ebebed" stroke="#4f5d75"/><text x="480.0" y="300.0" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">search_busy</text><text x="480.0" y="317.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">503 · 等待超过 3 秒</text><text x="480.0" y="333.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">或队列已满</text>
+<rect x="589" y="268" width="148" height="88" rx="6" fill="#ebebed" stroke="#4f5d75"/><text x="663.0" y="300.0" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">search_timeout</text><text x="663.0" y="317.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">504 · 超过 10 秒</text><text x="663.0" y="333.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">Hub 停止该任务</text>
+<rect x="772" y="268" width="148" height="88" rx="6" fill="#e4e6e9" stroke="#5a6580"/><text x="846.0" y="300.0" fill="#2d3142" font-size="14" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">响应</text><text x="846.0" y="317.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">默认 3 条摘录</text><text x="846.0" y="333.0" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">已再次检查权限</text>
+<text x="40.0" y="288" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">繁忙不等于没有文档</text>
+<text x="40.0" y="308" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">过载有专门的错误代码。Web 页面和 AI 工具</text>
+<text x="40.0" y="325" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">会明确说明 Hub 正忙，</text>
+<text x="40.0" y="342" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">绝不会以空列表代替。</text>
+<text x="40.0" y="412" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">按人分配</text>
+<text x="40.0" y="432" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">增加机器不会增加名额。</text>
+<text x="40.0" y="449" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">整个 Hub 最多 32 个问题等待。</text>
+<text x="40.0" y="466" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">客户端离开后，该问题即停止处理。</text>
+<text x="344.0" y="412" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">发布同时进行</text>
+<text x="344.0" y="432" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">生成向量时会让路给检索，</text>
+<text x="344.0" y="449" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">每次最多 0.25 秒。完成之前，</text>
+<text x="344.0" y="466" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">该项目暂时只用关键词检索。</text>
+<text x="648.0" y="412" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">每一步都计时</text>
+<text x="648.0" y="432" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">项目管理员可以看到每一步的耗时、</text>
+<text x="648.0" y="449" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">退回关键词检索的次数和失败次数。</text>
+<text x="648.0" y="466" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">统计中不含问题或人名。</text>
+<line x1="24" y1="512" x2="936" y2="512" stroke="rgba(45,49,66,0.12)"/><rect x="24" y="526" width="24" height="12" rx="3" fill="#f1e7e4" stroke="#bf4520"/><text x="56" y="536" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">分配名额之处</text><line x1="142" y1="532" x2="166" y2="532" stroke="#bf4520" stroke-width="1.3"/><text x="174" y="536" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">重排序后的顺序</text><line x1="271" y1="532" x2="295" y2="532" stroke="#4f5d75" stroke-width="1.3" stroke-dasharray="5,4"/><text x="303" y="536" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">RRF 顺序，附警告</text><rect x="415" y="526" width="24" height="12" rx="3" fill="#ebebed" stroke="#4f5d75"/><text x="447" y="536" fill="#4f5d75" font-size="11" font-weight="400" font-family="'Geist', 'Noto Sans SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="start">专门的错误代码</text>
+</svg>
+</div>
+</div>
+</body>
+</html>

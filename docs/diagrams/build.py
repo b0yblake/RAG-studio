@@ -293,7 +293,7 @@ def ask():
 
 
 def publish():
-    c = Canvas(960, 592)
+    c = Canvas(960, 608)
     c.zone(208, 40, 740, 168, t("Worker trong Hub · mỗi mũi tên là một giao dịch ghi", "Worker inside the Hub · each arrow is one write transaction", "Hub 内的 worker · 每个箭头是一个写事务"))
     for x, name, subs, kind in (
         (28, t("Nháp", "Draft", "草稿"), (t("Chỉ tác giả và", "Author and", "仅作者与"), t("admin thấy", "admins only", "管理员可见")), "input"),
@@ -309,21 +309,22 @@ def publish():
         c.arrow([(x, 140), (end, 140)], "link" if x == 156 else "focal" if x == 740 else "flow")
         c.label(182 if x == 156 else (x + end) / 2, 140, s, mono, ground=PAPER if x == 156 else ZONE)
     c.node(424, 320, 152, 76, "conflict", ("base_changed", t("Không tự ghép", "Never auto-merged", "不自动合并")), mono=(0,))
-    c.node(600, 320, 152, 76, "cancelled", (t("Tài liệu đã bị rút", "Document withdrawn", "文档已撤回"),))
+    c.node(600, 320, 152, 76, "cancelled", (t("Có người hủy, hoặc", "By a person, or the", "用户取消，"), t("tài liệu đã bị rút", "document is withdrawn", "或文档已撤回")))
     c.node(776, 320, 152, 76, "failed", (t("Kèm mã lỗi", "With an error code", "附错误代码"),))
     c.arrow([(644, 184), (644, 256), (500, 256), (500, 320)])
     c.arrow([(676, 184), (676, 320)])
     c.arrow([(708, 184), (708, 256), (852, 256), (852, 320)])
     c.label(568, 256, t("bản gốc đã đổi", "base moved on", "基准版本已变"))
-    c.label(676, 288, t("đã rút", "withdrawn", "已撤回"), side="right")
+    c.label(676, 288, t("hủy hoặc rút", "cancel or withdraw", "取消或撤回"), side="right")
     c.label(784, 256, t("lỗi xử lý", "error", "处理出错"))
     c.arrow([(424, 358), (92, 358), (92, 184)], dash=True)
     c.label(250, 358, t("nháp mở lại để làm trên bản mới", "draft reopens on the new head", "草稿重新打开，基于新版本修改"))
-    c.columns(24, 424, 912, 104, [
+    c.columns(24, 424, 912, 120, [
         (t("Khi nhận yêu cầu", "When a request arrives", "收到请求时"),
          [t("If-Match: chặn ghi đè im lặng", "If-Match: no silent overwrite", "If-Match：防止静默覆盖"),
           t("Idempotency-Key: gửi lại nhận", "Idempotency-Key: a retry gets", "Idempotency-Key：重试得到"),
-          t("đúng job cũ", "the same job back", "同一个任务")]),
+          t("đúng job cũ", "the same job back", "同一个任务"),
+          t("Hủy được cho tới khi published", "Cancelling works until published", "published 之前都可以取消")]),
         (t("Trong giao dịch kích hoạt", "Inside the activation", "激活事务之内"),
          [t("Tạo revision, đổi head,", "Write revision, move head,", "写入版本，移动 head，"),
           t("dựng snapshot, chuyển project.", "build snapshot, switch project.", "构建快照，切换项目。"),
@@ -337,9 +338,9 @@ def publish():
               ("link", t("Yêu cầu của người dùng", "User request", "用户请求")),
               ("flow-dash", t("Quay lại chỉnh sửa", "Back to editing", "返回编辑"))])
     return c, t("Vòng đời một lần công bố", "Life of one publish", "一次发布的生命周期"), t(
-        "Nháp thành job queued, indexing, validating rồi published. Từ validating, job có thể kết thúc ở conflict, cancelled hoặc failed; conflict mở lại nháp.",
-        "A draft becomes a job that goes through queued, indexing, validating and published. From validating it may end in conflict, cancelled or failed; a conflict reopens the draft.",
-        "草稿成为任务，依次经过 queued、indexing、validating、published。validating 之后也可能以 conflict、cancelled 或 failed 结束；conflict 会重新打开草稿。")
+        "Nháp thành job queued, indexing, validating rồi published. Từ validating, job có thể kết thúc ở conflict, cancelled hoặc failed. Người yêu cầu và quản trị project hủy được job ở mọi bước trước published. Conflict và hủy đều mở lại nháp.",
+        "A draft becomes a job that goes through queued, indexing, validating and published. From validating it may end in conflict, cancelled or failed. The person who asked and project admins can cancel it at any step before published. A conflict and a cancellation both reopen the draft.",
+        "草稿成为任务，依次经过 queued、indexing、validating、published。validating 之后也可能以 conflict、cancelled 或 failed 结束。请求者和项目管理员可以在 published 之前的任何步骤取消。conflict 和取消都会重新打开草稿。")
 
 
 def rules():
@@ -515,6 +516,59 @@ def retrieval():
         "Hub 先确定可读范围与生效规则，再用 BM25 与向量检索、融合并重排序、补充例外，并在返回前再次检查权限。")
 
 
+def load():
+    c = Canvas(960, 560)
+    c.zone(205, 24, 731, 176, t("Trong Hub · đường đi của một câu hỏi", "Inside the Hub · the way of one question", "Hub 内 · 一个问题的处理过程"))
+    n = lambda x, y, name, *subs, kind="solid": c.node(x, y, 148, 88, name, subs, kind)
+    n(40, 60, t("Câu hỏi", "Question", "问题"), t("Claude Code, API", "Claude Code, the API", "Claude Code、API"), t("hoặc trang Thư viện", "or the Library page", "或资料库页面"), kind="input")
+    n(223, 60, t("1 · Kiểm quyền", "1 · Access", "1 · 权限"), t("Người, project, kênh,", "Person, project and", "人员、项目、渠道、"), t("hạn mức mỗi phút", "channel, rate limits", "每分钟限额"))
+    n(406, 60, t("2 · Chờ tới lượt", "2 · Take a turn", "2 · 排队"), t("Mỗi người 2 câu chạy", "2 running, 6 waiting", "每人 2 个运行、"), t("và 6 câu chờ", "for each person", "6 个等待"), kind="focal")
+    n(589, 60, t("3 · Tìm", "3 · Search", "3 · 检索"), t("BM25 và vector,", "BM25 and vectors,", "BM25 与向量，"), t("vector giữ trong RAM", "vectors kept in RAM", "向量保存在内存中"))
+    n(772, 60, t("4 · Xếp hạng lại", "4 · Rerank", "4 · 重排序"), t("Ước tính thời gian,", "Time is estimated,", "先估算时间，"), t("chỉ chấm nếu kịp", "run only if it fits", "来得及才评分"))
+    n(406, 268, "search_busy", t("503 · chờ quá 3 giây", "503 · waited over 3 s", "503 · 等待超过 3 秒"), t("hoặc hàng đợi đã đầy", "or the line is full", "或队列已满"), kind="store")
+    n(589, 268, "search_timeout", t("504 · quá 10 giây", "504 · over 10 s", "504 · 超过 10 秒"), t("Hub dừng câu đó", "the work is stopped", "Hub 停止该任务"), kind="store")
+    n(772, 268, t("Trả lời", "Reply", "响应"), t("Mặc định 3 trích đoạn", "3 excerpts by default", "默认 3 条摘录"), t("đã kiểm lại quyền", "access checked again", "已再次检查权限"), kind="input")
+    c.arrow([(188, 104), (223, 104)], "link")
+    for x in (371, 554, 737):
+        c.arrow([(x, 104), (x + 35, 104)])
+    c.arrow([(480, 148), (480, 268)])
+    c.label(480, 232, t("hết chỗ", "no turn", "未轮到"), side="right")
+    c.arrow([(663, 148), (663, 268)])
+    c.label(663, 232, t("quá lâu", "too long", "超时"), side="right")
+    c.arrow([(800, 148), (800, 268)], "focal")
+    c.label(800, 232, t("kịp", "in time", "来得及"), side="left")
+    c.arrow([(862, 148), (862, 268)], dash=True)
+    c.label(862, 232, t("không kịp", "too late", "来不及"), side="right")
+    c.columns(24, 264, 350, 96, [
+        (t("Hub bận khác với không có tài liệu", "Busy is not the same as no document", "繁忙不等于没有文档"),
+         [t("Quá tải có mã lỗi riêng. Trang Web và công", "Overload has error codes of its own. The Web", "过载有专门的错误代码。Web 页面和 AI 工具"),
+          t("cụ của AI nói rõ là Hub đang bận, không bao", "and the AI's tools say that the Hub is busy,", "会明确说明 Hub 正忙，"),
+          t("giờ trả về một danh sách rỗng.", "and never return an empty list instead.", "绝不会以空列表代替。")]),
+    ])
+    c.columns(24, 388, 912, 104, [
+        (t("Chia lượt theo người", "Shared by person", "按人分配"),
+         [t("Thêm máy không được thêm lượt.", "A second machine adds no turns.", "增加机器不会增加名额。"),
+          t("Cả Hub giữ tối đa 32 câu chờ.", "At most 32 questions wait in all.", "整个 Hub 最多 32 个问题等待。"),
+          t("Client rời đi thì câu đó dừng lại.", "If the client leaves, the work stops.", "客户端离开后，该问题即停止处理。")]),
+        (t("Công bố vẫn chạy cùng lúc", "Publishing goes on meanwhile", "发布同时进行"),
+         [t("Việc tạo vector nhường người đang tìm,", "Embedding gives way to searches, for", "生成向量时会让路给检索，"),
+          t("mỗi lần tối đa 0,25 giây. Trong lúc đó", "0.25 s at most each time. Until it is", "每次最多 0.25 秒。完成之前，"),
+          t("project tạm tìm bằng từ khóa.", "done, the project uses keywords only.", "该项目暂时只用关键词检索。")]),
+        (t("Đo từng bước", "Every step is timed", "每一步都计时"),
+         [t("Quản trị project thấy thời gian từng bước,", "Project admins see the time of each step,", "项目管理员可以看到每一步的耗时、"),
+          t("lượt lùi về từ khóa và lượt lỗi. Số liệu", "fallbacks and failures. The figures hold", "退回关键词检索的次数和失败次数。"),
+          t("không chứa câu hỏi hay tên người.", "no question and no name.", "统计中不含问题或人名。")]),
+    ])
+    c.legend([("focal", t("Nơi chia lượt", "Where turns are shared", "分配名额之处")),
+              ("focal-", t("Thứ tự của reranker", "Order of the reranker", "重排序后的顺序")),
+              ("flow-dash", t("Thứ tự RRF, kèm cảnh báo", "RRF order, with a warning", "RRF 顺序，附警告")),
+              ("store", t("Mã lỗi riêng", "Error of its own", "专门的错误代码"))])
+    return c, t("Khi nhiều người hỏi cùng lúc", "When many people ask at once", "多人同时提问时"), t(
+        "Hub kiểm quyền, rồi cho mỗi người 2 câu chạy và 6 câu chờ. Câu chờ quá 3 giây hoặc chạy quá 10 giây nhận mã lỗi riêng, khác với không có tài liệu. Hub ước tính trước thời gian xếp hạng lại; câu không kịp được trả theo thứ tự RRF kèm cảnh báo.",
+        "The Hub checks access, then lets each person have 2 questions running and 6 waiting. A question that waits over 3 seconds or runs over 10 gets an error of its own, which differs from finding no document. The Hub estimates the reranking time first; a question that would be late is answered in RRF order with a warning.",
+        "Hub 先检查权限，然后让每人最多 2 个问题运行、6 个等待。等待超过 3 秒或运行超过 10 秒的问题会得到专门的错误代码，与找不到文档不同。Hub 会先估算重排序的时间；来不及的问题按 RRF 顺序返回，并附警告。")
+
+
 def pairing():
     c = Canvas(960, 664)
     p, h, g, m = 116, 356, 604, 844
@@ -669,6 +723,7 @@ def data():
 
 
 DIAGRAMS = {"system": system, "ask": ask, "publish": publish, "rules": rules, "sync": sync, "retrieval": retrieval,
+            "load": load,
             "pairing": pairing, "crates": crates, "data": data}
 
 PAGE = """<!DOCTYPE html>
