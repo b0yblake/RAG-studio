@@ -217,6 +217,58 @@ pub fn by_category(scores: &[ProbeScore]) -> BTreeMap<String, Summary> {
     out
 }
 
+/// Least MRR@5 a reranker must add to stay on (PLAN L13-T03).
+pub const RERANK_MIN_GAIN: f64 = 0.02;
+
+/// One condition for keeping the reranker on, with both figures.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Condition {
+    pub name: &'static str,
+    pub rrf: f64,
+    pub reranked: f64,
+    pub met: bool,
+}
+
+/// PLAN L13-T03 over two runs of the same probes on the same snapshot, one
+/// in RRF order and one reranked: MRR@5 up by [`RERANK_MIN_GAIN`], and
+/// nothing lost. The time it takes is judged apart. Runs of other probes,
+/// or with errors, meet no condition.
+pub fn keep_reranker(rrf: &Summary, reranked: &Summary) -> Vec<Condition> {
+    let comparable = rrf.probes > 0
+        && rrf.probes == reranked.probes
+        && rrf.errors == 0
+        && reranked.errors == 0
+        && (rrf.hit_at5.den, rrf.refused.den) == (reranked.hit_at5.den, reranked.refused.den);
+    let condition = |name, rrf: f64, reranked: f64, met: bool| Condition {
+        name,
+        rrf,
+        reranked,
+        met: met && comparable,
+    };
+    let count = |f: &Frac| f.num as f64;
+    let no_less = |name, rrf: &Frac, reranked: &Frac| {
+        condition(name, count(rrf), count(reranked), reranked.num >= rrf.num)
+    };
+    vec![
+        condition(
+            "mrr_at5",
+            rrf.mrr_at5,
+            reranked.mrr_at5,
+            // Sums of simple fractions: allow for the last bits.
+            reranked.mrr_at5 - rrf.mrr_at5 >= RERANK_MIN_GAIN - 1e-9,
+        ),
+        no_less("hit_at5", &rrf.hit_at5, &reranked.hit_at5),
+        no_less("complete_at3", &rrf.complete_at3, &reranked.complete_at3),
+        no_less("refused", &rrf.refused, &reranked.refused),
+        condition(
+            "accepted_wrongly",
+            rrf.accepted_wrongly as f64,
+            reranked.accepted_wrongly as f64,
+            reranked.accepted_wrongly <= rrf.accepted_wrongly,
+        ),
+    ]
+}
+
 /// The probes of `manifest` in order, with their case.
 pub fn probes(manifest: &Manifest) -> Vec<(&Case, &Probe)> {
     manifest.probes().collect()
@@ -241,6 +293,41 @@ mod tests {
             pass: true,
             reasons: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_reranker_stays_only_when_it_gains_enough_and_loses_nothing() {
+        let rrf = Summary {
+            probes: 45,
+            hit_at5: Frac { num: 26, den: 36 },
+            complete_at3: Frac { num: 25, den: 36 },
+            mrr_at5: 0.70,
+            refused: Frac { num: 9, den: 9 },
+            ..Summary::default()
+        };
+        let mut better = rrf.clone();
+        better.mrr_at5 = 0.72;
+        let missed = |reranked: &Summary| -> Vec<&str> {
+            keep_reranker(&rrf, reranked)
+                .iter()
+                .filter(|c| !c.met)
+                .map(|c| c.name)
+                .collect()
+        };
+        assert!(missed(&better).is_empty(), "0.02 is enough");
+        let change = |f: fn(&mut Summary)| {
+            let mut other = better.clone();
+            f(&mut other);
+            missed(&other)
+        };
+        assert_eq!(change(|s| s.mrr_at5 = 0.7199), ["mrr_at5"]);
+        assert_eq!(change(|s| s.hit_at5.num = 25), ["hit_at5"]);
+        assert_eq!(change(|s| s.complete_at3.num = 24), ["complete_at3"]);
+        assert_eq!(change(|s| s.refused.num = 8), ["refused"]);
+        assert_eq!(change(|s| s.accepted_wrongly = 1), ["accepted_wrongly"]);
+        // Another set of probes, or errors, compare nothing.
+        assert_eq!(change(|s| s.probes = 44).len(), 5);
+        assert_eq!(change(|s| s.errors = 1).len(), 5);
     }
 
     /// Worked by hand: three probes with evidence (ranks 1, 2, none; groups

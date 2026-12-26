@@ -29,6 +29,14 @@ Before the run:
   a Hub that has one published (ADR 0010). -NoReranker measures the RRF order
   alone; result.json always says which of the two ran.
 
+-Compare (hybrid with the reranker, L13-T03) asks every probe twice on the
+same snapshot with the same query vector, in RRF order and reranked, and says
+whether the reranker is worth keeping: MRR@5 at least 0.02 higher, no fewer
+Hit@5, Complete@3 and refusals, no more wrong acceptances, no larger replies
+than K06 allows, and its p95 within its time budget. A condition missed is
+exit 1, and so is a decision other than the one locked in
+tests/eval/retrieval-config.json. The p95 under load is measured by bench.ps1.
+
 -Without relations|headings leaves one thing out of the temporary store, to
 see what it brings (K05). Such a run cannot meet -RequireK05.
 
@@ -62,6 +70,7 @@ param(
     [double]$MinBest = [double]::NaN,
     [double]$MinEach = [double]::NaN,
     [string]$OutDir = '',
+    [switch]$Compare,
     [switch]$RequireK05
 )
 
@@ -109,6 +118,10 @@ if (-not $OutDir) {
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $script:out = (Resolve-Path -LiteralPath $OutDir).Path
 $rerank = $Mode -eq 'hybrid' -and -not $NoReranker
+if ($Compare -and (-not $rerank -or $Without)) {
+    Write-Host 'eval: -Compare needs -Mode hybrid with the reranker, and nothing left out'
+    exit 2
+}
 $base = @{ manifest = (Get-RepoRelative $Manifest); manifest_sha256 = $sha; reranker = $rerank; without = $Without }
 function Format-Number([double]$Value) {
     [double]::IsNaN($Value) ? '' : $Value.ToString([System.Globalization.CultureInfo]::InvariantCulture)
@@ -157,6 +170,7 @@ $vars = @{
     RAG_EVAL_MIN_BEST = (Format-Number $MinBest)
     RAG_EVAL_MIN_EACH = (Format-Number $MinEach)
     RAG_EVAL_TRACE = ''
+    RAG_EVAL_COMPARE = ($Compare ? '1' : '')
     RAG_EVAL_WITHOUT = $Without
     RAG_TEST_MODEL_DIR = ($Mode -eq 'keyword' ? '' : $ModelDir)
     RAG_TEST_RUNTIME_DIR = ($Mode -eq 'keyword' ? '' : $RuntimeDir)
@@ -235,12 +249,30 @@ if ($Split -eq 'dev') {
     Write-Host 'K05: not judged on the seed split (dev only)'
 }
 
+# 7. Whether the reranker is worth keeping (PLAN L13-T03).
+$decision = $null
+if ($Compare) {
+    $c = $data.compared
+    $conditions = @($c.conditions | ForEach-Object { [ordered]@{ name = $_.name; rrf = [math]::Round($_.rrf, 3); reranked = [math]::Round($_.reranked, 3); met = $_.met } })
+    $conditions += [ordered]@{ name = 'reply_bytes_max'; rrf = $c.rrf_reply_bytes_k3_max; reranked = $q.reply_bytes_k3_max; met = ($q.reply_bytes_k3_max -le 12KB) }
+    $conditions += [ordered]@{ name = 'rerank_p95_ms'; rrf = 0; reranked = [math]::Round($r.ms_p95); met = ($r.ms_p95 -le $r.budget_ms) }
+    $keep = -not ($conditions | Where-Object { -not $_.met })
+    $decision = [ordered]@{ keep = $keep; conditions = $conditions; probes_changed = $c.changed.Count }
+    Write-Host ''
+    foreach ($one in $conditions) { Write-Host ("L13-T03 {0,-17} RRF {1,8}  reranked {2,8}  {3}" -f $one.name, $one.rrf, $one.reranked, ($one.met ? 'PASS' : 'FAIL')) }
+    Write-Host ("decision on this set: {0}" -f ($keep ? 'keep the reranker' : 'RRF order'))
+    if (-not $keep) { $problems += 'the reranker does not meet every condition of L13-T03' }
+    $locked = (Get-Content -LiteralPath (Join-Path $root 'tests/eval/retrieval-config.json') -Raw | ConvertFrom-Json).reranker.enabled
+    if ($locked -ne $keep) { $problems += "tests/eval/retrieval-config.json has reranker.enabled $locked" }
+}
+
 $extra = $base + @{
     seconds = $seconds
     report = (Get-RepoRelative $report)
     passed = (Format-Frac $all.passed)
     modes = $all.modes
     k05 = $k05
+    rerank_decision = $decision
     problems = $problems
 }
 if ($problems) {

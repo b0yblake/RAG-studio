@@ -20,6 +20,10 @@
 //! RAG_EVAL_MIN_BEST       score the best candidate must reach (default: the
 //!                         reranker's manifest)
 //! RAG_EVAL_MIN_EACH       score every other hit must reach (the same)
+//! RAG_EVAL_COMPARE        1: ask every probe a second time, on the same
+//!                         snapshot and with the same query vector, in RRF
+//!                         order; report both and whether the reranker is
+//!                         worth keeping (L13-T03; hybrid with a reranker)
 //! RAG_EVAL_TRACE          calibration trace path (JSON, vector and hybrid):
 //!                         every chunk of the store with its similarity to
 //!                         every probe, before any floor, for the input the
@@ -375,6 +379,11 @@ fn evaluation_run() {
         .unwrap_or(MIN_COVERAGE);
     let out = env("RAG_EVAL_OUT").map(PathBuf::from);
     let trace = env("RAG_EVAL_TRACE").map(PathBuf::from);
+    let compare = env("RAG_EVAL_COMPARE").is_some();
+    assert!(
+        !compare || scoring.is_some(),
+        "RAG_EVAL_COMPARE needs mode hybrid and a reranker"
+    );
     let mut traced: Vec<Value> = Vec::new();
     let mut trace_store: BTreeMap<String, Vec<Traced>> = BTreeMap::new();
 
@@ -488,6 +497,7 @@ fn evaluation_run() {
     let mut scores: Vec<ProbeScore> = Vec::new();
     let mut rows = Vec::new();
     let mut decided: Vec<Value> = Vec::new();
+    let (mut rrf_scores, mut rrf_bytes) = (Vec::<ProbeScore>::new(), Vec::new());
     let case_index: BTreeMap<&str, usize> = manifest
         .cases
         .iter()
@@ -516,7 +526,7 @@ fn evaluation_run() {
         }
         let model_id = model.as_ref().map(|m| m.model_id().to_owned());
         let reranked = std::cell::Cell::new(false);
-        let reply = |k: usize, search_ms: &mut Vec<f64>| -> String {
+        let reply = |k: usize, by_rank: bool, search_ms: &mut Vec<f64>| -> String {
             let vectors = match (&vector, &model_id) {
                 (Some(values), Some(model_id)) => Vectors::Ready(QueryVector {
                     model_id,
@@ -531,12 +541,12 @@ fn evaluation_run() {
                 None => Err("rerank_failed"),
             };
             let reranking = match &scoring {
-                Some(_) => Reranking::Ready(Rerank {
+                Some(_) if !by_rank => Reranking::Ready(Rerank {
                     scores: &scores,
                     min_best,
                     min_each,
                 }),
-                None => Reranking::Off,
+                _ => Reranking::Off,
             };
             let found = lab.read(|conn| {
                 search(
@@ -553,8 +563,8 @@ fn evaluation_run() {
                         eval_modes: true,
                         min_coverage: Some(min_coverage),
                         vector_cache: None,
-                        timer: None,
                         reranking,
+                        timer: None,
                     },
                     BASE,
                     manifest.as_of(probe),
@@ -569,17 +579,22 @@ fn evaluation_run() {
                 Err(error) => json!({ "error": error.to_string() }).to_string(),
             }
         };
-        let k3 = reply(manifest.defaults.k, &mut search_ms);
-        let k5 = reply(5, &mut search_ms);
+        let graded = |k3: &str, k5: &str| {
+            let calls = [Call::Search(k3.to_owned())];
+            let verdict = grade(&manifest, case, probe, &at.mapping, &calls);
+            metrics::score(case, probe, &at.mapping, &verdict, k3, k5)
+        };
+        if compare {
+            let mut apart = Vec::new();
+            let k3 = reply(manifest.defaults.k, true, &mut apart);
+            let k5 = reply(5, true, &mut apart);
+            rrf_bytes.push(k3.len() as f64);
+            rrf_scores.push(graded(&k3, &k5));
+        }
+        let k3 = reply(manifest.defaults.k, false, &mut search_ms);
+        let k5 = reply(5, false, &mut search_ms);
         reply_bytes.push(k3.len() as f64);
-        let verdict = grade(
-            &manifest,
-            case,
-            probe,
-            &at.mapping,
-            &[Call::Search(k3.clone())],
-        );
-        let score = metrics::score(case, probe, &at.mapping, &verdict, &k3, &k5);
+        let score = graded(&k3, &k5);
         rows.push(row_line(case, &score));
         if let Some(scoring) = &scoring {
             decided.push(json!({
@@ -612,6 +627,33 @@ fn evaluation_run() {
         })
     });
     let summary = metrics::by_category(&scores);
+    let compared = if compare {
+        let rrf = metrics::by_category(&rrf_scores);
+        let conditions = metrics::keep_reranker(&rrf["all"], &summary["all"]);
+        let changed: Vec<Value> = rrf_scores
+            .iter()
+            .zip(&scores)
+            .filter(|(a, b)| (a.rank5, a.groups_at3, a.pass) != (b.rank5, b.groups_at3, b.pass))
+            .map(|(a, b)| {
+                json!({
+                    "probe": a.probe,
+                    "category": a.category,
+                    "rrf": { "rank5": a.rank5, "groups_at3": a.groups_at3, "pass": a.pass },
+                    "reranked": { "rank5": b.rank5, "groups_at3": b.groups_at3, "pass": b.pass },
+                })
+            })
+            .collect();
+        json!({
+            "keep": conditions.iter().all(|c| c.met),
+            "conditions": conditions,
+            "rrf": rrf,
+            "rrf_reply_bytes_k3_mean": rrf_bytes.iter().sum::<f64>() / rrf_bytes.len().max(1) as f64,
+            "rrf_reply_bytes_k3_max": rrf_bytes.iter().copied().fold(0.0, f64::max),
+            "changed": changed,
+        })
+    } else {
+        Value::Null
+    };
     let chunker = lab
         .read(|conn| {
             rag_search::evidence::status(
@@ -652,6 +694,7 @@ fn evaluation_run() {
             "reply_bytes_k3_max": reply_bytes.iter().copied().fold(0.0, f64::max),
         },
         "reranker": rerank_report,
+        "compared": compared,
         "summary": summary,
         "probes": scores,
     });

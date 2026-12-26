@@ -1,0 +1,47 @@
+{
+  "schema": "rag-studio/retrieval-config@1",
+  "about": "What decides which passages a question gets. Locked before the holdout set is opened (PLAN L13). apps/hub/tests/retrieval_config.rs compares it with the code; changing a value here means measuring the dev set and the load again (ADR 0015).",
+  "chunking": {
+    "markdown": "md-lines-v1",
+    "code": "code-symbols-v1",
+    "max_chunk_bytes": 1200
+  },
+  "keyword": {
+    "bm25_weights": { "heading": 5.0, "text": 1.0, "codes": 10.0 },
+    "bm25_k1": 1.2,
+    "bm25_b": 0.75,
+    "min_coverage": 0.2,
+    "min_rarity_chunks": 50.0
+  },
+  "vector": {
+    "model": "multilingual-e5-small",
+    "manifest_sha256": "25a86c2aba4d35ddf4d7c7d9eafa4af82b965dfb65b505bdc8cd931052114f29",
+    "min_similarity": 0.85
+  },
+  "fusion": {
+    "candidates_per_branch": 30,
+    "rrf_k": 60.0
+  },
+  "reranker": {
+    "enabled": true,
+    "model": "bge-reranker-v2-m3-int8",
+    "manifest_sha256": "eae8b501f64cf707211ffe52e0ede8e184bd2d79d6bffc7050c4bd55f33d763d",
+    "candidates": 10,
+    "enough": 8,
+    "budget_ms": 2200
+  },
+  "runtime": {
+    "name": "onnxruntime",
+    "version": "1.31.0",
+    "manifest_sha256": "c3053ddfd9922aa68f1aa23068bdd31b1fd95b4c3dc9b90ac33312050e1ddb1d"
+  },
+  "reply": {
+    "default_k": 3,
+    "max_k": 10,
+    "max_excerpt_chars": 520
+  },
+  "dev_set": {
+    "manifest": "docs/quality/dev-manifest.json",
+    "sha256": "e3e481857ab6f7638c94ae85e4057f077fa24799279d1cf3dc995dc54baa21c5"
+  }
+}
