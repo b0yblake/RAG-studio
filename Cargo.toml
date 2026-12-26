@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/bridge", "apps/desktop/core", "apps/desktop/src-tauri", "apps/hub", "apps/mcp", "crates/auth", "crates/core", "crates/documents", "crates/eval", "crates/index", "crates/mcp-http", "crates/mcp-tools", "crates/models", "crates/search", "crates/store"]
+members = ["apps/bridge", "apps/desktop/core", "apps/desktop/src-tauri", "apps/hub", "apps/mcp", "crates/auth", "crates/core", "crates/documents", "crates/eval", "crates/index", "crates/mcp-http", "crates/mcp-tools", "crates/models", "crates/parser", "crates/search", "crates/store"]
 
 [workspace.package]
 version = "0.1.0"
@@ -30,3 +30,14 @@ opt-level = 3
 # optimisation a debug Hub spends most of its start in SHA-256.
 [profile.dev.package.sha2]
 opt-level = 3
+
+# Generated C parsers: a quarter of a megabyte of code takes seconds in a
+# debug Hub otherwise.
+[profile.dev.package.tree-sitter]
+opt-level = 3
+
+[profile.dev.package.tree-sitter-javascript]
+opt-level = 1
+
+[profile.dev.package.tree-sitter-typescript]
+opt-level = 1

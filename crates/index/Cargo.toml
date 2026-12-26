@@ -11,6 +11,7 @@ description = "Chunking with line locators, Vietnamese folding, literal codes an
 workspace = true
 
 [dependencies]
+rag-parser = { version = "0.1.0", path = "../parser" }
 rag-store = { version = "0.1.0", path = "../store" }
 sha2 = "0.11.3"
 unicode-normalization = "0.1.25"

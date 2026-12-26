@@ -9,10 +9,16 @@
 //! the heading search column, so a quote never mixes a title into a
 //! sentence.
 //!
+//! Source code (L11-T03) is cut the same way, with the symbols
+//! [`rag_parser`] finds in place of headings: a method's chunks hold that
+//! method and nothing of its neighbours, under `Class > method`. Unlike a
+//! heading, the declaration itself is part of the quoted text.
+//!
 //! Lines count from 1 and are the same for CRLF and LF files. Byte ranges
 //! are half-open, over the LF form (`\r\n` and lone `\r` become `\n`) and
 //! over the original bytes.
 
+use rag_parser::Language;
 use sha2::{Digest, Sha256};
 
 use crate::fold::{code_token, codes, words};
@@ -20,6 +26,18 @@ use crate::fold::{code_token, codes, words};
 /// Chunker identity: part of every chunk set key and input hash. Change it
 /// whenever the output for the same input can change.
 pub const CHUNKER: &str = "md-lines-v1";
+
+/// The same for source code, by itself so that a change to one kind never
+/// has the other indexed again.
+pub const CODE_CHUNKER: &str = "code-symbols-v1";
+
+/// The chunker for the document at `path`.
+pub fn chunker(path: &str) -> &'static str {
+    match Language::of(path) {
+        Some(_) => CODE_CHUNKER,
+        None => CHUNKER,
+    }
+}
 
 /// Upper bound of one chunk's `source_text` in UTF-8 bytes.
 pub const MAX_CHUNK_BYTES: usize = 1200;
@@ -142,16 +160,16 @@ struct Block {
     section: usize,
 }
 
+#[derive(Default)]
 struct Section {
     heading: String,
     path: String,
+    /// Other ways to write the name of a symbol, for the search columns.
+    names: String,
 }
 
 fn blocks(lf: &str, all: &[Line], markdown: bool) -> (Vec<Block>, Vec<Section>) {
-    let mut sections = vec![Section {
-        heading: String::new(),
-        path: String::new(),
-    }];
+    let mut sections = vec![Section::default()];
     let mut stack: Vec<(usize, String)> = Vec::new();
     let mut out: Vec<Block> = Vec::new();
     let mut open: Option<Block> = None;
@@ -185,6 +203,7 @@ fn blocks(lf: &str, all: &[Line], markdown: bool) -> (Vec<Block>, Vec<Section>) 
                     .map(|(_, t)| t.as_str())
                     .collect::<Vec<_>>()
                     .join(" > "),
+                names: String::new(),
             });
             continue;
         }
@@ -211,11 +230,99 @@ fn blocks(lf: &str, all: &[Line], markdown: bool) -> (Vec<Block>, Vec<Section>) 
     (out, sections)
 }
 
+/// Blocks and sections of source code: one section per symbol, and the
+/// first one for what is outside all of them. A line belongs to the
+/// innermost symbol on it, or to what is around them when it holds parts of
+/// several (minified code), so that no text goes under another's name.
+fn code_blocks(lf: &str, all: &[Line], language: Language) -> (Vec<Block>, Vec<Section>) {
+    let symbols = rag_parser::outline(language, lf).unwrap_or_default();
+    let mut sections = vec![Section::default()];
+    let mut owner = vec![(0, false); all.len()];
+    for symbol in &symbols {
+        let around = symbol.parent.map_or(0, |at| at + 1);
+        let index = sections.len();
+        for line in owner.iter_mut().take(symbol.last + 1).skip(symbol.first) {
+            *line = match *line {
+                (section, true) => (section, true),
+                (section, false) if section == around => (index, false),
+                _ => (around, true),
+            };
+        }
+        let within = |separator: &str| {
+            let parent = &sections[around].path;
+            if parent.is_empty() {
+                symbol.name.clone()
+            } else {
+                format!(
+                    "{}{separator}{}",
+                    parent.replace(" > ", separator),
+                    symbol.name
+                )
+            }
+        };
+        let (path, dotted) = (within(" > "), within("."));
+        sections.push(Section {
+            names: format!("{dotted} {}", split_name(&symbol.name)),
+            heading: symbol.name.clone(),
+            path,
+        });
+    }
+
+    let mut out: Vec<Block> = Vec::new();
+    let mut open: Option<Block> = None;
+    for (index, line) in all.iter().enumerate() {
+        let content = lf[line.lf_start..line.lf_end].trim();
+        if content.is_empty() {
+            out.extend(open.take());
+            continue;
+        }
+        let section = owner[index].0;
+        if let Some(block) = open.as_mut().filter(|block| block.section == section) {
+            block.last = index;
+            continue;
+        }
+        out.extend(open.take());
+        // The brackets that end a class say nothing on their own.
+        if content.chars().any(|c| !"{}()[];,".contains(c)) {
+            open = Some(Block {
+                first: index,
+                last: index,
+                section,
+            });
+        }
+    }
+    out.extend(open);
+    (out, sections)
+}
+
+/// `closeDailyBatch` as the words it is made of; empty for a single word.
+fn split_name(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 8);
+    let mut before = None;
+    for c in name.chars() {
+        if c.is_uppercase() && before.is_some_and(|b: char| b.is_lowercase() || b.is_numeric()) {
+            out.push(' ');
+        }
+        out.push(c);
+        before = Some(c);
+    }
+    if out.contains(' ') {
+        out
+    } else {
+        String::new()
+    }
+}
+
 /// Splits `text` into chunks. `path` is the logical path inside the
-/// project; it is part of the search context of every chunk.
+/// project; it is part of the search context of every chunk, and says
+/// whether the text is source code. `markdown` only matters when it is not.
 pub fn chunk_document(text: &str, path: &str, markdown: bool) -> Vec<Chunk> {
     let (lf, all) = lines(text);
-    let (blocks, sections) = blocks(&lf, &all, markdown);
+    let (blocks, sections) = match Language::of(path) {
+        Some(language) => code_blocks(&lf, &all, language),
+        None => blocks(&lf, &all, markdown),
+    };
+    let chunker = chunker(path);
 
     // Pieces: (first line, last line, lf byte range) no larger than the
     // limit; a longer single line is cut at character boundaries.
@@ -284,6 +391,7 @@ pub fn chunk_document(text: &str, path: &str, markdown: bool) -> Vec<Chunk> {
             let mut fts_codes: Vec<String> = codes(&source_text)
                 .into_iter()
                 .chain(codes(&section.path))
+                .chain(codes(&section.names))
                 .map(|code| code_token(&code))
                 .collect();
             fts_codes.dedup();
@@ -298,8 +406,8 @@ pub fn chunk_document(text: &str, path: &str, markdown: bool) -> Vec<Chunk> {
                 heading: section.heading.clone(),
                 section_path: section.path.clone(),
                 source_hash: sha256_hex(source_text.as_bytes()),
-                input_hash: sha256_hex(format!("{CHUNKER}\n{index_text}").as_bytes()),
-                fts_heading: words(&format!("{file_words} {}", section.path)),
+                input_hash: sha256_hex(format!("{chunker}\n{index_text}").as_bytes()),
+                fts_heading: words(&format!("{file_words} {} {}", section.path, section.names)),
                 fts_body: words(&source_text),
                 fts_codes,
                 source_text,
@@ -408,5 +516,159 @@ mod tests {
         for chunk in &chunks {
             assert_eq!(&lf[chunk.byte_start..chunk.byte_end], chunk.source_text);
         }
+    }
+
+    /// `section first-last` of every chunk.
+    fn listed(chunks: &[Chunk]) -> Vec<String> {
+        chunks
+            .iter()
+            .map(|c| format!("{} {}-{}", c.section_path, c.line_start, c.line_end))
+            .collect()
+    }
+
+    const CODE: &str = "\
+import { db } from './db';
+
+/** Pays at the end of the day. */
+export class PaymentService {
+  private open = 0;
+
+  /** Closes the day. */
+  close(day: string) {
+    return db.close(day);
+  }
+
+  cancel(id: string) {
+    this.close(id);
+  }
+}
+
+export const closeDay = () => new PaymentService().close('x');
+";
+
+    #[test]
+    fn code_is_cut_by_symbol_with_its_own_lines() {
+        let chunks = chunk_document(CODE, "src/pay.ts", false);
+        assert_eq!(
+            listed(&chunks),
+            [
+                " 1-1",
+                "PaymentService 3-5",
+                "PaymentService > close 7-10",
+                "PaymentService > cancel 12-14",
+                "closeDay 17-17",
+            ]
+        );
+        let close = &chunks[2];
+        assert_eq!(close.heading, "close");
+        assert!(
+            close
+                .source_text
+                .starts_with("  /** Closes the day. */\n  close(")
+        );
+        assert_eq!(&CODE[close.orig_start..close.orig_end], close.source_text);
+        assert!(!close.source_text.contains("cancel"));
+        assert!(
+            close
+                .index_text
+                .starts_with("src/pay.ts\nPaymentService > close\n\n")
+        );
+        // Found by the names people write.
+        assert!(
+            close
+                .fts_codes
+                .contains(&code_token("PaymentService.close"))
+        );
+        assert!(
+            chunks[4]
+                .fts_heading
+                .ends_with(&words("closeDay close Day"))
+        );
+        // The same lines from a CRLF checkout.
+        let crlf = chunk_document(&CODE.replace('\n', "\r\n"), "src/pay.ts", false);
+        assert_eq!(listed(&crlf), listed(&chunks));
+        assert_eq!(crlf[2].input_hash, close.input_hash);
+    }
+
+    #[test]
+    fn two_methods_of_one_name_keep_their_file_class_and_lines() {
+        let other = "\n\nclass RefundService {\n  close(day) {\n    return day;\n  }\n}\n";
+        let a = chunk_document(CODE, "src/pay.ts", false);
+        let b = chunk_document(other, "src/refund.js", false);
+        let close = |chunks: &[Chunk]| {
+            let found: Vec<Chunk> = chunks
+                .iter()
+                .filter(|c| c.heading == "close")
+                .cloned()
+                .collect();
+            assert_eq!(found.len(), 1);
+            found[0].clone()
+        };
+        let (a, b) = (close(&a), close(&b));
+        assert_eq!(a.section_path, "PaymentService > close");
+        assert_eq!((a.line_start, a.line_end), (7, 10));
+        assert_eq!(b.section_path, "RefundService > close");
+        assert_eq!((b.line_start, b.line_end), (4, 6));
+        assert_ne!(a.input_hash, b.input_hash);
+    }
+
+    #[test]
+    fn a_long_function_is_cut_between_its_blocks_and_stays_named() {
+        let step = format!("  step({});\n", "'x', ".repeat(60));
+        let long = format!("function run() {{\n{}}}\n", format!("{step}\n").repeat(12));
+        let chunks = chunk_document(&long, "run.ts", false);
+        assert!(chunks.len() > 2);
+        for chunk in &chunks {
+            assert_eq!(chunk.section_path, "run");
+            assert!(chunk.source_text.len() <= MAX_CHUNK_BYTES);
+            assert!(!chunk.source_text.starts_with('\n'));
+        }
+    }
+
+    #[test]
+    fn a_line_shared_by_several_symbols_is_given_to_none_of_them() {
+        let packed =
+            "function a(){return 1}function b(){return 2}function c(){return 3}\nfunction d(){}\n";
+        assert_eq!(
+            listed(&chunk_document(packed, "x.js", false)),
+            [" 1-1", "d 2-2"]
+        );
+        let class = "class A {\n  a() {} b() {}\n  c() {}\n}\n";
+        assert_eq!(
+            listed(&chunk_document(class, "x.js", false)),
+            ["A 1-2", "A > c 3-3"]
+        );
+    }
+
+    #[test]
+    fn code_that_has_no_outline_is_cut_like_text() {
+        let hostile = "a<b,".repeat(100_000);
+        let chunks = chunk_document(&hostile, "x.ts", false);
+        assert_eq!(
+            chunks.iter().map(|c| c.source_text.len()).sum::<usize>(),
+            hostile.len()
+        );
+        assert!(chunks.iter().all(|c| c.section_path.is_empty()));
+    }
+
+    /// Everything indexed before L11 keeps its keys: nothing is embedded
+    /// again because source code can now be indexed too.
+    #[test]
+    fn documents_keep_the_keys_they_had() {
+        for path in ["business/payment.md", "notes.txt"] {
+            assert_eq!(chunker(path), "md-lines-v1");
+            let chunk = &chunk_document(LF, path, path.ends_with(".md"))[0];
+            let input = format!("md-lines-v1\n{}", chunk.index_text);
+            assert_eq!(chunk.input_hash, sha256_hex(input.as_bytes()));
+            assert_eq!(
+                chunk.fts_heading,
+                words(&format!(
+                    "{} {}",
+                    path.replace(['/', '.'], " "),
+                    chunk.section_path
+                ))
+            );
+        }
+        assert_eq!(chunker("src/a.TSX"), CODE_CHUNKER);
     }
 }

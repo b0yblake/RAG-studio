@@ -6,6 +6,8 @@
 pub mod api;
 pub mod data_root;
 pub mod net;
+pub mod paths;
+pub mod secret;
 pub mod version;
 
 #[cfg(test)]

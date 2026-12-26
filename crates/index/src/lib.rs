@@ -15,11 +15,11 @@ pub mod runs;
 
 use rag_store::rusqlite::{self, OptionalExtension, Transaction, params};
 
-pub use chunk::{CHUNKER, Chunk, MAX_CHUNK_BYTES, chunk_document, lf_form};
+pub use chunk::{CHUNKER, CODE_CHUNKER, Chunk, MAX_CHUNK_BYTES, chunk_document, chunker, lf_form};
 
 /// Deterministic id of the chunk set for this input.
 pub fn chunk_set_id(project_id: &str, blob_hash: &str, path: &str) -> String {
-    let key = format!("{project_id}\n{blob_hash}\n{path}\n{CHUNKER}");
+    let key = format!("{project_id}\n{blob_hash}\n{path}\n{}", chunker(path));
     format!("cs{}", &chunk::sha256_hex(key.as_bytes())[..30])
 }
 
@@ -73,7 +73,7 @@ pub fn ensure_chunk_set(
             project_id,
             blob_hash,
             path,
-            CHUNKER,
+            chunker(path),
             chunks.len() as i64
         ],
     )?;
