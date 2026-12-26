@@ -1,0 +1,276 @@
+//! What may never leave the machine, whatever the person picked (L11-T01).
+//!
+//! The rules look at names first, so that most excluded files are never
+//! opened, then at the content of what is left. Each exclusion has a
+//! stable code the preview shows in words.
+
+use rag_core::{paths, secret};
+use serde::{Deserialize, Serialize};
+
+/// What a source sends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceKind {
+    /// Markdown under `docs/rag/` of the chosen folder, nothing else.
+    Docs,
+    /// TypeScript and JavaScript in the chosen folder.
+    Code,
+}
+
+/// The only folder a [`SourceKind::Docs`] source reads.
+pub const DOCS_FOLDER: &str = "docs/rag";
+
+/// Why a file or a folder is left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reason {
+    /// A symbolic link, a junction or another reparse point.
+    Link,
+    /// One of several names of the same file: the other name may be outside
+    /// the folder.
+    HardLink,
+    /// `.env` and its variants.
+    Environment,
+    /// A key, certificate store or credential file, by name.
+    KeyFile,
+    /// The text holds something shaped like a key or a token.
+    Secret,
+    Hidden,
+    /// Git ignores it.
+    Ignored,
+    Dependencies,
+    Generated,
+    /// A repository of its own inside the chosen one (a submodule, a clone):
+    /// it has its own branches and rules. Choose it as its own source.
+    OtherRepository,
+    /// Instructions for AI agents (`AGENTS.md`, `CLAUDE.md`): they speak to
+    /// a tool working in that folder, not to a reader of the library.
+    AgentInstructions,
+    TooLarge,
+    Empty,
+    /// Not UTF-8 text.
+    NotText,
+    /// The Hub cannot name a document this way.
+    UnsafeName,
+    /// Not a kind of file this source sends.
+    OtherType,
+    /// It could not be read: locked, or no permission.
+    Unreadable,
+}
+
+const DEPENDENCY_DIRS: &[&str] = &[
+    "node_modules",
+    "bower_components",
+    "jspm_packages",
+    "vendor",
+    "third_party",
+    "venv",
+    "site-packages",
+    "__pypackages__",
+    "packages-cache",
+];
+
+const GENERATED_DIRS: &[&str] = &[
+    "dist",
+    "build",
+    "out",
+    "target",
+    "coverage",
+    "generated",
+    "__generated__",
+    "__pycache__",
+    "storybook-static",
+    "typings",
+];
+
+const GENERATED_SUFFIXES: &[&str] = &[
+    ".min.js",
+    ".min.mjs",
+    ".min.cjs",
+    ".bundle.js",
+    ".generated.ts",
+    ".generated.tsx",
+    ".generated.js",
+    ".generated.md",
+    ".gen.ts",
+    ".gen.js",
+    ".g.ts",
+    "_pb.ts",
+    "_pb.js",
+    "_pb.d.ts",
+];
+
+const KEY_EXTENSIONS: &[&str] = &[
+    "pem", "key", "pfx", "p12", "ppk", "jks", "keystore", "kdbx", "asc", "gpg", "p8", "der", "crt",
+    "cer", "ovpn", "rdp",
+];
+
+const KEY_NAMES: &[&str] = &[
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+    "credentials",
+    "credentials.json",
+    "secrets.json",
+    "service-account.json",
+];
+
+/// Names decide before anything is opened. `folder` is one folder's name.
+pub fn folder_rule(folder: &str) -> Option<Reason> {
+    let name = folder.to_lowercase();
+    if DEPENDENCY_DIRS.contains(&name.as_str()) {
+        return Some(Reason::Dependencies);
+    }
+    if GENERATED_DIRS.contains(&name.as_str()) {
+        return Some(Reason::Generated);
+    }
+    name.starts_with('.').then_some(Reason::Hidden)
+}
+
+/// The rules on a file's name, then on its kind.
+pub fn file_rule(kind: SourceKind, name: &str) -> Option<Reason> {
+    let name = name.to_lowercase();
+    if name == ".env" || name.starts_with(".env.") || name.ends_with(".env") || name == ".envrc" {
+        return Some(Reason::Environment);
+    }
+    let extension = name.rsplit_once('.').map_or("", |(_, ext)| ext);
+    if KEY_EXTENSIONS.contains(&extension) || KEY_NAMES.contains(&name.as_str()) {
+        return Some(Reason::KeyFile);
+    }
+    if name.starts_with('.') {
+        return Some(Reason::Hidden);
+    }
+    if matches!(
+        name.as_str(),
+        "agents.md" | "claude.md" | "gemini.md" | "agents.override.md" | "claude.local.md"
+    ) {
+        return Some(Reason::AgentInstructions);
+    }
+    if GENERATED_SUFFIXES
+        .iter()
+        .any(|suffix| name.ends_with(suffix))
+    {
+        return Some(Reason::Generated);
+    }
+    let wanted = match kind {
+        SourceKind::Docs => extension == "md",
+        SourceKind::Code => paths::is_code(&name),
+    };
+    (!wanted).then_some(Reason::OtherType)
+}
+
+/// The rules on the text itself.
+pub fn content_rule(text: &str) -> Option<Reason> {
+    if text.trim().is_empty() {
+        return Some(Reason::Empty);
+    }
+    if secret::holds_secret(text) {
+        return Some(Reason::Secret);
+    }
+    let marked = text.lines().take(10).any(|line| {
+        line.contains("@generated")
+            || (line.contains("Code generated") && line.contains("DO NOT EDIT"))
+            || line.contains("<auto-generated")
+    });
+    if marked {
+        return Some(Reason::Generated);
+    }
+    // What the Hub refuses as text: control characters, bidi overrides.
+    let odd = text.char_indices().any(|(at, c)| {
+        (c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+            || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+            || (c == '\u{FEFF}' && at > 0)
+    });
+    odd.then_some(Reason::NotText)
+}
+
+/// Where a file goes on the Hub: `prefix`, then its path. `None` when the
+/// Hub could not name it.
+pub fn hub_path(prefix: &str, rel: &str) -> Option<String> {
+    let prefix = prefix.trim_matches('/');
+    let joined = if prefix.is_empty() {
+        rel.to_owned()
+    } else {
+        format!("{prefix}/{rel}")
+    };
+    paths::logical_path(&joined).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_that_never_leave_are_told_apart() {
+        for (name, reason) in [
+            (".env", Reason::Environment),
+            (".env.local", Reason::Environment),
+            ("prod.env", Reason::Environment),
+            (".envrc", Reason::Environment),
+            ("server.pem", Reason::KeyFile),
+            ("ID_RSA", Reason::KeyFile),
+            ("app.key", Reason::KeyFile),
+            ("credentials.json", Reason::KeyFile),
+            (".hidden.md", Reason::Hidden),
+            ("AGENTS.md", Reason::AgentInstructions),
+            ("Claude.md", Reason::AgentInstructions),
+            ("app.min.js", Reason::Generated),
+            ("api.generated.ts", Reason::Generated),
+            ("notes.docx", Reason::OtherType),
+            ("package-lock.json", Reason::OtherType),
+        ] {
+            for kind in [SourceKind::Docs, SourceKind::Code] {
+                assert_eq!(file_rule(kind, name), Some(reason), "{name}");
+            }
+        }
+        assert_eq!(file_rule(SourceKind::Docs, "Đối soát.md"), None);
+        assert_eq!(file_rule(SourceKind::Docs, "a.ts"), Some(Reason::OtherType));
+        assert_eq!(file_rule(SourceKind::Code, "App.tsx"), None);
+        assert_eq!(
+            file_rule(SourceKind::Code, "README.md"),
+            Some(Reason::OtherType)
+        );
+        for (folder, reason) in [
+            ("node_modules", Some(Reason::Dependencies)),
+            ("Vendor", Some(Reason::Dependencies)),
+            ("dist", Some(Reason::Generated)),
+            (".git", Some(Reason::Hidden)),
+            (".codegraph", Some(Reason::Hidden)),
+            ("src", None),
+            ("docs", None),
+        ] {
+            assert_eq!(folder_rule(folder), reason, "{folder}");
+        }
+    }
+
+    #[test]
+    fn content_is_checked_for_secrets_and_generated_marks() {
+        for (text, reason) in [
+            ("  \n", Reason::Empty),
+            (
+                "# Khóa\n-----BEGIN OPENSSH PRIVATE KEY-----\n",
+                Reason::Secret,
+            ),
+            ("// @generated by protoc\nexport {}\n", Reason::Generated),
+            ("nul\u{0}", Reason::NotText),
+            ("bidi\u{202E}", Reason::NotText),
+        ] {
+            assert_eq!(content_rule(text), Some(reason), "{text:?}");
+        }
+        assert_eq!(content_rule("\u{FEFF}# Có BOM ở đầu\r\n"), None);
+        assert_eq!(content_rule("export const a = 1;\n"), None);
+    }
+
+    #[test]
+    fn a_hub_path_is_the_prefix_and_the_path_or_nothing() {
+        assert_eq!(hub_path("", "a/b.md").as_deref(), Some("a/b.md"));
+        assert_eq!(
+            hub_path("/code/app/", "src/a.ts").as_deref(),
+            Some("code/app/src/a.ts")
+        );
+        for bad in ["[id].ts", "a/b/c/d/e/f/g/h/i.ts", "con.ts", "a&b.md"] {
+            assert_eq!(hub_path("", bad), None, "{bad}");
+        }
+    }
+}

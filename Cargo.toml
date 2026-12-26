@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/bridge", "apps/desktop/core", "apps/desktop/src-tauri", "apps/hub", "apps/mcp", "crates/auth", "crates/core", "crates/documents", "crates/eval", "crates/index", "crates/mcp-http", "crates/mcp-tools", "crates/models", "crates/parser", "crates/search", "crates/store"]
+members = ["apps/bridge", "apps/desktop/core", "apps/desktop/src-tauri", "apps/hub", "apps/mcp", "crates/auth", "crates/core", "crates/documents", "crates/eval", "crates/index", "crates/mcp-http", "crates/mcp-tools", "crates/models", "crates/parser", "crates/search", "crates/store", "crates/sync"]
 
 [workspace.package]
 version = "0.1.0"
