@@ -2,7 +2,7 @@
 
 | Trường | Giá trị |
 |---|---|
-| Trạng thái | **Đề xuất.** Chờ người dùng duyệt. Soạn bởi Claude Code (S005, L11). |
+| Trạng thái | **Đã duyệt** bởi người dùng 2026-12-26T13:12+07:00 ([STATUS D35](../implementation/STATUS.md#blockers)). Soạn bởi Claude Code (S005, L11). Muốn đổi quyết định thì viết ADR mới. |
 | Ngày | 2026-12-26 (S005) |
 | Nguồn | [PLAN.md L11](../../PLAN.md#l11), mục 3.1–3.4, K02, [CS329Z L11](../../CS329Z-PHASES.md#l11) |
 | Liên quan | [ADR 0005](0005-documents-and-search.md) (nháp, phiên bản, locator) · [ADR 0007](0007-device-pairing-and-ai-read.md) (ghép thiết bị) · [ADR 0012](0012-desktop-app.md) (ứng dụng Windows) · [API](../api/folder-sync.md) · [Hướng dẫn](../user/folder-sync.md) · [UAT](../uat/folder-sync.md) |
