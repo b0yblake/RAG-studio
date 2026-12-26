@@ -23,9 +23,9 @@
 > **Early development. Nothing to install yet, and not at MVP.** Status as of 2026-12-26.
 >
 > - ✅ **Gates passed ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** the Windows environment, the Rust Hub and shared web UI, HTTPS with users and permissions, versioned documents (draft, publish, withdraw) and BM25 search. Criteria [K02](PLAN.md#k02) and [K03](PLAN.md#k03) pass at the keyword-search level.
-> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L11](PLAN.md#l11)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio, embeddings with reranked hybrid search on the Hub, index reuse with an index page and limits on what the AI reads, the same 3 tools over HTTPS with OAuth sign-in, an optional Windows app that pairs a machine and connects folders to Claude Code, and drafts sent from a folder, including TypeScript and JavaScript source. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
+> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L12](PLAN.md#l12)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio, embeddings with reranked hybrid search on the Hub, index reuse with an index page and limits on what the AI reads, the same 3 tools over HTTPS with OAuth sign-in, an optional Windows app that pairs a machine and connects folders to Claude Code, drafts sent from a folder, including TypeScript and JavaScript source, and rules with an approved effective date, version history and restore. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
 > - 🎯 **The first release supports Claude Code only.** The Hub's side of the ChatGPT connection is built and off by default. It has not been tried with a real ChatGPT and is not part of the first release.
-> - ⏳ **Next:** the checks on real machines for the [LAN MVP](docs/uat/lan-mvp.md), the [Windows app](docs/uat/desktop.md) and [drafts from a folder](docs/uat/folder-sync.md), then document history and version restore ([L12](PLAN.md#l12)). See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
+> - ⏳ **Next:** the checks on real machines for the [LAN MVP](docs/uat/lan-mvp.md), the [Windows app](docs/uat/desktop.md), [drafts from a folder](docs/uat/folder-sync.md) and [rules and history](docs/uat/knowledge.md), then search quality and load with several machines ([L13](PLAN.md#l13)). See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -81,6 +81,21 @@ Three machines, one Hub. Solid lines are built. The dashed path is for ChatGPT (
 1. **Publish an approved version.** Drafts stay visible to editors only. If a new file replaces a 24-hour rule with 48 hours, a `supersedes` relation decides which rule is in force at lookup time.
 2. **Keep the context, preserve the wording.** The Hub splits documents by heading, or by symbol in source code, and adds the section path to the text used for search. The quoted excerpt keeps the original sentence and its position. This applies the idea behind [Contextual Retrieval](https://www.anthropic.com/engineering/contextual-retrieval) using the document's own structure.
 3. **Process only what changed.** The Hub compares input content and embedding settings, so chunks that are still valid get reused. Opening a new chat is never a reason to re-index. Permission changes take effect independently of vector computation. The **Index** page shows how many chunks each run created and reused, and a project admin can start a sync there ([measured results](#reuse)).
+
+### When a rule changes
+
+![An editor writes a draft and proposes a profile; it can be published only after a project admin approves. The Hub puts the rule into effect at its time and stops returning the one it replaces. Old versions stay in the history and can become a new draft. Withdrawing a rule does not bring the old one back.](docs/assets/diagrams/rules.en.png)
+
+Most documents need no extra step: publish them and the team finds them. A rule with an owner, an effective date or a document it replaces gets a **profile**.
+
+1. **An editor proposes, a project admin approves.** The profile holds the owner, the source, the dates, the replaced document and required exceptions. A document started from a template cannot be published before its profile is approved.
+2. **The Hub switches on the date.** The new rule can be published ahead of time. The Hub keeps serving the old one until that moment, then serves only the new one.
+3. **History keeps every published version.** Editors see who changed which line. Restoring an old text creates a draft, and publishing it adds the next version. Access and sharing stay as they are today.
+4. **A verified mistake becomes a document.** A bug note must name the sources it was checked against and the related tests. An AI can find it only after approval and publication. The Hub stores no questions and no conversations.
+
+The Hub cannot tell whether a text matches its source. The person who approves it checks that.
+
+[User guide (Vietnamese)](docs/user/knowledge.md) · [Design (Vietnamese)](docs/adr/0014-knowledge-profiles.md)
 
 ### When the documents live in a folder
 
@@ -263,6 +278,26 @@ A sixth measurement, on one machine over loopback: the real `rag-studio.exe`, an
 
 Two real machines at the same time, a real Claude Code, a sleeping computer and an unplugged network have not been tried yet. Keys are recognized by their shape, so a password written as an ordinary sentence is not detected. [folder-sync.md](docs/uat/folder-sync.md) lists the steps.
 
+<a id="rules"></a>
+
+### Rules, history and restore
+
+A seventh measurement, on one machine over loopback: an HTTPS Hub, two Edge windows signed in as an admin and an editor, and the real `rag-mcp.exe` as the reader's AI connection, with synthetic data. All 26 checks pass. The main ones:
+
+| Check | Measured |
+|---|---|
+| Publishing a 48-hour rule before its date | The AI still gets only 24 hours |
+| Reaching the date without publishing anything | Within 0.05 s the AI gets 48 hours and no longer 24. An open library page updates within 1.6 s (slowest of 6 runs) |
+| Two people change one profile at the same time | The second one is told, and keeps the text they typed |
+| Restoring the 24-hour text of a document | It becomes version 3. The AI reads it only after publication |
+| Opening the history after leaving the project | Refused, even for someone who was a member when version 1 was made |
+| Withdrawing the 48-hour rule | Neither 48 nor 24 hours is returned, also after a restart of the Hub |
+| Asking about a bug note in a new session | Found only after approval and publication, with the version the page shows |
+| Searching the Hub's data files and logs for the AI's questions | Not found |
+| 20 faults planted in the approval, history and page logic | The tests catch all 20 |
+
+Several real machines and a real Claude Code have not been tried yet, and no person has tried the screens: a script drives the browser. [knowledge.md](docs/uat/knowledge.md) lists the steps.
+
 <a id="run"></a>
 
 ## ▶️ Try it yourself (Windows)
@@ -317,7 +352,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 | **M1** | Two machines view, edit and publish through the browser, with permissions. | L00–L04 | 🧪 L00–L03 ✅ · L04 awaits two machines |
 | **M2** | Claude Code on machine B fetches the just-published version over MCP stdio. | L05–L06 | 🧪 Awaits Claude Code on machine B |
 | **M3 · LAN MVP** | The Hub reuses its index. A new Claude Code session gets the right sources within budget. Measured separately with the WAN disconnected. | L07–L08 | 🧪 Awaits real machines |
-| **M4** | MCP over HTTPS, the optional Windows app, reviewed sync and multi-user load. ChatGPT is outside the first release. | L09–L13 | 🧪 L09–L11 await real machines · L12, L13 ⏳ |
+| **M4** | MCP over HTTPS, the optional Windows app, reviewed sync, approved rules with history, and multi-user load. ChatGPT is outside the first release. | L09–L13 | 🧪 L09–L12 await real machines · L13 ⏳ |
 | **M5 · Internal release** | Installer, restore and a real pilot pass the acceptance gates. | L14–L16 | ⏳ Planned |
 
 <details>
@@ -337,7 +372,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 | [L09](PLAN.md#l09) | MCP over HTTPS and ChatGPT Web | 🧪 Awaits Claude Code on machine B · ChatGPT outside the first release |
 | [L10](PLAN.md#l10) | Windows client app | 🧪 Awaits real machines |
 | [L11](PLAN.md#l11) | Sync documents from folders and source code | 🧪 Awaits real machines |
-| [L12](PLAN.md#l12) | Knowledge governance, history and version restore | ⏳ |
+| [L12](PLAN.md#l12) | Knowledge governance, history and version restore | 🧪 Awaits real machines |
 | [L13](PLAN.md#l13) | Quality and multi-machine load | ⏳ |
 | [L14](PLAN.md#l14) | Backup, recovery and permission checks | ⏳ |
 | [L15](PLAN.md#l15) | Packaging the Hub and the Windows client | ⏳ |
@@ -407,7 +442,7 @@ Update the ledger after each task and stop at that phase's acceptance gate.
 - [STATUS.md](docs/implementation/STATUS.md) keeps the current position, the evidence and the next step.
 - [PLAN.md](PLAN.md#roadmap) sets the order of work and the definition of done.
 
-The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A publishes and machine B reads the right version. [L06](PLAN.md#l06) brings sources into Claude Code, [L08](PLAN.md#l08) checks index reuse across sessions, [L10](PLAN.md#l10) lets people set up the connection in a Windows app, and [L11](PLAN.md#l11) lets an Editor send drafts from a folder.
+The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A publishes and machine B reads the right version. [L06](PLAN.md#l06) brings sources into Claude Code, [L08](PLAN.md#l08) checks index reuse across sessions, [L10](PLAN.md#l10) lets people set up the connection in a Windows app, [L11](PLAN.md#l11) lets an Editor send drafts from a folder, and [L12](PLAN.md#l12) adds approved rules, history and restore.
 
 > [!NOTE]
 > The planning documents are written in Vietnamese, and `CLAUDE.md` asks Claude Code to work in Vietnamese.
@@ -426,15 +461,18 @@ The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A
 | [ADR 0003](docs/adr/0003-oauth.md) | Decision record: MCP over HTTPS, OAuth sign-in and what the Hub checks on every request | Vietnamese |
 | [ADR 0012](docs/adr/0012-desktop-app.md) | Decision record: the optional Windows app, what it may do and what it keeps on the client | Vietnamese |
 | [ADR 0013](docs/adr/0013-folder-sync.md) | Decision record: drafts from a folder, what may leave the machine and what the sending credential can do | Vietnamese |
+| [ADR 0014](docs/adr/0014-knowledge-profiles.md) | Decision record: profiles of rules, who approves them, history and restore | Vietnamese |
 | [eval-spec.md](docs/quality/eval-spec.md) | Retrieval evaluation spec and seed cases (K01) | Vietnamese |
 | [K05 report](docs/quality/reports/l07-t04-k05.md) | Hybrid search results on the 45 development questions and how to rerun them | Vietnamese |
 | [Windows app guide](docs/user/desktop.md) | How to add a Hub, pair a machine, connect a folder and revoke access | Vietnamese |
 | [Folder guide](docs/user/folder-sync.md) | How to choose files, read their state, work with Git branches and stop sending | Vietnamese |
+| [Rules and history guide](docs/user/knowledge.md) | How to propose and approve a rule, read its state, restore a text, record a bug, share and withdraw | Vietnamese |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | Acceptance steps of the LAN MVP on real machines (LAN01–LAN11) | Vietnamese |
 | [desktop.md](docs/uat/desktop.md) | Acceptance steps of the Windows app: one machine (W1–W7) and two machines (X1–X8) | Vietnamese |
 | [folder-sync.md](docs/uat/folder-sync.md) | Acceptance steps of drafts from a folder: one machine (F1–F7), CodeGraph (G1–G2) and two machines (Y1–Y6) | Vietnamese |
+| [knowledge.md](docs/uat/knowledge.md) | Acceptance steps of rules, history and the bug loop: one machine (Q1–Q6) and several machines (Z1–Z7) | Vietnamese |
 | [chatgpt.md](docs/uat/chatgpt.md) | Conditions and acceptance steps for ChatGPT Web (G1–G14), and which AI clients have been tried | Vietnamese |
-| [docs/diagrams](docs/diagrams/) | Source of the 8 architecture diagrams, as HTML you can open in a browser | Vietnamese · English · Chinese |
+| [docs/diagrams](docs/diagrams/) | Source of the 9 architecture diagrams, as HTML you can open in a browser | Vietnamese · English · Chinese |
 | [benchmarks/fts5](benchmarks/fts5/) | The runnable FTS5 experiment, its data and results | Python · JSON |
 
 ---
