@@ -69,6 +69,19 @@ pub enum StoreError {
     ShutdownTimeout,
 }
 
+impl StoreError {
+    /// The disk has no room left. What was asked for is not stored.
+    pub fn is_full(&self) -> bool {
+        match self {
+            Self::Io(error) => error.kind() == std::io::ErrorKind::StorageFull,
+            Self::Sqlite(error) | Self::MigrationFailed { source: error, .. } => {
+                error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
+            }
+            _ => false,
+        }
+    }
+}
+
 type Job = Box<dyn FnOnce(&mut Connection) + Send + 'static>;
 
 pub struct Store {

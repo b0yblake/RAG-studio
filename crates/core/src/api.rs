@@ -208,6 +208,8 @@ pub mod error_code {
     pub const PAYLOAD_TOO_LARGE: &str = "payload_too_large";
     /// The store could not answer; the request is denied (fail closed).
     pub const UNAVAILABLE: &str = "unavailable";
+    /// The Hub's disk is full: nothing of this request was saved (503).
+    pub const STORAGE_FULL: &str = "storage_full";
     /// A document is over the pilot limit of 512 KiB (413).
     pub const DOCUMENT_TOO_LARGE: &str = "document_too_large";
     /// A write without `If-Match`, or with `*` (428).

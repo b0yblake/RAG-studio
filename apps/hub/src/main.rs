@@ -429,7 +429,7 @@ fn resolve(args: &HubArgs) -> Result<HubConfig, ExitCode> {
 }
 
 fn run_console(args: &HubArgs) -> ExitCode {
-    logging::init_console();
+    let _log = logging::init_console();
     let config = match resolve(args) {
         Ok(config) => config,
         Err(exit) => return exit,

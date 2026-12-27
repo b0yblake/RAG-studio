@@ -1,65 +1,14 @@
 //! Tests against the real `rag-hub` executable.
 
 mod common;
+#[path = "common/process.rs"]
+mod hub_process;
 
-use std::io::{BufRead, BufReader};
 use std::net::SocketAddr;
-use std::process::{Child, Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-const EXE: &str = env!("CARGO_BIN_EXE_rag-hub");
-
-struct HubProcess {
-    child: Child,
-    addr: SocketAddr,
-}
-
-impl Drop for HubProcess {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-fn spawn_hub(data_root: &std::path::Path) -> HubProcess {
-    spawn_hub_with(data_root, |_| {})
-}
-
-fn spawn_hub_with(data_root: &std::path::Path, customize: impl FnOnce(&mut Command)) -> HubProcess {
-    let mut command = Command::new(EXE);
-    command
-        .args(["run", "--bind", "127.0.0.1:0", "--data-root"])
-        .arg(data_root)
-        .env_remove("RAG_HUB_DATA_ROOT")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    customize(&mut command);
-    let mut child = command.spawn().expect("spawn rag-hub");
-    let stdout = child.stdout.take().expect("stdout");
-    let mut line = String::new();
-    BufReader::new(stdout)
-        .read_line(&mut line)
-        .expect("read listening line");
-    let addr = line
-        .trim()
-        .strip_prefix("listening http://")
-        .unwrap_or_else(|| panic!("unexpected first line: {line:?}"))
-        .parse()
-        .expect("addr");
-    HubProcess { child, addr }
-}
-
-fn run_to_exit(args: &[&str]) -> (i32, String) {
-    let output = Command::new(EXE)
-        .args(args)
-        .env_remove("RAG_HUB_DATA_ROOT")
-        .output()
-        .expect("run rag-hub");
-    (
-        output.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
-}
+use hub_process::*;
 
 #[test]
 fn second_process_on_the_same_data_root_exits_with_code_3() {
@@ -177,44 +126,6 @@ fn killed_hub_restarts_on_the_same_data_root_with_an_intact_database() {
     let (status, body) = common::wait_until_settled(second.addr);
     assert_eq!(status, 200, "{body}");
     assert!(started.elapsed() < Duration::from_secs(20));
-}
-
-const LAB_PASSWORD: &str = "lab only passphrase 0001";
-
-fn create_operator(
-    data_root: &std::path::Path,
-    login: &str,
-    stdin_text: &str,
-) -> (i32, String, String) {
-    use std::io::Write;
-    let mut child = Command::new(EXE)
-        .args([
-            "admin",
-            "create-operator",
-            "--password-stdin",
-            "--login",
-            login,
-            "--data-root",
-        ])
-        .arg(data_root)
-        .env_remove("RAG_HUB_DATA_ROOT")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn admin");
-    child
-        .stdin
-        .take()
-        .expect("stdin")
-        .write_all(stdin_text.as_bytes())
-        .expect("write stdin");
-    let output = child.wait_with_output().expect("admin output");
-    (
-        output.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&output.stdout).into_owned(),
-        String::from_utf8_lossy(&output.stderr).into_owned(),
-    )
 }
 
 #[test]

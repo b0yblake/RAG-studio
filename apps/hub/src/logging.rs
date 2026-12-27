@@ -13,15 +13,20 @@ fn filter() -> EnvFilter {
     EnvFilter::try_from_env(LOG_ENV).unwrap_or_else(|_| EnvFilter::new("info"))
 }
 
-pub fn init_console() {
+/// Standard error may be a pipe whose reader has stopped: writing to it
+/// directly would then stop every request. A queue stands in between, and
+/// drops lines when it is full. The guard must live until the process ends,
+/// or the last lines are lost.
+pub fn init_console() -> WorkerGuard {
+    let (writer, guard) = tracing_appender::non_blocking(std::io::stderr());
     let _ = tracing_subscriber::fmt()
         .with_env_filter(filter())
-        .with_writer(std::io::stderr)
+        .with_writer(writer)
         .try_init();
+    guard
 }
 
-/// Returns a guard that must live until the process ends, or the last log
-/// lines are lost.
+/// The guard must live until the process ends, or the last lines are lost.
 pub fn init_file(logs_dir: &Path) -> std::io::Result<WorkerGuard> {
     std::fs::create_dir_all(logs_dir)?;
     let appender = tracing_appender::rolling::Builder::new()

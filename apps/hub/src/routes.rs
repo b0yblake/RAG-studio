@@ -163,6 +163,8 @@ pub(crate) enum Fail {
     Doc(DocError),
     /// The store did not answer. Logged; the client sees `unavailable`.
     Store(String),
+    /// The disk is full: nothing of the request was saved.
+    Full,
     /// The store is not open (starting, failed or stopping).
     NotReady,
     /// What was asked cannot run now (e.g. `hybrid_unavailable`): 503 with
@@ -219,6 +221,7 @@ impl Fail {
             },
             Self::Doc(_) => "document",
             Self::Store(_) | Self::NotReady => error_code::UNAVAILABLE,
+            Self::Full => error_code::STORAGE_FULL,
             Self::Unavailable(code) => code,
             Self::Busy => error_code::SEARCH_BUSY,
             Self::TookTooLong => error_code::SEARCH_TIMEOUT,
@@ -279,6 +282,14 @@ impl Fail {
                     StatusCode::SERVICE_UNAVAILABLE,
                     error_code::UNAVAILABLE,
                     "the Hub cannot answer now",
+                )
+            }
+            Self::Full => {
+                tracing::error!(request_id = %ctx.request_id, "the disk is full; nothing was saved");
+                ctx.error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    error_code::STORAGE_FULL,
+                    "the disk of the Hub is full; nothing was saved",
                 )
             }
             Self::NotReady => ctx.error(
@@ -407,6 +418,16 @@ fn store_fail(error: impl std::fmt::Display) -> Fail {
     Fail::Store(error.to_string())
 }
 
+impl From<StoreError> for Fail {
+    fn from(error: StoreError) -> Self {
+        if error.is_full() {
+            Self::Full
+        } else {
+            store_fail(error)
+        }
+    }
+}
+
 pub(crate) async fn read<T: Send + 'static>(
     state: &AppState,
     f: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
@@ -415,7 +436,7 @@ pub(crate) async fn read<T: Send + 'static>(
     tokio::task::spawn_blocking(move || store.read(|conn| f(conn).map_err(StoreError::from)))
         .await
         .map_err(store_fail)?
-        .map_err(store_fail)
+        .map_err(Fail::from)
 }
 
 pub(crate) async fn write<T: Send + 'static>(
@@ -426,7 +447,7 @@ pub(crate) async fn write<T: Send + 'static>(
     tokio::task::spawn_blocking(move || store.write(move |tx| f(tx).map_err(StoreError::from)))
         .await
         .map_err(store_fail)?
-        .map_err(store_fail)
+        .map_err(Fail::from)
 }
 
 /// Records a denied request. Best effort: the request stays denied even if
@@ -807,7 +828,7 @@ async fn login(
     let (principal, session) = match outcome {
         Ok(Ok(Ok(pair))) => pair,
         Ok(Ok(Err(error))) => return Fail::Auth(error).respond(&ctx),
-        Ok(Err(error)) => return store_fail(error).respond(&ctx),
+        Ok(Err(error)) => return Fail::from(error).respond(&ctx),
         Err(error) => return store_fail(error).respond(&ctx),
     };
     let mut response = Json(LoginReply {
@@ -917,7 +938,7 @@ async fn change_password(
     match outcome {
         Ok(Ok(Ok(()))) => StatusCode::NO_CONTENT.into_response(),
         Ok(Ok(Err(error))) => Fail::Auth(error).respond(&ctx),
-        Ok(Err(error)) => store_fail(error).respond(&ctx),
+        Ok(Err(error)) => Fail::from(error).respond(&ctx),
         Err(error) => store_fail(error).respond(&ctx),
     }
 }
