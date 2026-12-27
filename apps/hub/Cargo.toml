@@ -17,6 +17,7 @@ hyper = { version = "1.13.1", features = ["server", "http1"] }
 hyper-util = { version = "0.1.22", features = ["tokio", "server", "server-graceful", "service", "http1"] }
 ipnet = "2.12.3"
 rag-auth = { version = "0.1.0", path = "../../crates/auth" }
+rag-backup = { version = "0.1.0", path = "../../crates/backup" }
 rag-core = { version = "0.1.0", path = "../../crates/core" }
 rag-documents = { version = "0.1.0", path = "../../crates/documents" }
 rag-index = { version = "0.1.0", path = "../../crates/index" }

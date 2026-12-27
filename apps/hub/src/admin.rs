@@ -81,6 +81,19 @@ pub fn create_operator(
     created.map_err(AdminError::Rejected)
 }
 
+/// Gives an existing account a new password, for a person whose password a
+/// restore could not vouch for or an operator who forgot it.
+pub fn set_password(root: &DataRoot, login: &str, password: &str) -> Result<(), AdminError> {
+    let lock = DataRootLock::acquire(root)?;
+    let store = Store::open(root, &lock)?;
+    let phc = accounts::prepare_password(login, password).map_err(AdminError::Rejected)?;
+    let login = login.to_owned();
+    let changed = store.write(move |tx| Ok(rag_auth::restored::set_password(tx, &login, &phc)?))?;
+    store.shutdown(WRITER_STOP_TIMEOUT)?;
+    drop(lock);
+    changed.map_err(AdminError::Rejected)
+}
+
 /// Result of `rag-hub model import`.
 #[derive(Debug)]
 pub struct ImportReport {

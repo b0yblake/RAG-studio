@@ -3878,6 +3878,7 @@ dependencies = [
  "ipnet",
  "jsonwebtoken",
  "rag-auth",
+ "rag-backup",
  "rag-core",
  "rag-documents",
  "rag-eval",

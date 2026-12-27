@@ -1,3 +1,5 @@
+mod recovery;
+
 use std::process::ExitCode;
 
 use std::io::Read;
@@ -33,6 +35,16 @@ enum Command {
     Admin {
         #[command(subcommand)]
         command: AdminCommand,
+    },
+    /// Encrypted backups of the library, made while the Hub works.
+    Backup {
+        #[command(subcommand)]
+        command: recovery::BackupCommand,
+    },
+    /// Bring a backup back (the Hub must be stopped).
+    Restore {
+        #[command(subcommand)]
+        command: recovery::RestoreCommand,
     },
     /// Embedding models (local files only; the Hub must be stopped).
     Model {
@@ -110,6 +122,17 @@ enum AdminCommand {
         #[arg(long)]
         password_stdin: bool,
     },
+    /// Give an account a new password and end its sessions. Does not enable
+    /// a disabled account.
+    SetPassword {
+        #[command(flatten)]
+        data_root: DataRootArg,
+        #[arg(long)]
+        login: String,
+        /// Read the password from the first line of standard input (scripts).
+        #[arg(long)]
+        password_stdin: bool,
+    },
 }
 
 fn code(value: i32) -> ExitCode {
@@ -139,7 +162,26 @@ fn main() -> ExitCode {
                     display_name,
                     password_stdin,
                 },
-        } => create_operator(&data_root, &login, display_name.as_deref(), password_stdin),
+        } => admin(&data_root, password_stdin, |root, password| {
+            let name = display_name.as_deref().unwrap_or(&login);
+            let user = rag_hub::admin::create_operator(root, &login, name, password)?;
+            println!("created operator {} ({})", user.login, user.id);
+            Ok(())
+        }),
+        Command::Admin {
+            command:
+                AdminCommand::SetPassword {
+                    data_root,
+                    login,
+                    password_stdin,
+                },
+        } => admin(&data_root, password_stdin, |root, password| {
+            rag_hub::admin::set_password(root, &login, password)?;
+            println!("password set for {login}");
+            Ok(())
+        }),
+        Command::Backup { command } => recovered(recovery::backup(command)),
+        Command::Restore { command } => recovered(recovery::restore(command)),
         Command::Model { command } => with_data_root(command, model),
         Command::Reranker { command } => with_data_root(command, reranker),
     }
@@ -388,11 +430,21 @@ fn read_password(from_stdin: bool) -> Result<String, String> {
     Ok(first)
 }
 
-fn create_operator(
+fn recovered(done: Result<(), recovery::RecoveryError>) -> ExitCode {
+    match done {
+        Ok(()) => code(exit_code::OK),
+        Err(error) => {
+            eprintln!("rag-hub: {error}");
+            code(error.exit_code())
+        }
+    }
+}
+
+/// Runs an admin command that takes a password.
+fn admin(
     data_root: &DataRootArg,
-    login: &str,
-    display_name: Option<&str>,
     password_stdin: bool,
+    run: impl FnOnce(&DataRoot, &str) -> Result<(), AdminError>,
 ) -> ExitCode {
     let root = match data_root.resolve() {
         Ok(root) => root,
@@ -408,11 +460,8 @@ fn create_operator(
             return code(exit_code::USAGE);
         }
     };
-    match rag_hub::admin::create_operator(&root, login, display_name.unwrap_or(login), &password) {
-        Ok(user) => {
-            println!("created operator {} ({})", user.login, user.id);
-            code(exit_code::OK)
-        }
+    match run(&root, &password) {
+        Ok(()) => code(exit_code::OK),
         Err(error) => {
             eprintln!("rag-hub: {error}");
             code(error.exit_code())
