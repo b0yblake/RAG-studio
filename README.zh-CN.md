@@ -20,12 +20,12 @@
 </div>
 
 > [!IMPORTANT]
-> **早期开发阶段，暂无可安装版本，尚未达到 MVP。** 状态截至 2026-12-26。
+> **早期开发阶段，暂无可安装版本，尚未达到 MVP。** 状态截至 2026-12-27。
 >
 > - ✅ **已通过关口（[L00](PLAN.md#l00)–[L03](PLAN.md#l03)）：** Windows 环境、Rust Hub 与共享 Web 界面、带用户与权限的 HTTPS、带版本的文档（草稿、发布、撤回）以及 BM25 检索。标准 [K02](PLAN.md#k02) 和 [K03](PLAN.md#k03) 在关键词检索层面通过。
-> - 🧪 **已实现，待真实机器验证（[L04](PLAN.md#l04)–[L13](PLAN.md#l13)）：** 两台机器通过 Web 读取和编辑、AI 设备配对与只读 REST API，以及 `rag-mcp`：通过 MCP stdio 为 Claude Code 提供 3 个只读工具；还有在 Hub 上运行的嵌入与带重排序的混合检索，索引复用、索引页面和对 AI 读取量的限制，通过 HTTPS 提供的同样 3 个工具（用 OAuth 登录），一个可选的 Windows 应用，用于配对机器并把文件夹连接到 Claude Code，从文件夹发送草稿（包括 TypeScript 和 JavaScript 源代码），带有经审批生效日期的规定、版本历史记录与恢复，以及多人同时提问时公平分配 Hub 的排队与时限。自动化测试已在单台机器的回环地址（loopback）上通过。这些关口需等到有 Hub 机器、客户端机器以及机器 B 上真实的 Claude Code 后再验收。
+> - 🧪 **已实现，待真实机器验证（[L04](PLAN.md#l04)–[L14](PLAN.md#l14)）：** 两台机器通过 Web 读取和编辑、AI 设备配对与只读 REST API，以及 `rag-mcp`：通过 MCP stdio 为 Claude Code 提供 3 个只读工具；还有在 Hub 上运行的嵌入与带重排序的混合检索，索引复用、索引页面和对 AI 读取量的限制，通过 HTTPS 提供的同样 3 个工具（用 OAuth 登录），一个可选的 Windows 应用，用于配对机器并把文件夹连接到 Claude Code，从文件夹发送草稿（包括 TypeScript 和 JavaScript 源代码），带有经审批生效日期的规定、版本历史记录与恢复，多人同时提问时公平分配 Hub 的排队与时限，以及加密备份：恢复时先对照权限，之后才允许登录。自动化测试已在单台机器的回环地址（loopback）上通过。这些关口需等到有 Hub 机器、客户端机器以及机器 B 上真实的 Claude Code 后再验收。
 > - 🎯 **首个版本仅支持 Claude Code。** Hub 端的 ChatGPT 接入已实现，默认关闭。它尚未用真实的 ChatGPT 试过，不属于首个版本。
-> - ⏳ **下一步：** 在真实机器上验收[局域网 MVP](docs/uat/lan-mvp.md)、[Windows 应用](docs/uat/desktop.md)、[文件夹草稿](docs/uat/folder-sync.md)、[规定与历史记录](docs/uat/knowledge.md)以及[多人同时使用](docs/uat/load.md)，然后是备份、恢复与权限检查（[L14](PLAN.md#l14)）。参见[路线图](#roadmap)和[实时进度](docs/implementation/STATUS.md)。
+> - ⏳ **下一步：** 在真实机器上验收[局域网 MVP](docs/uat/lan-mvp.md)、[Windows 应用](docs/uat/desktop.md)、[文件夹草稿](docs/uat/folder-sync.md)、[规定与历史记录](docs/uat/knowledge.md)、[多人同时使用](docs/uat/load.md)以及[机器 H 丢失后的恢复](docs/uat/recovery.md)，然后是 Hub 与 Windows 客户端的安装包（[L15](PLAN.md#l15)）。参见[路线图](#roadmap)和[实时进度](docs/implementation/STATUS.md)。
 
 <a id="overview"></a>
 
@@ -139,6 +139,17 @@ Hub 无法判断内容是否与来源一致，这由审批人负责核对。
 
 [使用指南（越南语）](docs/user/measurements.md) · [设计（越南语）](docs/adr/0015-load-and-limits.md)
 
+### 机器 H 丢失时
+
+![大家照常工作时，Hub 复制同一时刻的知识库，检查每一页和每份内容，并用一把无法打开它的密钥封装。备份和权限文件存放在第二处。机器 H 丢失后，替换机器用恢复密钥打开备份，并与三种来源之一对照权限：H 的旧磁盘、权限文件，或什么都没有。权限只会变少。除非旧磁盘还在，否则须先由人确认，Hub 才重新开放。](docs/assets/diagrams/recovery.zh-CN.png)
+
+1. **备份不会打断任何人。** 大家照常阅读和发布时，Hub 复制同一时刻的知识库，并在封装之前检查每一页和每份内容。只要有一份内容损坏，就不生成新备份，旧备份保持不变。
+2. **H 打不开自己的备份。** H 上的密钥只能封装。恢复密钥应存放在别处，没有它就读不了任何备份。
+3. **恢复时先对照权限。** 备份总是比现在旧，因此恢复需要 H 的旧磁盘，或 H 应每隔几分钟导出一次的权限文件。截至那一刻已撤销的权限仍然是撤销状态。两者都没有时，Hub 无从得知发生了哪些变化：所有权限等待人工确认，所有密码都要重设。
+4. **由负责机器 H 的人来设置。** 备份、恢复和确认权限都是在机器本身上执行的命令，没有网页，也没有 API。RAG Studio 不会替你安排定时任务。
+
+[运维指南（越南语）](docs/operations/recovery.md) · [设计（越南语）](docs/adr/0016-backup-and-restore.md)
+
 <details>
 <summary><b>详细图：设备配对、Rust crate、数据模型</b></summary>
 
@@ -148,7 +159,7 @@ Hub 无法判断内容是否与来源一致，这由审批人负责核对。
 
 **Rust crate 结构。** 客户端不包含 Hub 代码、数据库或模型。Windows 应用复用 `rag-bridge` 的代码。双方共用同一个工具服务端（`rag-mcp-tools`）、源代码解析器（`rag-parser`）以及路径与密钥规则（`rag-core`）。
 
-![Hub 由 rag-hub、mcp-http、models、documents、search、auth、index 和 store 组成。客户端为 rag-mcp、rag-bridge 和可选应用（rag-desktop、rag-desktop-core、rag-sync），仅通过 HTTPS 连接 Hub。双方共用 rag-core、rag-parser 和 rag-mcp-tools，即三个工具的服务端。](docs/assets/diagrams/crates.zh-CN.png)
+![Hub 由 rag-hub、mcp-http、models、documents、search、auth、index、backup 和 store 组成。客户端为 rag-mcp、rag-bridge 和可选应用（rag-desktop、rag-desktop-core、rag-sync），仅通过 HTTPS 连接 Hub。双方共用 rag-core、rag-parser 和 rag-mcp-tools，即三个工具的服务端。](docs/assets/diagrams/crates.zh-CN.png)
 
 **数据模型。** 每次检索只读取当前生效的快照。
 
@@ -335,7 +346,37 @@ MRR@5 反映第一个正确来源通常排在多靠前的位置。阈值是在�
 
 **这个速度部分来自跳过重排序。** 10 个客户端不间断提问时，100 个混合检索问题中有 76 个来不及重排序，按 RRF 顺序返回并附警告。这种顺序找到的正确来源较少：[26/36，而不是 34/36](#hybrid)。
 
-尚未在真实局域网的十台机器上试过，也未试过两小时的持续负载和真实的 Claude Code。步骤见 [load.md](docs/uat/load.md)。[完整报告（越南语）](docs/quality/reports/l13-load.md)
+尚未在真实局域网的十台机器上试过，也未试过真实的 Claude Code。之后用四个 AI 客户端做了一次[两小时的运行](#recovery)。步骤见 [load.md](docs/uat/load.md)。[完整报告（越南语）](docs/quality/reports/l13-load.md)
+
+<a id="recovery"></a>
+
+### 连续运行两小时，然后丢失 Hub
+
+第九项测量：在同一台笔记本电脑上通过回环地址进行，分两部分。第一部分，release 版 Hub 连续运行 120 分钟：四个 AI 客户端提问，两个人发布，权限每 15 秒变化一次，每 10 分钟备份一次。Hub 进程被强制结束三次，每次都正好有一个版本正在发布。18 项检查全部通过：
+
+| 120 分钟内的测试 | 测量结果 |
+|---|---|
+| 包含受限文档、已撤回文档或其他项目内容的回答 | 0/19,058 |
+| 客户端没有权限或 Hub 停止时仍收到内容 | 0/2,398 |
+| 没有得到回答的有效问题 | 0/16,640 · 其中一个需要重新提问 |
+| 三次强制结束后丢失或内容改变的已发布版本 | 0/3,589 |
+| 未被强制结束的 78 分钟内 Hub 的内存 | 1,632 → 1,633 MB |
+| 关键词检索的中位数与 p95 | 33 毫秒 · 74 毫秒 |
+| 在备份、恢复、错误处理和页面逻辑中故意植入 33 处错误 | 测试全部发现 |
+
+第二部分是演练：丢失 Hub，再把知识库恢复到一个空文件夹，18 项检查同样全部通过。较大的知识库单独计时：
+
+| 知识库 | Hub 运行时备份 | 恢复，含权限对照 |
+|---|---:|---:|
+| 29 份文档、184 个文本块 | 0.1 秒 | 0.1 秒 |
+| 103 份文档、10,114 个文本块（63 MB） | 0.7 秒 | 1.2 秒 |
+
+演练中，从丢失 Hub 起 3.1 秒后，机器 B 上的 AI 又能读取；26 份无人改动的文档逐字节一致。**这是小型知识库上的机器时间。** 发现故障、取来密钥、阅读权限清单和准备另一台机器要长得多，均不包含在内。
+
+- **第一次两小时运行没有通过，17 项检查中通过 16 项。** Hub 检索时知识库发生了变化，因此 Hub 按设计拒绝了一个问题。AI 客户端被告知要重新提问，但测试脚本没有这样做。现在脚本会重新提问，如果每 1,000 个问题中有超过 1 个需要这样做，则判为不通过。
+- **运行期间关键词检索逐渐变慢，** p95 从 22 毫秒升到 107 毫秒。Hub 会把被替换版本的索引保留 24 小时，而脚本每分钟发布约 30 个版本，比真实团队多。清理之后时间是否回落，尚未测量。
+
+尚未试过在另一台机器上恢复，也未试过真实的 Claude Code、拔掉网线和断电。步骤见 [recovery.md](docs/uat/recovery.md)。[完整报告（越南语）](docs/quality/reports/l14-recovery.md)
 
 <a id="run"></a>
 
@@ -374,6 +415,7 @@ $r.payload
 - **文件只有被选中才会离开机器。** 用户逐个选择文件，文件以草稿形式到达 Hub。`.env` 文件、含密钥的文件和被 Git 忽略的文件绝不会发送。
 - **云端访问按渠道单独开启。** 使用云服务的 AI 渠道只会收到已为该渠道审核的摘录。
 - **撤销权限会阻止下一次调用。** 但无法收回已经发送的内容。
+- **备份离开 H 时已加密。** 打开备份的密钥存放在 H 之外。
 - **文档是数据，不是指令。** 检索到的文档内容绝不会被当作命令执行。
 - **不暴露到公网。** Hub 不对互联网开放，也不需要端口转发。
 - **每个 AI 客户端单独验证。** Claude Code 通过客户端机器上的桥接程序接入；该程序已实现，但尚未在机器 B 上用真实的 Claude Code 试过。ChatGPT Web 需要经组织批准的隧道，且每个人用自己的账户登录；Hub 端已实现，但尚未用真实的 ChatGPT 试过，也不属于首个版本。RAG Studio 不假定 ChatGPT 能直接访问局域网地址。
@@ -384,7 +426,7 @@ $r.payload
 
 ## 🗺️ 路线图
 
-17 个核心阶段（L00–L16）分为 5 个里程碑。可选扩展 E01–E04 仅在选定后开发。状态截至 2026-12-26 · [实时进度](docs/implementation/STATUS.md)。🧪 表示已实现并在单台机器上通过自动化测试，关口仍待来自真实机器的证据。
+17 个核心阶段（L00–L16）分为 5 个里程碑。可选扩展 E01–E04 仅在选定后开发。状态截至 2026-12-27 · [实时进度](docs/implementation/STATUS.md)。🧪 表示已实现并在单台机器上通过自动化测试，关口仍待来自真实机器的证据。
 
 | 里程碑 | 在另一台机器上能看到的效果 | 阶段 | 状态 |
 |---|---|---|---|
@@ -392,7 +434,7 @@ $r.payload
 | **M2** | 机器 B 上的 Claude Code 通过 MCP stdio 获取刚发布的版本。 | L05–L06 | 🧪 待在机器 B 上用 Claude Code 验证 |
 | **M3 · 局域网 MVP** | Hub 复用索引。新的 Claude Code 会话在预算内取得正确来源。断开外网（WAN）时单独测量。 | L07–L08 | 🧪 待真实机器验证 |
 | **M4** | 基于 HTTPS 的 MCP、可选的 Windows 应用、经审核的同步、带历史记录的审批规定以及多用户负载。ChatGPT 不属于首个版本。 | L09–L13 | 🧪 待真实机器验证 |
-| **M5 · 内部发布** | 安装包、恢复流程和真实试点通过验收关口。 | L14–L16 | ⏳ 计划中 |
+| **M5 · 内部发布** | 安装包、恢复流程和真实试点通过验收关口。 | L14–L16 | 🧪 L14 待真实机器验证 · L15–L16 ⏳ |
 
 <details>
 <summary><b>全部 17 个阶段与 4 个可选扩展</b></summary>
@@ -413,7 +455,7 @@ $r.payload
 | [L11](PLAN.md#l11) | 从文件夹和源代码同步文档 | 🧪 待真实机器验证 |
 | [L12](PLAN.md#l12) | 知识治理、历史记录与版本恢复 | 🧪 待真实机器验证 |
 | [L13](PLAN.md#l13) | 质量与多机负载 | 🧪 待真实机器验证 |
-| [L14](PLAN.md#l14) | 备份、恢复与权限检查 | ⏳ |
+| [L14](PLAN.md#l14) | 备份、恢复与权限检查 | 🧪 待真实机器验证 |
 | [L15](PLAN.md#l15) | 打包 Hub 与 Windows 客户端 | ⏳ |
 | [L16](PLAN.md#l16) | 多机验收与内部试点 | ⏳ |
 | [E01](PLAN.md#e01) | PDF、DOCX、XLSX 与 OCR | 可选 |
@@ -481,7 +523,7 @@ RAG Studio 是一个独立项目，参考了斯坦福大学公开的课程资料
 - [STATUS.md](docs/implementation/STATUS.md) 记录当前位置、证据和下一步。
 - [PLAN.md](PLAN.md#roadmap) 规定工作顺序和完成标准。
 
-第一个向用户证明价值的检查点是 [L04](PLAN.md#l04)：机器 A 发布，机器 B 读到正确版本。[L06](PLAN.md#l06) 把来源接入 Claude Code，[L08](PLAN.md#l08) 检查跨会话的索引复用，[L10](PLAN.md#l10) 让用户通过 Windows 应用设置连接，[L11](PLAN.md#l11) 让编辑者从文件夹发送草稿，[L12](PLAN.md#l12) 增加经审批的规定、历史记录与恢复，[L13](PLAN.md#l13) 测量十个客户端同时使用，并在众人之间分配 Hub。
+第一个向用户证明价值的检查点是 [L04](PLAN.md#l04)：机器 A 发布，机器 B 读到正确版本。[L06](PLAN.md#l06) 把来源接入 Claude Code，[L08](PLAN.md#l08) 检查跨会话的索引复用，[L10](PLAN.md#l10) 让用户通过 Windows 应用设置连接，[L11](PLAN.md#l11) 让编辑者从文件夹发送草稿，[L12](PLAN.md#l12) 增加经审批的规定、历史记录与恢复，[L13](PLAN.md#l13) 测量十个客户端同时使用，并在众人之间分配 Hub，[L14](PLAN.md#l14) 在 Hub 机器丢失后恢复知识库。
 
 > [!NOTE]
 > 规划文档使用越南语编写，且 `CLAUDE.md` 要求 Claude Code 使用越南语工作。
@@ -502,20 +544,24 @@ RAG Studio 是一个独立项目，参考了斯坦福大学公开的课程资料
 | [ADR 0013](docs/adr/0013-folder-sync.md) | 架构决策：从文件夹发送草稿、哪些内容可以离开机器以及发送凭据的权限 | 越南语 |
 | [ADR 0014](docs/adr/0014-knowledge-profiles.md) | 架构决策：规定的档案、由谁审批、历史记录与恢复 | 越南语 |
 | [ADR 0015](docs/adr/0015-load-and-limits.md) | 架构决策：多人提问时的排队与限制、测量哪些内容以及为何保留重排序模型 | 越南语 |
+| [ADR 0016](docs/adr/0016-backup-and-restore.md) | 架构决策：如何备份和封装，以及恢复之后权限从哪里来 | 越南语 |
 | [eval-spec.md](docs/quality/eval-spec.md) | 检索评估规范与种子用例（K01） | 越南语 |
 | [K05 报告](docs/quality/reports/l07-t04-k05.md) | 45 道开发题上的混合检索结果与复现方法 | 越南语 |
 | [负载报告](docs/quality/reports/l13-load.md) | 一台机器上的十个客户端：响应时间、错误、权限以及有多少回答经过重排序 | 越南语 |
+| [恢复报告](docs/quality/reports/l14-recovery.md) | 两小时运行与三次强制结束、恢复所需时间以及各类故障的处理方式 | 越南语 |
 | [Windows 应用指南](docs/user/desktop.md) | 如何添加 Hub、配对机器、连接文件夹和撤销权限 | 越南语 |
 | [文件夹草稿指南](docs/user/folder-sync.md) | 如何选择文件、查看状态、配合 Git 分支使用以及停止发送 | 越南语 |
 | [规定与历史记录指南](docs/user/knowledge.md) | 如何提议和审批规定、查看状态、恢复旧文本、记录缺陷、共享与撤回 | 越南语 |
 | [测量页面指南](docs/user/measurements.md) | 如何阅读测量页面、Hub 变慢时该做什么以及如何取消发布 | 越南语 |
+| [备份与恢复指南](docs/operations/recovery.md) | 供负责机器 H 的人使用：密钥、定时任务、每季度演练以及逐步恢复 | 越南语 |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | 在真实机器上验收局域网 MVP 的步骤（LAN01–LAN11） | 越南语 |
 | [desktop.md](docs/uat/desktop.md) | Windows 应用的验收步骤：单台机器（W1–W7）与两台机器（X1–X8） | 越南语 |
 | [folder-sync.md](docs/uat/folder-sync.md) | 文件夹草稿的验收步骤：单台机器（F1–F7）、CodeGraph（G1–G2）与两台机器（Y1–Y6） | 越南语 |
 | [knowledge.md](docs/uat/knowledge.md) | 规定、历史记录与缺陷处理流程的验收步骤：单台机器（Q1–Q6）与多台机器（Z1–Z7） | 越南语 |
 | [load.md](docs/uat/load.md) | 多人同时使用的验收步骤：单台机器（M1–M3）、局域网内十个客户端（N1–N7）以及真实的 Claude Code（O1–O2） | 越南语 |
+| [recovery.md](docs/uat/recovery.md) | 丢失机器 H 时的验收步骤：在另一台机器上恢复（R1–R9）以及其他情况（S1–S6） | 越南语 |
 | [chatgpt.md](docs/uat/chatgpt.md) | ChatGPT Web 的条件与验收步骤（G1–G14），以及已试过的 AI 客户端清单 | 越南语 |
-| [docs/diagrams](docs/diagrams/) | 10 张架构图的源文件，可在浏览器中打开的 HTML | 越南语 · 英语 · 中文 |
+| [docs/diagrams](docs/diagrams/) | 11 张架构图的源文件，可在浏览器中打开的 HTML | 越南语 · 英语 · 中文 |
 | [benchmarks/fts5](benchmarks/fts5/) | 可运行的 FTS5 实验及其数据和结果 | Python · JSON |
 
 ---

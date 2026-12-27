@@ -20,12 +20,12 @@
 </div>
 
 > [!IMPORTANT]
-> **Early development. Nothing to install yet, and not at MVP.** Status as of 2026-12-26.
+> **Early development. Nothing to install yet, and not at MVP.** Status as of 2026-12-27.
 >
 > - ✅ **Gates passed ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** the Windows environment, the Rust Hub and shared web UI, HTTPS with users and permissions, versioned documents (draft, publish, withdraw) and BM25 search. Criteria [K02](PLAN.md#k02) and [K03](PLAN.md#k03) pass at the keyword-search level.
-> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L13](PLAN.md#l13)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio, embeddings with reranked hybrid search on the Hub, index reuse with an index page and limits on what the AI reads, the same 3 tools over HTTPS with OAuth sign-in, an optional Windows app that pairs a machine and connects folders to Claude Code, drafts sent from a folder, including TypeScript and JavaScript source, rules with an approved effective date, version history and restore, and turns and time limits that share the Hub fairly when many people ask at once. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
+> - 🧪 **Built, waiting for real machines ([L04](PLAN.md#l04)–[L14](PLAN.md#l14)):** two machines read and edit through the web UI, AI device pairing with a read-only REST API, `rag-mcp`, which gives Claude Code 3 read-only tools over MCP stdio, embeddings with reranked hybrid search on the Hub, index reuse with an index page and limits on what the AI reads, the same 3 tools over HTTPS with OAuth sign-in, an optional Windows app that pairs a machine and connects folders to Claude Code, drafts sent from a folder, including TypeScript and JavaScript source, rules with an approved effective date, version history and restore, turns and time limits that share the Hub fairly when many people ask at once, and encrypted backups with a restore that compares rights before anyone can sign in. Automated tests pass on one machine over loopback. These gates wait for a Hub machine, a client machine and a real Claude Code on machine B.
 > - 🎯 **The first release supports Claude Code only.** The Hub's side of the ChatGPT connection is built and off by default. It has not been tried with a real ChatGPT and is not part of the first release.
-> - ⏳ **Next:** the checks on real machines for the [LAN MVP](docs/uat/lan-mvp.md), the [Windows app](docs/uat/desktop.md), [drafts from a folder](docs/uat/folder-sync.md), [rules and history](docs/uat/knowledge.md) and [many people at once](docs/uat/load.md), then backup, recovery and permission checks ([L14](PLAN.md#l14)). See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
+> - ⏳ **Next:** the checks on real machines for the [LAN MVP](docs/uat/lan-mvp.md), the [Windows app](docs/uat/desktop.md), [drafts from a folder](docs/uat/folder-sync.md), [rules and history](docs/uat/knowledge.md), [many people at once](docs/uat/load.md) and [a lost Hub machine](docs/uat/recovery.md), then the installers for the Hub and the Windows client ([L15](PLAN.md#l15)). See the [roadmap](#roadmap) and [live progress](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -139,6 +139,17 @@ An Editor can keep writing in their usual text editor and let the optional Windo
 
 [User guide (Vietnamese)](docs/user/measurements.md) · [Design (Vietnamese)](docs/adr/0015-load-and-limits.md)
 
+### When machine H is lost
+
+![While people go on working, the Hub copies its library as of one moment, checks every page and every text, and seals the copy with a key that cannot open it. The backup and a file of rights are kept at a second place. When machine H is lost, a replacement opens the backup with the restore key and compares rights with one of three sources: H's old disk, the rights file, or nothing. Rights only shrink. Unless the old disk is there, a person confirms them before the Hub opens.](docs/assets/diagrams/recovery.en.png)
+
+1. **A backup does not interrupt anyone.** The Hub copies its library as of one moment while people go on reading and publishing. It checks every page and every text before it seals the copy. If one text is damaged, no new backup is made and the older ones stay.
+2. **H cannot open its own backups.** The key on H only seals. The restore key belongs somewhere else, and without it no backup can be read.
+3. **A restore compares rights first.** A backup is always older than the present, so the restore needs H's old disk or the rights file, which H should export every few minutes. Whatever was revoked up to that point stays revoked. With neither, the Hub cannot know what changed: every right waits for a person, and every password is reset.
+4. **The person who looks after H sets it up.** Backup, restore and approval are commands on the machine itself, never a page or an API. RAG Studio does not schedule them for you.
+
+[Operations guide (Vietnamese)](docs/operations/recovery.md) · [Design (Vietnamese)](docs/adr/0016-backup-and-restore.md)
+
 <details>
 <summary><b>Detailed diagrams: device pairing, Rust crates, data model</b></summary>
 
@@ -148,7 +159,7 @@ An Editor can keep writing in their usual text editor and let the optional Windo
 
 **Rust crates.** The client contains no Hub code, no database and no model. The Windows app reuses the code of `rag-bridge`. Both sides use the same tool server (`rag-mcp-tools`), the same source code parser (`rag-parser`) and the same path and key rules (`rag-core`).
 
-![The Hub is made of rag-hub, mcp-http, models, documents, search, auth, index and store. The client is rag-mcp, rag-bridge and the optional app (rag-desktop, rag-desktop-core, rag-sync), joined to the Hub only by HTTPS. Both sides share rag-core, rag-parser and rag-mcp-tools, the server of the three tools.](docs/assets/diagrams/crates.en.png)
+![The Hub is made of rag-hub, mcp-http, models, documents, search, auth, index, backup and store. The client is rag-mcp, rag-bridge and the optional app (rag-desktop, rag-desktop-core, rag-sync), joined to the Hub only by HTTPS. Both sides share rag-core, rag-parser and rag-mcp-tools, the server of the three tools.](docs/assets/diagrams/crates.en.png)
 
 **Data model.** Each search reads only the active snapshot.
 
@@ -335,7 +346,37 @@ Figures vary between runs. A second run of the same code also met both targets: 
 
 **Part of this speed comes from skipping the reranker.** With 10 clients that never pause, 76 of 100 hybrid questions could not be reranked in time and came back in RRF order with a warning. That order finds fewer right sources: [26 of 36 instead of 34](#hybrid).
 
-Ten machines on a real LAN, two hours of load and a real Claude Code have not been tried yet. [load.md](docs/uat/load.md) lists the steps. [Full report (Vietnamese)](docs/quality/reports/l13-load.md)
+Ten machines on a real LAN and a real Claude Code have not been tried yet. A [two-hour run](#recovery) with four AI clients came later. [load.md](docs/uat/load.md) lists the steps. [Full report (Vietnamese)](docs/quality/reports/l13-load.md)
+
+<a id="recovery"></a>
+
+### Two hours of work, then a lost Hub
+
+A ninth measurement, on the same laptop over loopback, in two parts. First, a release build of the Hub works for 120 minutes: four AI clients ask, two people publish, rights change every 15 seconds and a backup is made every 10 minutes. The Hub process is killed three times, each time while a version is being published. The 18 checks pass:
+
+| Check over 120 minutes | Measured |
+|---|---|
+| Answers with text from a restricted or withdrawn document, or from another project | 0 of 19,058 |
+| Content returned to a client without the right to it, or while the Hub was down | 0 of 2,398 |
+| Valid questions left without an answer | 0 of 16,640 · one had to be asked again |
+| Published versions lost or changed after the three kills | 0 of 3,589 |
+| Hub memory over the 78 minutes without a kill | 1,632 → 1,633 MB |
+| Keyword search, median and p95 | 33 ms · 74 ms |
+| 33 faults planted in the backup, restore, error and page logic | The tests catch all 33 |
+
+Second, a rehearsal loses the Hub and restores its library into an empty folder. Its 18 checks pass as well. The larger library was timed separately:
+
+| Library | Backup while the Hub runs | Restore, with rights compared |
+|---|---:|---:|
+| 29 documents, 184 chunks | 0.1 s | 0.1 s |
+| 103 documents, 10,114 chunks (63 MB) | 0.7 s | 1.2 s |
+
+In the rehearsal, the AI on machine B could read again 3.1 seconds after the Hub was lost, and the 26 documents that nobody had changed came back byte for byte. **This is machine time on a small library.** Noticing the failure, fetching the key, reading the list of rights and preparing another machine take far longer and are not included.
+
+- **The first two-hour run failed, 16 of 17 checks.** The library changed while the Hub was searching, so the Hub refused one question, as designed. AI clients are told to ask again, but the test script did not. It now asks again, and fails if more than 1 question in 1,000 needs that.
+- **Keyword search slowed down during the run,** from 22 to 107 ms at p95. The Hub keeps the index of replaced versions for 24 hours, and the script publishes about 30 versions a minute, more than a team would. Whether the time drops back after the clean-up has not been measured.
+
+A restore on another machine, a real Claude Code, an unplugged network and a power cut have not been tried yet. [recovery.md](docs/uat/recovery.md) lists the steps. [Full report (Vietnamese)](docs/quality/reports/l14-recovery.md)
 
 <a id="run"></a>
 
@@ -374,6 +415,7 @@ $r.payload
 - **Files leave a machine only when chosen.** A person picks each file, and it arrives as a draft. Files with `.env` names, keys or ignored by Git are never sent.
 - **Cloud access is opt-in, per channel.** An AI channel that uses a cloud service only receives excerpts approved for that channel.
 - **Revocation blocks the next call.** It cannot take back what was already sent.
+- **Backups leave H encrypted.** The key that opens them is kept away from H.
 - **Documents are data, not instructions.** Text inside retrieved documents is never treated as a command.
 - **No public exposure.** The Hub is not opened to the Internet and needs no port forwarding.
 - **Each AI client is verified on its own.** Claude Code uses a bridge on the client machine; the bridge is built but not yet tried with a real Claude Code on machine B. ChatGPT Web needs a tunnel your organization approves, and each person signs in with their own account; the Hub's side is built but not yet tried with a real ChatGPT, and it is not part of the first release. RAG Studio does not assume ChatGPT can reach a LAN address directly.
@@ -384,7 +426,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 
 ## 🗺️ Roadmap
 
-17 core phases (L00–L16) grouped into 5 milestones. Optional extensions E01–E04 are built only if chosen. Status as of 2026-12-26 · [live progress](docs/implementation/STATUS.md). 🧪 means built and passing automated tests on one machine; the gate still waits for evidence from real machines.
+17 core phases (L00–L16) grouped into 5 milestones. Optional extensions E01–E04 are built only if chosen. Status as of 2026-12-27 · [live progress](docs/implementation/STATUS.md). 🧪 means built and passing automated tests on one machine; the gate still waits for evidence from real machines.
 
 | Milestone | What you will see working on another machine | Phases | Status |
 |---|---|---|---|
@@ -392,7 +434,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 | **M2** | Claude Code on machine B fetches the just-published version over MCP stdio. | L05–L06 | 🧪 Awaits Claude Code on machine B |
 | **M3 · LAN MVP** | The Hub reuses its index. A new Claude Code session gets the right sources within budget. Measured separately with the WAN disconnected. | L07–L08 | 🧪 Awaits real machines |
 | **M4** | MCP over HTTPS, the optional Windows app, reviewed sync, approved rules with history, and multi-user load. ChatGPT is outside the first release. | L09–L13 | 🧪 Awaits real machines |
-| **M5 · Internal release** | Installer, restore and a real pilot pass the acceptance gates. | L14–L16 | ⏳ Planned |
+| **M5 · Internal release** | Installer, restore and a real pilot pass the acceptance gates. | L14–L16 | 🧪 L14 awaits real machines · L15–L16 ⏳ |
 
 <details>
 <summary><b>All 17 phases and 4 optional extensions</b></summary>
@@ -413,7 +455,7 @@ Details: [architecture and data rules](PLAN.md#arch) · [conditions per AI clien
 | [L11](PLAN.md#l11) | Sync documents from folders and source code | 🧪 Awaits real machines |
 | [L12](PLAN.md#l12) | Knowledge governance, history and version restore | 🧪 Awaits real machines |
 | [L13](PLAN.md#l13) | Quality and multi-machine load | 🧪 Awaits real machines |
-| [L14](PLAN.md#l14) | Backup, recovery and permission checks | ⏳ |
+| [L14](PLAN.md#l14) | Backup, recovery and permission checks | 🧪 Awaits real machines |
 | [L15](PLAN.md#l15) | Packaging the Hub and the Windows client | ⏳ |
 | [L16](PLAN.md#l16) | Multi-machine acceptance and internal pilot | ⏳ |
 | [E01](PLAN.md#e01) | PDF, DOCX, XLSX and OCR | Optional |
@@ -481,7 +523,7 @@ Update the ledger after each task and stop at that phase's acceptance gate.
 - [STATUS.md](docs/implementation/STATUS.md) keeps the current position, the evidence and the next step.
 - [PLAN.md](PLAN.md#roadmap) sets the order of work and the definition of done.
 
-The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A publishes and machine B reads the right version. [L06](PLAN.md#l06) brings sources into Claude Code, [L08](PLAN.md#l08) checks index reuse across sessions, [L10](PLAN.md#l10) lets people set up the connection in a Windows app, [L11](PLAN.md#l11) lets an Editor send drafts from a folder, [L12](PLAN.md#l12) adds approved rules, history and restore, and [L13](PLAN.md#l13) measures ten clients at once and shares the Hub between them.
+The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A publishes and machine B reads the right version. [L06](PLAN.md#l06) brings sources into Claude Code, [L08](PLAN.md#l08) checks index reuse across sessions, [L10](PLAN.md#l10) lets people set up the connection in a Windows app, [L11](PLAN.md#l11) lets an Editor send drafts from a folder, [L12](PLAN.md#l12) adds approved rules, history and restore, [L13](PLAN.md#l13) measures ten clients at once and shares the Hub between them, and [L14](PLAN.md#l14) brings the library back after the Hub machine is lost.
 
 > [!NOTE]
 > The planning documents are written in Vietnamese, and `CLAUDE.md` asks Claude Code to work in Vietnamese.
@@ -502,20 +544,24 @@ The first checkpoint that proves value to users is [L04](PLAN.md#l04): machine A
 | [ADR 0013](docs/adr/0013-folder-sync.md) | Decision record: drafts from a folder, what may leave the machine and what the sending credential can do | Vietnamese |
 | [ADR 0014](docs/adr/0014-knowledge-profiles.md) | Decision record: profiles of rules, who approves them, history and restore | Vietnamese |
 | [ADR 0015](docs/adr/0015-load-and-limits.md) | Decision record: turns and limits when many people ask, what is measured, and why the reranker stays | Vietnamese |
+| [ADR 0016](docs/adr/0016-backup-and-restore.md) | Decision record: how backups are made and sealed, and where the rights come from after a restore | Vietnamese |
 | [eval-spec.md](docs/quality/eval-spec.md) | Retrieval evaluation spec and seed cases (K01) | Vietnamese |
 | [K05 report](docs/quality/reports/l07-t04-k05.md) | Hybrid search results on the 45 development questions and how to rerun them | Vietnamese |
 | [Load report](docs/quality/reports/l13-load.md) | Ten clients on one machine: response times, errors, access, and how many answers were reranked | Vietnamese |
+| [Recovery report](docs/quality/reports/l14-recovery.md) | Two hours of work with three kills, restore times, and how each kind of failure is handled | Vietnamese |
 | [Windows app guide](docs/user/desktop.md) | How to add a Hub, pair a machine, connect a folder and revoke access | Vietnamese |
 | [Folder guide](docs/user/folder-sync.md) | How to choose files, read their state, work with Git branches and stop sending | Vietnamese |
 | [Rules and history guide](docs/user/knowledge.md) | How to propose and approve a rule, read its state, restore a text, record a bug, share and withdraw | Vietnamese |
 | [Measurements guide](docs/user/measurements.md) | How to read the Measurements page, what to do when the Hub is slow, and how to cancel a publish | Vietnamese |
+| [Backup and restore guide](docs/operations/recovery.md) | For whoever looks after machine H: keys, schedules, a quarterly rehearsal and the restore step by step | Vietnamese |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | Acceptance steps of the LAN MVP on real machines (LAN01–LAN11) | Vietnamese |
 | [desktop.md](docs/uat/desktop.md) | Acceptance steps of the Windows app: one machine (W1–W7) and two machines (X1–X8) | Vietnamese |
 | [folder-sync.md](docs/uat/folder-sync.md) | Acceptance steps of drafts from a folder: one machine (F1–F7), CodeGraph (G1–G2) and two machines (Y1–Y6) | Vietnamese |
 | [knowledge.md](docs/uat/knowledge.md) | Acceptance steps of rules, history and the bug loop: one machine (Q1–Q6) and several machines (Z1–Z7) | Vietnamese |
 | [load.md](docs/uat/load.md) | Acceptance steps for many people at once: one machine (M1–M3), ten clients on a LAN (N1–N7) and a real Claude Code (O1–O2) | Vietnamese |
+| [recovery.md](docs/uat/recovery.md) | Acceptance steps for losing machine H: restoring on another machine (R1–R9) and other failures (S1–S6) | Vietnamese |
 | [chatgpt.md](docs/uat/chatgpt.md) | Conditions and acceptance steps for ChatGPT Web (G1–G14), and which AI clients have been tried | Vietnamese |
-| [docs/diagrams](docs/diagrams/) | Source of the 10 architecture diagrams, as HTML you can open in a browser | Vietnamese · English · Chinese |
+| [docs/diagrams](docs/diagrams/) | Source of the 11 architecture diagrams, as HTML you can open in a browser | Vietnamese · English · Chinese |
 | [benchmarks/fts5](benchmarks/fts5/) | The runnable FTS5 experiment, its data and results | Python · JSON |
 
 ---

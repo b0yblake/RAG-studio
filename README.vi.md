@@ -20,12 +20,12 @@
 </div>
 
 > [!IMPORTANT]
-> **Đang phát triển, chưa có bản cài đặt và chưa đạt MVP.** Trạng thái ngày 2026-12-26.
+> **Đang phát triển, chưa có bản cài đặt và chưa đạt MVP.** Trạng thái ngày 2026-12-27.
 >
 > - ✅ **Đã đạt cổng ([L00](PLAN.md#l00)–[L03](PLAN.md#l03)):** môi trường Windows, Hub Rust và giao diện Web dùng chung, HTTPS với người dùng và phân quyền, tài liệu có phiên bản (nháp, công bố, rút lại) và tìm kiếm BM25. Tiêu chí [K02](PLAN.md#k02) và [K03](PLAN.md#k03) đạt ở mức tìm theo từ khóa.
-> - 🧪 **Đã code, chờ thử trên máy thật ([L04](PLAN.md#l04)–[L13](PLAN.md#l13)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code, embedding và tìm kiếm hybrid có xếp hạng lại chạy trên Hub, tái sử dụng chỉ mục cùng trang Chỉ mục và giới hạn dữ liệu AI phải đọc, chính 3 công cụ đó qua HTTPS với đăng nhập OAuth, ứng dụng Windows tùy chọn để ghép máy và nối thư mục với Claude Code, gửi nháp từ thư mục, gồm cả mã nguồn TypeScript và JavaScript, quy định có ngày hiệu lực được duyệt, cùng lịch sử và khôi phục phiên bản, và cách chia lượt, giới hạn thời gian khi nhiều người hỏi cùng lúc. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách và Claude Code thật trên máy B.
+> - 🧪 **Đã code, chờ thử trên máy thật ([L04](PLAN.md#l04)–[L14](PLAN.md#l14)):** hai máy đọc và sửa qua Web, ghép thiết bị AI với REST chỉ đọc, `rag-mcp` cung cấp 3 công cụ chỉ đọc qua MCP stdio cho Claude Code, embedding và tìm kiếm hybrid có xếp hạng lại chạy trên Hub, tái sử dụng chỉ mục cùng trang Chỉ mục và giới hạn dữ liệu AI phải đọc, chính 3 công cụ đó qua HTTPS với đăng nhập OAuth, ứng dụng Windows tùy chọn để ghép máy và nối thư mục với Claude Code, gửi nháp từ thư mục, gồm cả mã nguồn TypeScript và JavaScript, quy định có ngày hiệu lực được duyệt, cùng lịch sử và khôi phục phiên bản, cách chia lượt và giới hạn thời gian khi nhiều người hỏi cùng lúc, và sao lưu mã hóa kèm bước khôi phục có đối chiếu quyền trước khi ai đăng nhập được. Kiểm thử tự động đạt trên một máy qua loopback. Các cổng này chờ tới khi có máy Hub, máy khách và Claude Code thật trên máy B.
 > - 🎯 **Bản đầu chỉ hỗ trợ Claude Code.** Phần Hub dành cho ChatGPT đã có code và tắt theo mặc định. Phần này chưa thử với ChatGPT thật và không thuộc bản đầu.
-> - ⏳ **Tiếp theo:** thử trên máy thật [MVP LAN](docs/uat/lan-mvp.md), [ứng dụng Windows](docs/uat/desktop.md), [nháp từ thư mục](docs/uat/folder-sync.md), [quy định, lịch sử](docs/uat/knowledge.md) và [nhiều người cùng lúc](docs/uat/load.md), rồi tới sao lưu, khôi phục và kiểm tra quyền ([L14](PLAN.md#l14)). Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
+> - ⏳ **Tiếp theo:** thử trên máy thật [MVP LAN](docs/uat/lan-mvp.md), [ứng dụng Windows](docs/uat/desktop.md), [nháp từ thư mục](docs/uat/folder-sync.md), [quy định, lịch sử](docs/uat/knowledge.md), [nhiều người cùng lúc](docs/uat/load.md) và [khôi phục khi mất máy H](docs/uat/recovery.md), rồi tới bộ cài cho Hub và máy khách Windows ([L15](PLAN.md#l15)). Xem [lộ trình](#roadmap) và [tiến độ thực tế](docs/implementation/STATUS.md).
 
 <a id="overview"></a>
 
@@ -139,6 +139,17 @@ Editor có thể tiếp tục viết bằng trình soạn thảo quen thuộc v�
 
 [Hướng dẫn](docs/user/measurements.md) · [Thiết kế](docs/adr/0015-load-and-limits.md)
 
+### Khi mất máy H
+
+![Trong lúc mọi người vẫn làm việc, Hub chép kho của một thời điểm, kiểm từng trang và từng nội dung, rồi niêm phong bằng một khóa không mở lại được. Bản sao lưu và file quyền được cất ở nơi thứ hai. Khi mất máy H, máy thay thế mở bản sao lưu bằng khóa khôi phục và so quyền với một trong ba nguồn: ổ đĩa của H cũ, file quyền hoặc không còn gì. Quyền chỉ hẹp đi. Trừ khi còn ổ đĩa cũ, một người phải duyệt trước khi Hub mở lại.](docs/assets/diagrams/recovery.vi.png)
+
+1. **Sao lưu không làm gián đoạn ai.** Hub chép kho của một thời điểm trong lúc mọi người vẫn đọc và công bố. Hub kiểm từng trang và từng nội dung trước khi niêm phong. Nếu có một nội dung hỏng thì không tạo bản mới và các bản cũ được giữ nguyên.
+2. **Máy H không mở được bản sao lưu của chính nó.** Khóa trên H chỉ niêm phong. Khóa khôi phục phải cất ở nơi khác, và thiếu khóa đó thì không đọc được bản sao lưu nào.
+3. **Khôi phục thì đối chiếu quyền trước.** Bản sao lưu luôn cũ hơn hiện tại, nên bước khôi phục cần ổ đĩa của H cũ hoặc file quyền mà H cần xuất vài phút một lần. Quyền đã thu hồi tới thời điểm đó vẫn bị thu hồi. Thiếu cả hai thì Hub không biết điều gì đã đổi: mọi quyền chờ người duyệt và mọi mật khẩu phải đặt lại.
+4. **Người phụ trách máy H tự đặt lịch.** Sao lưu, khôi phục và duyệt quyền là lệnh chạy trên chính máy đó, không có trang Web hay API nào. RAG Studio không tự đặt lịch thay bạn.
+
+[Hướng dẫn vận hành](docs/operations/recovery.md) · [Thiết kế](docs/adr/0016-backup-and-restore.md)
+
 <details>
 <summary><b>Sơ đồ chi tiết: ghép thiết bị, crate Rust, mô hình dữ liệu</b></summary>
 
@@ -148,7 +159,7 @@ Editor có thể tiếp tục viết bằng trình soạn thảo quen thuộc v�
 
 **Các crate Rust.** Máy khách không chứa code Hub, cơ sở dữ liệu hay model. Ứng dụng Windows dùng lại mã của `rag-bridge`. Hai bên dùng chung máy chủ công cụ (`rag-mcp-tools`), bộ phân tích mã nguồn (`rag-parser`) và quy tắc về đường dẫn, khóa (`rag-core`).
 
-![Hub gồm rag-hub, mcp-http, models, documents, search, auth, index và store. Client gồm rag-mcp, rag-bridge và ứng dụng tùy chọn (rag-desktop, rag-desktop-core, rag-sync), chỉ nối với Hub qua HTTPS. Hai bên dùng chung rag-core, rag-parser và rag-mcp-tools, máy chủ của ba công cụ.](docs/assets/diagrams/crates.vi.png)
+![Hub gồm rag-hub, mcp-http, models, documents, search, auth, index, backup và store. Client gồm rag-mcp, rag-bridge và ứng dụng tùy chọn (rag-desktop, rag-desktop-core, rag-sync), chỉ nối với Hub qua HTTPS. Hai bên dùng chung rag-core, rag-parser và rag-mcp-tools, máy chủ của ba công cụ.](docs/assets/diagrams/crates.vi.png)
 
 **Mô hình dữ liệu.** Mỗi lượt tìm chỉ đọc snapshot đang hiệu lực.
 
@@ -335,7 +346,37 @@ Số đo dao động giữa các lần chạy. Lần chạy thứ hai trên cùn
 
 **Tốc độ này một phần đến từ việc bỏ bước xếp hạng lại.** Khi 10 máy khách hỏi không nghỉ, 76 trên 100 câu hybrid không kịp xếp hạng lại và được trả theo thứ tự RRF kèm cảnh báo. Thứ tự đó tìm được ít nguồn đúng hơn: [26/36 thay vì 34/36](#hybrid).
 
-Chưa thử mười máy trong LAN thật, tải liên tục hai giờ và Claude Code thật. Các bước nằm trong [load.md](docs/uat/load.md). [Báo cáo đầy đủ](docs/quality/reports/l13-load.md)
+Chưa thử mười máy trong LAN thật và Claude Code thật. Bài [chạy hai giờ](#recovery) với bốn AI client được làm sau đó. Các bước nằm trong [load.md](docs/uat/load.md). [Báo cáo đầy đủ](docs/quality/reports/l13-load.md)
+
+<a id="recovery"></a>
+
+### Chạy hai giờ, rồi mất Hub
+
+Phép đo thứ chín, trên cùng laptop qua loopback, gồm hai phần. Phần đầu, Hub bản release chạy 120 phút: bốn AI client hỏi, hai người công bố, quyền đổi mỗi 15 giây và sao lưu mỗi 10 phút. Tiến trình Hub bị kill ba lần, mỗi lần đúng lúc một phiên bản đang được công bố. Đạt cả 18 kiểm tra:
+
+| Phép thử trong 120 phút | Kết quả đo |
+|---|---|
+| Câu trả lời chứa nội dung của tài liệu hạn chế, tài liệu đã thu hồi hoặc project khác | 0/19.058 |
+| Client không có quyền, hoặc hỏi lúc Hub đang tắt, mà vẫn nhận nội dung | 0/2.398 |
+| Câu hỏi hợp lệ không có câu trả lời | 0/16.640 · một câu phải hỏi lại |
+| Phiên bản đã công bố bị mất hoặc đổi nội dung sau ba lần kill | 0/3.589 |
+| Bộ nhớ của Hub trong 78 phút không bị kill | 1.632 → 1.633 MB |
+| Tìm từ khóa, trung vị và p95 | 33 ms · 74 ms |
+| Cố ý làm sai 33 chỗ trong phần sao lưu, khôi phục, xử lý lỗi và trang Web | Test phát hiện cả 33 |
+
+Phần sau là diễn tập mất Hub rồi khôi phục kho vào một thư mục trống, cũng đạt 18 kiểm tra. Kho lớn hơn được đo riêng:
+
+| Kho | Sao lưu lúc Hub đang chạy | Khôi phục, gồm đối chiếu quyền |
+|---|---:|---:|
+| 29 tài liệu, 184 đoạn | 0,1 giây | 0,1 giây |
+| 103 tài liệu, 10.114 đoạn (63 MB) | 0,7 giây | 1,2 giây |
+
+Trong bài diễn tập, AI trên máy B đọc lại được sau 3,1 giây kể từ lúc mất Hub, và 26 tài liệu không ai sửa trở lại đúng từng byte. **Đây là thời gian máy trên một kho nhỏ.** Lúc nhận ra Hub hỏng, mang khóa tới, đọc danh sách quyền và chuẩn bị máy khác dài hơn nhiều và không nằm trong con số này.
+
+- **Lượt hai giờ đầu tiên không đạt, 16/17 kiểm tra.** Kho đổi trong lúc Hub đang tìm nên Hub từ chối một câu, đúng như thiết kế. AI client được dặn hỏi lại, nhưng script thử thì không làm vậy. Nay script hỏi lại, và báo không đạt nếu quá 1 trong 1.000 câu phải hỏi lại.
+- **Tìm từ khóa chậm dần trong lượt chạy,** p95 từ 22 lên 107 ms. Hub giữ chỉ mục của bản bị thay trong 24 giờ, còn script công bố khoảng 30 phiên bản mỗi phút, nhiều hơn một nhóm thật. Chưa đo xem thời gian có giảm lại sau khi dọn chỉ mục hay không.
+
+Chưa thử khôi phục trên máy khác, Claude Code thật, rút dây mạng và mất điện. Các bước nằm trong [recovery.md](docs/uat/recovery.md). [Báo cáo đầy đủ](docs/quality/reports/l14-recovery.md)
 
 <a id="run"></a>
 
@@ -374,6 +415,7 @@ $r.payload
 - **File chỉ rời máy khi được chọn.** Người dùng chọn từng file và file tới Hub ở dạng nháp. File `.env`, file chứa khóa và file bị Git bỏ qua không bao giờ được gửi.
 - **Chỉ mở cho cloud theo từng kênh.** Kênh AI dùng dịch vụ đám mây chỉ nhận trích đoạn đã duyệt cho kênh đó.
 - **Thu hồi chặn lần lấy tiếp theo.** Thu hồi không xóa được bản đã gửi.
+- **Bản sao lưu rời máy H ở dạng mã hóa.** Khóa để mở được cất ngoài máy H.
 - **Tài liệu là dữ liệu, không phải lệnh.** Nội dung trong tài liệu truy xuất không bao giờ được coi là chỉ dẫn.
 - **Không mở ra Internet.** Hub không public ra Internet và không cần port forwarding.
 - **Mỗi client AI được kiểm riêng.** Claude Code dùng bridge trên máy khách; bridge đã có code nhưng chưa thử với Claude Code thật trên máy B. ChatGPT Web cần một tunnel được tổ chức cho phép và mỗi người đăng nhập bằng tài khoản của mình; phần Hub đã có code nhưng chưa thử với ChatGPT thật và không thuộc bản đầu. RAG Studio không giả định ChatGPT truy cập trực tiếp địa chỉ LAN.
@@ -384,7 +426,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 
 ## 🗺️ Lộ trình
 
-17 phase chính (L00–L16) chia thành 5 mốc. Bốn nhánh mở rộng E01–E04 chỉ làm khi được chọn. Trạng thái ngày 2026-12-26 · [tiến độ thực tế](docs/implementation/STATUS.md). 🧪 nghĩa là đã code và qua kiểm thử tự động trên một máy, cổng còn chờ bằng chứng từ máy thật.
+17 phase chính (L00–L16) chia thành 5 mốc. Bốn nhánh mở rộng E01–E04 chỉ làm khi được chọn. Trạng thái ngày 2026-12-27 · [tiến độ thực tế](docs/implementation/STATUS.md). 🧪 nghĩa là đã code và qua kiểm thử tự động trên một máy, cổng còn chờ bằng chứng từ máy thật.
 
 | Mốc | Kết quả phải thấy trên máy khác | Phase | Trạng thái |
 |---|---|---|---|
@@ -392,7 +434,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 | **M2** | Claude Code trên máy B dùng MCP stdio để lấy bản vừa công bố. | L05–L06 | 🧪 Chờ thử Claude Code trên máy B |
 | **M3 · MVP LAN** | Hub tái dùng chỉ mục. B mở phiên Claude Code mới, lấy đúng nguồn trong ngân sách. Đo riêng khi ngắt WAN. | L07–L08 | 🧪 Chờ thử trên máy thật |
 | **M4** | MCP qua HTTPS, ứng dụng Windows tùy chọn, đồng bộ có duyệt, quy định được duyệt kèm lịch sử và đo nhiều người. ChatGPT không thuộc bản đầu. | L09–L13 | 🧪 Chờ thử trên máy thật |
-| **M5 · Phát hành nội bộ** | Bộ cài, restore và pilot thực tế đạt cổng nghiệm thu. | L14–L16 | ⏳ Kế hoạch |
+| **M5 · Phát hành nội bộ** | Bộ cài, restore và pilot thực tế đạt cổng nghiệm thu. | L14–L16 | 🧪 L14 chờ thử trên máy thật · L15–L16 ⏳ |
 
 <details>
 <summary><b>Toàn bộ 17 phase và 4 nhánh mở rộng</b></summary>
@@ -413,7 +455,7 @@ Chi tiết: [kiến trúc và quy tắc dữ liệu](PLAN.md#arch) · [điều k
 | [L11](PLAN.md#l11) | Đồng bộ tài liệu từ thư mục và nguồn code | 🧪 Chờ thử trên máy thật |
 | [L12](PLAN.md#l12) | Quản trị tri thức, lịch sử và khôi phục phiên bản | 🧪 Chờ thử trên máy thật |
 | [L13](PLAN.md#l13) | Chất lượng và tải nhiều máy | 🧪 Chờ thử trên máy thật |
-| [L14](PLAN.md#l14) | Backup, phục hồi và kiểm tra quyền | ⏳ |
+| [L14](PLAN.md#l14) | Backup, phục hồi và kiểm tra quyền | 🧪 Chờ thử trên máy thật |
 | [L15](PLAN.md#l15) | Đóng gói Hub và Client Windows | ⏳ |
 | [L16](PLAN.md#l16) | Nghiệm thu nhiều máy và pilot nội bộ | ⏳ |
 | [E01](PLAN.md#e01) | PDF, DOCX, XLSX và OCR | Tùy chọn |
@@ -481,7 +523,7 @@ Cập nhật sổ sau từng task và dừng ở cổng nghiệm thu của phase
 - [STATUS.md](docs/implementation/STATUS.md) giữ vị trí đọc, bằng chứng và việc tiếp theo.
 - [PLAN.md](PLAN.md#roadmap) quy định thứ tự và tiêu chí hoàn tất.
 
-Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04](PLAN.md#l04), khi máy A công bố và máy B đọc đúng bản. [L06](PLAN.md#l06) đưa nguồn vào Claude Code. [L08](PLAN.md#l08) kiểm tra tái sử dụng chỉ mục giữa các phiên. [L10](PLAN.md#l10) cho phép cài đặt kết nối bằng ứng dụng Windows. [L11](PLAN.md#l11) cho Editor gửi nháp từ thư mục. [L12](PLAN.md#l12) thêm quy định được duyệt, lịch sử và khôi phục. [L13](PLAN.md#l13) đo mười máy khách cùng lúc và chia lượt dùng Hub giữa mọi người.
+Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04](PLAN.md#l04), khi máy A công bố và máy B đọc đúng bản. [L06](PLAN.md#l06) đưa nguồn vào Claude Code. [L08](PLAN.md#l08) kiểm tra tái sử dụng chỉ mục giữa các phiên. [L10](PLAN.md#l10) cho phép cài đặt kết nối bằng ứng dụng Windows. [L11](PLAN.md#l11) cho Editor gửi nháp từ thư mục. [L12](PLAN.md#l12) thêm quy định được duyệt, lịch sử và khôi phục. [L13](PLAN.md#l13) đo mười máy khách cùng lúc và chia lượt dùng Hub giữa mọi người. [L14](PLAN.md#l14) đưa kho trở lại sau khi mất máy Hub.
 
 <a id="docs"></a>
 
@@ -499,20 +541,24 @@ Mốc đầu tiên để kiểm chứng giá trị với người dùng là [L04
 | [ADR 0013](docs/adr/0013-folder-sync.md) | Quyết định kiến trúc: nháp từ thư mục, những gì được rời máy và quyền gửi làm được gì | Tiếng Việt |
 | [ADR 0014](docs/adr/0014-knowledge-profiles.md) | Quyết định kiến trúc: hồ sơ của quy định, ai duyệt, lịch sử và khôi phục | Tiếng Việt |
 | [ADR 0015](docs/adr/0015-load-and-limits.md) | Quyết định kiến trúc: chia lượt và giới hạn khi nhiều người hỏi, những gì được đo và lý do giữ reranker | Tiếng Việt |
+| [ADR 0016](docs/adr/0016-backup-and-restore.md) | Quyết định kiến trúc: cách sao lưu và niêm phong, và quyền sau khi khôi phục lấy từ đâu | Tiếng Việt |
 | [eval-spec.md](docs/quality/eval-spec.md) | Đặc tả đánh giá truy xuất và các ca mẫu (K01) | Tiếng Việt |
 | [Báo cáo K05](docs/quality/reports/l07-t04-k05.md) | Kết quả đo tìm kiếm hybrid trên 45 câu phát triển và cách chạy lại | Tiếng Việt |
 | [Báo cáo tải](docs/quality/reports/l13-load.md) | Mười máy khách trên một máy: thời gian trả lời, lỗi, quyền và số câu được xếp hạng lại | Tiếng Việt |
+| [Báo cáo khôi phục](docs/quality/reports/l14-recovery.md) | Chạy hai giờ với ba lần kill, thời gian khôi phục và cách xử lý từng loại lỗi | Tiếng Việt |
 | [Hướng dẫn ứng dụng Windows](docs/user/desktop.md) | Cách thêm Hub, ghép máy, nối thư mục và thu hồi quyền | Tiếng Việt |
 | [Hướng dẫn gửi nháp từ thư mục](docs/user/folder-sync.md) | Cách chọn file, đọc trạng thái, dùng cùng nhánh Git và dừng gửi | Tiếng Việt |
 | [Hướng dẫn quy định và lịch sử](docs/user/knowledge.md) | Cách đề xuất và duyệt quy định, đọc trạng thái, lấy lại bản cũ, ghi lỗi, chia sẻ và thu hồi | Tiếng Việt |
 | [Hướng dẫn trang Đo lường](docs/user/measurements.md) | Cách đọc trang Đo lường, việc nên làm khi Hub chậm và cách hủy một lượt công bố | Tiếng Việt |
+| [Hướng dẫn sao lưu và khôi phục](docs/operations/recovery.md) | Dành cho người phụ trách máy H: khóa, lịch sao lưu, diễn tập mỗi quý và từng bước khôi phục | Tiếng Việt |
 | [lan-mvp.md](docs/uat/lan-mvp.md) | Các bước nghiệm thu MVP LAN trên máy thật (LAN01–LAN11) | Tiếng Việt |
 | [desktop.md](docs/uat/desktop.md) | Các bước nghiệm thu ứng dụng Windows: một máy (W1–W7) và hai máy (X1–X8) | Tiếng Việt |
 | [folder-sync.md](docs/uat/folder-sync.md) | Các bước nghiệm thu nháp từ thư mục: một máy (F1–F7), CodeGraph (G1–G2) và hai máy (Y1–Y6) | Tiếng Việt |
 | [knowledge.md](docs/uat/knowledge.md) | Các bước nghiệm thu quy định, lịch sử và vòng xử lý lỗi: một máy (Q1–Q6) và nhiều máy (Z1–Z7) | Tiếng Việt |
 | [load.md](docs/uat/load.md) | Các bước nghiệm thu khi nhiều người dùng cùng lúc: một máy (M1–M3), mười máy khách trong LAN (N1–N7) và Claude Code thật (O1–O2) | Tiếng Việt |
+| [recovery.md](docs/uat/recovery.md) | Các bước nghiệm thu khi mất máy H: khôi phục trên máy khác (R1–R9) và các trường hợp khác (S1–S6) | Tiếng Việt |
 | [chatgpt.md](docs/uat/chatgpt.md) | Điều kiện và các bước nghiệm thu ChatGPT Web (G1–G14), cùng danh sách client AI đã thử | Tiếng Việt |
-| [docs/diagrams](docs/diagrams/) | Nguồn của 10 sơ đồ kiến trúc, dạng HTML mở được trong trình duyệt | Việt · Anh · Trung |
+| [docs/diagrams](docs/diagrams/) | Nguồn của 11 sơ đồ kiến trúc, dạng HTML mở được trong trình duyệt | Việt · Anh · Trung |
 | [benchmarks/fts5](benchmarks/fts5/) | Phép thử FTS5 chạy được, dữ liệu và kết quả | Python · JSON |
 
 ---
