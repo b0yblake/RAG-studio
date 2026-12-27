@@ -14,6 +14,7 @@ pub mod oauth;
 pub mod password;
 pub mod policy;
 pub mod projects;
+pub mod restored;
 pub mod sessions;
 pub mod token;
 

@@ -14,6 +14,7 @@ pub mod content;
 pub mod history;
 pub mod profiles;
 pub mod publish;
+pub mod restored;
 pub mod rules;
 pub mod service;
 pub mod sync;

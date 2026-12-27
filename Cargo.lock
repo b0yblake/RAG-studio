@@ -3766,6 +3766,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rag-backup"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "rag-auth",
+ "rag-core",
+ "rag-documents",
+ "rag-store",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "rag-bridge"
 version = "0.1.0"
 dependencies = [

@@ -62,6 +62,11 @@ pub static MIGRATIONS: &[Migration] = &[
         name: "knowledge",
         sql: include_str!("../migrations/0010_knowledge.sql"),
     },
+    Migration {
+        version: 11,
+        name: "restore",
+        sql: include_str!("../migrations/0011_restore.sql"),
+    },
 ];
 
 pub fn latest_version() -> i64 {
