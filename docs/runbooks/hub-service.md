@@ -70,7 +70,7 @@ Mở `http://127.0.0.1:8640/` trên chính máy H: trang quản lý hiện phiê
 - **Log:** `<data root>\logs\hub.YYYY-MM-DD.log`, xoay theo ngày, giữ 14 file. Biến `RAG_HUB_LOG` (ví dụ `debug`) đặt ở cấu hình môi trường của service nếu cần chi tiết hơn.
 - **Một writer:** Hub giữ khóa `<data root>\hub.lock` suốt thời gian chạy. Chạy `rag-hub run` trên cùng data root khi service đang chạy sẽ thoát với mã `3`; đây là hành vi đúng, không phải sự cố.
 - **Tự khởi động:** service khởi động trễ sau khi Windows lên. Nếu tiến trình chết, SCM tự khởi động lại theo recovery (sự kiện System 7031).
-- **Sao lưu:** chưa có quy trình; thuộc L14. Không chép file `db\` khi service đang chạy.
+- **Sao lưu:** theo [tài liệu sao lưu và khôi phục](../operations/recovery.md). Hub vẫn chạy trong lúc sao lưu. Không chép tay file trong `db\` khi service đang chạy: phần mới nhất nằm ở file khác và bản chép sẽ thiếu.
 - **Tài khoản vận hành đầu tiên (L02):** không có mật khẩu mặc định. Dừng service, rồi tạo tài khoản từ console cục bộ trên H, nhập mật khẩu hai lần hoặc qua stdin:
 
   ```powershell
@@ -118,7 +118,8 @@ Cuối cùng, script **luôn gỡ** service và xóa dữ liệu thử. Kết qu
 |---|---|---|
 | Service dừng ngay sau khi khởi động | `sc.exe query RAGStudioHub` → `SERVICE_EXIT_CODE`; log trong data root | `3` data root đang bị Hub khác giữ; `4` cấu hình sai (bind không phải loopback ở profile `dev`, data root không hợp lệ; ở profile `lan` thêm: chứng thư hết hạn, không khớp tên, không nối tới CA, khóa không khớp, subnet `/0`, chưa có tài khoản vận hành); `5` cổng đã dùng |
 | Lỗi 1053 khi khởi động | Data root không hợp lệ nên Hub thoát trước khi gặp SCM | Sửa `--data-root` bằng cách gỡ rồi cài lại với đường dẫn đúng |
-| `/readyz` trả `db_unavailable` | Log: lỗi mở DB, migration hoặc `quick_check` | Không xóa DB. Dừng service, giữ nguyên `db\`, báo người phụ trách; khôi phục thuộc L14 |
+| `/readyz` trả `db_unavailable` | Log: lỗi mở DB, migration hoặc `quick_check` | Không xóa DB. Dừng service, giữ nguyên `db\`, rồi [khôi phục](../operations/recovery.md#5-khôi-phục-sau-khi-h-hỏng) vào một data root khác |
+| Trang Web báo Hub hết chỗ trống | Dung lượng trống của ổ chứa data root; log có `the disk is full` | Giải phóng chỗ ngoài `db\`. Lần lưu bị từ chối chưa được ghi; người dùng lưu lại từ trang còn mở |
 | Cài báo cổng đã dùng | `Get-NetTCPConnection -LocalPort 8640 -State Listen` | Dừng tiến trình đang chiếm cổng hoặc cài với `-Bind 127.0.0.1:<cổng khác>` |
 | Gỡ báo “marked for deletion” | Có cửa sổ services.msc hoặc công cụ khác đang mở service | Đóng chúng rồi chạy lại script gỡ |
 
