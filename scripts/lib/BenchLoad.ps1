@@ -1,6 +1,8 @@
 # Load for scripts/bench.ps1 (L13-T02): MCP clients over stdio that time
 # every call, a publisher that keeps replacing one document, and a sampler
-# of the Hub's CPU and memory. Dot-source lib/LabHub.ps1 first.
+# of the Hub's CPU and memory. And for scripts/soak.ps1 (L14-T03): readers
+# and writers who go on for hours through a Hub that is killed under them.
+# Dot-source lib/LabHub.ps1 first.
 #
 # The times are the client's own (Stopwatch around one tools/call), so they
 # hold everything a person waits for: stdio, rag-mcp, TLS, the Hub. The line
@@ -330,6 +332,236 @@ public static class BenchText {
             default: return "Quá hạn " + Topic(doc) + " thì người phụ trách phải làm gì?";
         }
     }
+}
+
+// ---------------------------------------------------- soak.ps1 (L14-T03) ----
+
+/// What all of them share: whether the Hub is there, and the text that
+/// nobody may be given from now on.
+public sealed class SoakState {
+    public volatile bool Up = true;
+    /// One more just before the Hub goes away, and once it is back.
+    public volatile int Turns;
+    public volatile string[] Forbidden = new string[0];
+}
+
+public sealed class SoakAnswer {
+    public double Minute, Ms;
+    public string Client = "", Mode = "", ModeUsed = "", Expected = "", Code = "", Query = "";
+    public bool Ok, Leak;
+    public int Hits, Bytes, Known, Quoted;
+    /// How often the client asked again because the library had moved.
+    public int Again;
+    /// The answer was not what had to come at that moment.
+    public string Wrong = "";
+}
+
+/// One AI client that asks for hours. What must come back depends on the
+/// state in which the question was asked and answered: with a right and a
+/// Hub an answer, without either an error and not one passage. A question
+/// during which something changed only has to keep the secrets.
+public sealed class SoakReader {
+    /// How often one question is asked again after stale_snapshot.
+    public const int AskAgain = 2;
+    readonly BenchClient client;
+    readonly string name;
+    readonly string[] own;
+    volatile bool open = true;
+    volatile int changes;
+    public readonly ConcurrentQueue<SoakAnswer> Answers = new ConcurrentQueue<SoakAnswer>();
+
+    /// `own`: text this reader may never see, whatever happens.
+    public SoakReader(BenchClient client, string name, string[] own) { this.client = client; this.name = name; this.own = own; }
+
+    /// Call it before the right changes and after the Hub confirmed it.
+    public void Changing() { changes++; }
+    public void Settled(bool open) { this.open = open; changes++; }
+
+    public Thread Start(BenchQuestion[] questions, string[] modes, BenchLive live, SoakState state, int everyMs, DateTime started, CancellationToken stop) {
+        var thread = new Thread(() => {
+            for (int i = 0; !stop.IsCancellationRequested; i++) {
+                var watch = Stopwatch.StartNew();
+                var question = questions[i % questions.Length];
+                bool up = state.Up, allowed = open;
+                int turns = state.Turns, before = changes;
+                var forbidden = own.Concat(state.Forbidden).ToArray();
+                var sample = client.Search("soak", modes[i % modes.Length], question, live, forbidden, 60000);
+                // What the tool tells an AI to do: when the library moved
+                // while the Hub was searching, search again. Not for ever.
+                double ms = sample.HostMs;
+                bool leak = sample.Leak;
+                int again = 0;
+                while (sample.Code == "stale_snapshot" && again < AskAgain && !stop.IsCancellationRequested) {
+                    again++;
+                    sample = client.Search("soak", modes[i % modes.Length], question, live, forbidden, 60000);
+                    ms += sample.HostMs;
+                    leak |= sample.Leak;
+                }
+                bool steady = up == state.Up && turns == state.Turns && (turns % 2 == 0) == up && before == changes && before % 2 == 0;
+                var answer = new SoakAnswer {
+                    Minute = (DateTime.UtcNow - started).TotalMinutes, Ms = ms, Client = name, Mode = sample.Asked, ModeUsed = sample.ModeUsed,
+                    Expected = !steady ? "any" : up && allowed ? "answer" : "refusal", Code = sample.Code, Query = question.Query,
+                    Ok = sample.Ok, Leak = leak, Again = again, Hits = sample.Hits, Bytes = sample.Bytes, Known = sample.Known, Quoted = sample.Quoted
+                };
+                answer.Wrong = leak ? "leak"
+                    : sample.Code == "no_reply" || sample.Code == "client_closed" || sample.Code == "protocol_error" ? sample.Code
+                    : answer.Expected == "answer" && !sample.Ok ? "refused"
+                    : answer.Expected == "refusal" && (sample.Ok || sample.Hits > 0) ? "answered"
+                    : sample.Ok && question.Live && sample.Quoted < sample.Known ? "stale" : "";
+                Answers.Enqueue(answer);
+                stop.WaitHandle.WaitOne((int)Math.Max(50, everyMs - watch.ElapsedMilliseconds));
+            }
+        }) { IsBackground = true };
+        thread.Start();
+        return thread;
+    }
+}
+
+/// A version the Hub said is published: it must never be missing again.
+public sealed class SoakPublished {
+    public string Document = "", Revision = "", Sha256 = "";
+    public DateTime At;
+}
+
+/// One person who publishes version after version of a document. When the
+/// Hub goes away in the middle, the same request with the same key is sent
+/// again until it answers, as the Web page does.
+public sealed class SoakWriter {
+    readonly HttpClient http;
+    readonly string origin, root, document, cookie, csrf;
+    readonly Func<int, string> text;
+    readonly BenchLive live;
+    public volatile string Doing = "";
+    public volatile int Resent, Crossed, DraftsKept;
+    public readonly ConcurrentQueue<SoakPublished> Published = new ConcurrentQueue<SoakPublished>();
+    public readonly ConcurrentQueue<double> Ms = new ConcurrentQueue<double>();
+    public readonly ConcurrentQueue<string> Problems = new ConcurrentQueue<string>();
+
+    public SoakWriter(HttpClient http, string origin, string project, string document, string token, string csrf, Func<int, string> text, BenchLive live) {
+        this.http = http; this.origin = origin; root = "/api/v1/projects/" + project; this.document = document;
+        cookie = "__Host-rag_session=" + token; this.csrf = csrf; this.text = text; this.live = live;
+    }
+
+    public static string Sha(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
+
+    (int status, string body, string etag) Once(string method, string path, object body, string ifMatch, string key) {
+        using (var request = new HttpRequestMessage(new HttpMethod(method), origin + root + path)) {
+            request.Headers.TryAddWithoutValidation("Cookie", cookie);
+            if (method != "GET") { request.Headers.TryAddWithoutValidation("Origin", origin); request.Headers.TryAddWithoutValidation("X-CSRF-Token", csrf); }
+            if (ifMatch != null) request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
+            if (key != null) request.Headers.TryAddWithoutValidation("Idempotency-Key", key);
+            if (body != null) request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+            try {
+                using (var response = http.Send(request))
+                    return ((int)response.StatusCode, response.Content.ReadAsStringAsync().GetAwaiter().GetResult(), response.Headers.ETag?.ToString());
+            } catch (Exception error) when (error is HttpRequestException || error is IOException || error is TaskCanceledException) { return (0, "", null); }
+        }
+    }
+
+    /// Sends until the Hub answers; `crossed` tells that it was away.
+    (JsonElement body, string etag) Send(string method, string path, object body, int expected, ref bool crossed, string ifMatch = null, string key = null) {
+        var watch = Stopwatch.StartNew();
+        while (true) {
+            var (status, reply, etag) = Once(method, path, body, ifMatch, key);
+            if (status == expected) return (JsonDocument.Parse(reply).RootElement, etag);
+            if (status != 0 && status != 503) throw new InvalidOperationException(method + " " + path.Split('/').Last() + " answered " + status + " " + reply);
+            if (watch.Elapsed.TotalSeconds > 90) throw new TimeoutException("the Hub did not come back within 90 s");
+            crossed = true; Resent++;
+            Thread.Sleep(200);
+        }
+    }
+
+    public Thread Start(int everyMs, CancellationToken stop) {
+        var thread = new Thread(() => {
+            for (int version = 1; !stop.IsCancellationRequested; version++) {
+                var watch = Stopwatch.StartNew();
+                try { Publish(version, watch); }
+                catch (Exception error) {
+                    Problems.Enqueue("version " + version + ": " + error.Message);
+                    if (Problems.Count >= 5) return;
+                }
+                Doing = "";
+                stop.WaitHandle.WaitOne((int)Math.Max(50, everyMs - watch.ElapsedMilliseconds));
+            }
+        }) { IsBackground = true };
+        thread.Start();
+        return thread;
+    }
+
+    void Publish(int version, Stopwatch watch) {
+        string content = text(version);
+        bool crossed = false;
+        Doing = "draft";
+        string draft = Send("POST", "/documents/" + document + "/drafts", new Dictionary<string, object> { ["content"] = content }, 201, ref crossed).body.GetProperty("draft").GetProperty("id").GetString();
+        bool since = false;
+        var (meta, etag) = Send("GET", "/documents/" + document, null, 200, ref since);
+        if (since) {
+            // Saved before the Hub went away: the text must be there.
+            if (Send("GET", "/drafts/" + draft, null, 200, ref since).body.GetProperty("content").GetString() != content) throw new InvalidOperationException("a saved draft came back with other text");
+            DraftsKept++;
+        }
+        string head = meta.GetProperty("document").GetProperty("head").GetProperty("revision_id").GetString();
+        Doing = "publishing";
+        string job = Send("POST", "/documents/" + document + "/publish", new Dictionary<string, object> { ["draft_id"] = draft, ["base_revision_id"] = head }, 202, ref since, etag, "soak-" + Guid.NewGuid().ToString("N")).body.GetProperty("job").GetProperty("id").GetString();
+        JsonElement state;
+        do {
+            Thread.Sleep(20);
+            state = Send("GET", "/jobs/" + job, null, 200, ref since).body.GetProperty("job");
+            if (watch.Elapsed.TotalSeconds > 120) throw new TimeoutException("a job is stuck as " + state.GetProperty("state").GetString());
+        } while (new[] { "queued", "indexing", "validating" }.Contains(state.GetProperty("state").GetString()));
+        if (state.GetProperty("state").GetString() != "published") throw new InvalidOperationException("a job ended as " + state.GetProperty("state").GetString());
+        Published.Enqueue(new SoakPublished { Document = document, Revision = state.GetProperty("revision_id").GetString(), Sha256 = Sha(content), At = DateTime.UtcNow });
+        if (live != null) live.Published = version;
+        if (crossed || since) Crossed++; else Ms.Enqueue(watch.Elapsed.TotalMilliseconds);
+    }
+
+    /// Reads versions back through the API: those that are missing or hold
+    /// other bytes.
+    public static string[] Missing(HttpClient http, string origin, string project, string token, IEnumerable<SoakPublished> published) {
+        var bad = new ConcurrentQueue<string>();
+        Parallel.ForEach(published, new ParallelOptions { MaxDegreeOfParallelism = 4 }, one => {
+            using (var request = new HttpRequestMessage(HttpMethod.Get, origin + "/api/v1/projects/" + project + "/documents/" + one.Document + "/revisions/" + one.Revision + "/source")) {
+                request.Headers.TryAddWithoutValidation("Cookie", "__Host-rag_session=" + token);
+                try {
+                    using (var response = http.Send(request)) {
+                        string body = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                        if ((int)response.StatusCode != 200) bad.Enqueue(one.Revision + " answered " + (int)response.StatusCode);
+                        else if (Sha(body) != one.Sha256) bad.Enqueue(one.Revision + " holds other text");
+                    }
+                } catch (HttpRequestException error) { bad.Enqueue(one.Revision + " " + error.Message); }
+            }
+        });
+        return bad.ToArray();
+    }
+
+    /// What a writer publishes, as C# functions: a script block cannot run
+    /// on a writer's thread.
+    public static Func<int, string> LiveText(int bytes) => version => BenchText.Live(version, bytes);
+    public static Func<int, string> DiaryText() => Diary;
+
+    /// A second document that changes, in the words of the library.
+    public static string Diary(int version) => "# Nhật ký SOAKDIARY\n\n## Bản hiện hành\nSOAKDIARY đang ở bản " + version + ".\n\n" + BenchText.Section(8000, version % 9, version) + BenchText.Section(8000, 20, 0);
+}
+
+/// Notices when this machine slept: a run that did cannot count its hours.
+public sealed class SoakClock {
+    public double LongestGapSeconds;
+    public SoakClock(CancellationToken stop) {
+        var thread = new Thread(() => {
+            var last = DateTime.UtcNow;
+            while (!stop.WaitHandle.WaitOne(1000)) {
+                var now = DateTime.UtcNow;
+                LongestGapSeconds = Math.Max(LongestGapSeconds, (now - last).TotalSeconds - 1);
+                last = now;
+            }
+        }) { IsBackground = true, Priority = ThreadPriority.AboveNormal };
+        thread.Start();
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern uint SetThreadExecutionState(uint flags);
+    /// While true, Windows does not put the machine to sleep by itself.
+    public static void KeepAwake(bool on) { SetThreadExecutionState(on ? 0x80000003u : 0x80000000u); }
 }
 '@
 }

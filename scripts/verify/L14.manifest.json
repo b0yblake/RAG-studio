@@ -1,0 +1,56 @@
+{
+  "gate": "L14",
+  "note": "Required tests added by L14 (a backup of one moment while people go on working, sealed so that the Hub cannot open it; a restore that brings back documents, versions and drafts but no session, device or lost right, from each of three sources and from none; a full disk, a database that cannot be written or read, a log nobody reads). verify.ps1 also requires every test of the earlier gates' manifests (L01-L13). Renaming or removing one requires updating this manifest in the same change. This gate also runs scripts/restore-lab.ps1 -Isolated and scripts/soak.ps1 -Minutes 1 -Profile lab; the run of 120 minutes is a command of its own.",
+  "rust": {
+    "min_tests": 505,
+    "required": [
+      "backup::a_backup_holds_what_is_only_in_the_wal",
+      "backup::a_backup_needs_a_place_outside_and_runs_alone",
+      "backup::a_changed_or_foreign_container_is_refused",
+      "backup::a_container_gives_back_every_length",
+      "backup::a_damaged_text_stops_the_backup",
+      "backup::a_file_of_the_other_kind_is_refused",
+      "backup::a_stopped_library_can_be_backed_up_too",
+      "backup::backups_made_while_a_publishes_are_whole",
+      "backup::the_access_file_is_the_newest_state_and_replaces_the_last",
+      "backup::the_copy_is_one_moment_while_people_go_on_working",
+      "backup::the_key_on_the_hub_cannot_read_backups",
+      "backup::the_report_counts_and_names_nothing",
+      "faults_http::a_damaged_database_serves_nobody",
+      "faults_http::a_database_without_writes_opens_nothing_and_uses_nothing_up",
+      "faults_http::a_full_disk_refuses_writes_by_name_and_loses_nothing",
+      "faults_http::a_log_nobody_reads_does_not_stop_the_hub",
+      "faults_http::a_publication_that_ran_out_of_room_waits_and_finishes_once",
+      "rag_backup::create::tests::a_full_drive_leaves_the_last_backup_and_nothing_else",
+      "rag_backup::create::tests::an_existing_backup_is_never_written_over",
+      "recovery::a_lost_hub_comes_back_with_its_library_and_without_lost_rights",
+      "recovery::without_any_record_of_rights_people_get_new_passwords_at_the_console",
+      "restore::a_backup_of_a_newer_hub_is_refused_before_anything_is_written",
+      "restore::a_backup_of_a_waiting_library_follows_the_later_decision",
+      "restore::a_damaged_old_library_is_not_a_source_of_rights",
+      "restore::a_killed_library_still_says_its_last_word",
+      "restore::a_library_that_is_not_the_one_in_the_manifest_is_refused",
+      "restore::a_mistyped_name_confirms_nothing",
+      "restore::a_password_set_while_waiting_stays",
+      "restore::a_restore_never_replaces_a_library",
+      "restore::a_restore_stopped_half_way_leaves_no_library",
+      "restore::access_rights_that_do_not_follow_the_backup_are_refused",
+      "restore::an_unfinished_publication_is_a_draft_again",
+      "restore::every_other_right_taken_away_later_is_taken_away_again",
+      "restore::with_an_access_file_nobody_gets_in_before_a_person_confirms",
+      "restore::with_nothing_to_compare_every_right_and_password_waits",
+      "restore::with_the_old_library_the_rights_both_agree_on_are_in_force_at_once"
+    ]
+  },
+  "web": {
+    "min_tests": 177,
+    "required": [
+      "Editor keeps the text when the Hub cannot store it (storage_full) and saves it later",
+      "Editor keeps the text when the Hub cannot store it (unavailable) and saves it later"
+    ]
+  },
+  "desktop": {
+    "min_tests": 35,
+    "required": []
+  }
+}

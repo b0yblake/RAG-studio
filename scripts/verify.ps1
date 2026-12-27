@@ -17,6 +17,7 @@ pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L10 (also WebView2; opens t
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L11 (also Git; opens the desktop app once more, for about a minute)
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L12
 pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L13 (also the load bench: on mains power, with nothing else running)
+pwsh.exe -NoProfile -File .\scripts\verify.ps1 -Gate L14 (also a restore rehearsal and one minute of the soak; the two hours are a run of their own)
 
 A gate also runs the required tests of every earlier implemented gate
 (regression).
@@ -45,7 +46,7 @@ $RepoRoot = Split-Path -Parent $PSScriptRoot
 $GatePattern = '^(L0[0-9]|L1[0-6]|E0[1-4])$'
 # Gates whose suites exist. Extend phase by phase; never add a gate here
 # before its checks are written.
-$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09', 'L10', 'L11', 'L12', 'L13')
+$ImplementedGates = @('L01', 'L02', 'L03', 'L04', 'L05', 'L06', 'L07', 'L08', 'L09', 'L10', 'L11', 'L12', 'L13', 'L14')
 
 function Exit-Usage([string]$Message) {
     [Console]::Error.WriteLine("verify: $Message")
@@ -63,6 +64,7 @@ catch { Exit-Usage "manifest is not valid JSON: scripts/verify/$Gate.manifest.js
 foreach ($key in 'gate', 'rust', 'web') {
     if (-not $Manifest.PSObject.Properties[$key]) { Exit-Usage "manifest has no '$key'" }
 }
+$HasRecovery = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L14')
 $HasLoad = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L13')
 $HasKnowledge = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L12')
 $HasSync = $ImplementedGates.IndexOf($Gate) -ge $ImplementedGates.IndexOf('L11')
@@ -367,13 +369,13 @@ Invoke-Step 'contract-static' {
             ForEach-Object { Get-RelativePath $_.FullName })
     # rag-auth (L02), rag-documents, rag-index, rag-search (L03) and rag-models
     # (L07, the embedding model registry) work on the store's transactions
-    # inside the Hub process; no other binary uses them. rag-eval grades JSON
-    # and has no database.
+    # inside the Hub process, rag-backup (L14) in the commands of rag-hub.exe;
+    # no other binary uses them. rag-eval grades JSON and has no database.
     $allowed = @('apps/hub/Cargo.toml', 'crates/auth/Cargo.toml', 'crates/store/Cargo.toml',
         'crates/documents/Cargo.toml', 'crates/index/Cargo.toml', 'crates/search/Cargo.toml',
-        'crates/models/Cargo.toml')
+        'crates/models/Cargo.toml', 'crates/backup/Cargo.toml')
     foreach ($owner in $owners) { if ($allowed -notcontains $owner) { $problems.Add("database dependency outside the Hub: $owner") } }
-    $checks.Add('only rag-hub and the libraries it runs in-process (auth, documents, index, search, models, store) link the database outside dev-dependencies')
+    $checks.Add('only rag-hub and the libraries it runs in-process (auth, documents, index, search, models, backup, store) link the database outside dev-dependencies')
 
     # The Web client keeps no local data and calls no chat/ask endpoint.
     $sources = Get-ChildItem -LiteralPath (Join-Path $WebDir 'src') -Recurse -File -Include *.ts, *.tsx
@@ -871,6 +873,44 @@ Invoke-Step 'contract-static' {
         $checks.Add('ADR 0015, load report, interface, guide, UAT load.md and bench.ps1 present and harmless; retrieval configuration locked and no holdout file in the repository; no question, text or person among the measurements')
     }
 
+    if ($HasRecovery) {
+        # L14: the decision, the report, the guide and the acceptance are
+        # written down; the scripts are present, harmless and stay away from
+        # a real Hub; the database is copied by SQLite and never as a file;
+        # a restore names where the rights come from; nothing about backups
+        # can be asked for over the network.
+        foreach ($doc in 'docs/adr/0016-backup-and-restore.md', 'docs/operations/recovery.md', 'docs/quality/reports/l14-recovery.md', 'docs/uat/recovery.md') {
+            if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot $doc))) { $problems.Add("$doc missing") }
+        }
+        foreach ($name in 'scripts/backup.ps1', 'scripts/restore-lab.ps1', 'scripts/soak.ps1', 'scripts/lib/LabPeople.ps1', 'scripts/lib/BenchLoad.ps1') {
+            $path = Join-Path $RepoRoot $name
+            if (-not (Test-Path -LiteralPath $path)) { $problems.Add("$name missing"); continue }
+            $tokens = $null; $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count) { $problems.Add("$name has $($parseErrors.Count) parse error(s)") }
+            $text = Get-Content -LiteralPath $path -Raw
+            if ($text -match '(?i)New-NetFirewallRule|Set-NetFirewall|netsh(\.exe)?\s+(adv)?firewall|Import-Certificate|Cert:\\|X509Store\b|New-Service|sc(\.exe)?\s+create|Register-ScheduledTask|schtasks|SkipCertificateCheck|Start-BitsTransfer|Set-ExecutionPolicy|-ExecutionPolicy|claude(\.exe|\.cmd)?\s+mcp|openai\.com|chatgpt\.com|claude\.ai') {
+                $problems.Add("$name touches the firewall, a certificate store, a service, a schedule, TLS checks, a script policy or a client's settings, or downloads")
+            }
+            foreach ($call in [regex]::Matches($text, 'Invoke-WebRequest\s+"?(\S+)')) { if (-not $call.Groups[1].Value.StartsWith('http://127.0.0.1:')) { $problems.Add("$name asks $($call.Groups[1].Value)") } }
+            if ($name -match 'restore-lab|soak' -and $text -match '(?i)ProgramData') { $problems.Add("$name knows the data root of a real Hub") }
+            if ($name -match 'backup\.ps1$' -and @([regex]::Matches($text, 'Remove-Item[^\r\n]*') | Where-Object { $_.Value -notmatch '\$partial' }).Count) { $problems.Add('backup.ps1 deletes more than its own unfinished copy') }
+        }
+        $rustOf = { param($Folder) @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot $Folder) -Recurse -File -Filter *.rs) }
+        $copy = "$(Get-Content -LiteralPath (Join-Path $RepoRoot 'crates/store/src/copy.rs') -Raw)"
+        if ($copy -notmatch 'rusqlite::backup::\{Backup\b' -or $copy -match 'fs::copy|VACUUM INTO') { $problems.Add('crates/store/src/copy.rs does not copy with the backup API of SQLite') }
+        foreach ($hit in ((& $rustOf 'crates/backup/src') | Select-String -Pattern 'fs::copy|TcpStream|reqwest|hyper|Command::new')) { $problems.Add("the backup crate copies a file, talks to a network or starts a program: $(Get-RelativePath $hit.Path):$($hit.LineNumber)") }
+        $manifests = @('apps', 'crates' | ForEach-Object { Get-ChildItem -LiteralPath (Join-Path $RepoRoot $_) -Recurse -Depth 3 -File -Filter Cargo.toml } | Where-Object { $_.FullName -notmatch '[\\/](node_modules|target)[\\/]' })
+        foreach ($user in ($manifests | Where-Object { (Get-RelativePath $_.FullName) -ne 'apps/hub/Cargo.toml' } | Select-String -Pattern '^\s*rag-backup\b(?=.*=)')) { $problems.Add("only rag-hub may open backups, not $(Get-RelativePath $user.Path)") }
+        $recovery = "$(Get-Content -LiteralPath (Join-Path $RepoRoot 'apps/hub/src/recovery.rs') -Raw)"
+        if ($recovery -notmatch '#\[group\(required = true, multiple = false\)\]\s*pub struct FromArgs') { $problems.Add('restore apply does not insist on naming where the rights come from') }
+        foreach ($hit in ((& $rustOf 'apps/hub/src') | Where-Object { $_.Name -notin 'recovery.rs', 'main.rs', 'admin.rs' } | Select-String -Pattern 'rag_backup|"[^"]*/(backup|restore)s?\b[^"]*"')) { $problems.Add("a route or a worker of the Hub reaches backups: $(Get-RelativePath $hit.Path):$($hit.LineNumber)") }
+        $tracked = @(& git -C $RepoRoot ls-files --cached --others --exclude-standard)
+        if ($LASTEXITCODE -ne 0 -or $tracked.Count -eq 0) { $problems.Add("git ls-files exited $LASTEXITCODE") }
+        foreach ($file in ($tracked | Where-Object { $_ -match '(?i)\.ragb(\.json)?$|(restore|backup)\.key$|restore-report\.json$' })) { $problems.Add("$file is a backup, a key or a restore report") }
+        $checks.Add('ADR 0016, recovery guide, report and UAT recovery.md present; backup.ps1, restore-lab.ps1 and soak.ps1 harmless and away from a real Hub; the database copied by SQLite only; a restore names its source of rights; no route reaches backups; no backup or key in the repository')
+    }
+
     [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @($checks); Detail = @($problems) }
 }
 
@@ -1106,13 +1146,35 @@ if ($HasLoad) {
     }
 }
 
+# ----------------- a lost Hub, and a Hub killed again and again (L14)
+if ($HasRecovery) {
+    foreach ($part in @(
+            @{ Step = 'restore-rehearsal'; Script = 'restore-lab.ps1'; Arguments = @('-Isolated'); Folder = 'L14-restore'; Least = 18; Says = 'a library backed up while it changes, lost, and restored to another data root'; Rest = 'a restore on another machine NOT_RUN' }
+            @{ Step = 'soak-short'; Script = 'soak.ps1'; Arguments = @('-Minutes', '1', '-Profile', 'lab'); Folder = 'L14-soak'; Least = 15; Says = 'one minute of readers, writers, rights, backups and three kills'; Rest = 'the network was not cut; Claude Code itself NOT_RUN' })) {
+        Invoke-Step $part.Step {
+            $partId = "gate-$RunId"
+            $partId = $partId.Substring(0, [Math]::Min(59, $partId.Length))
+            $run = Invoke-Native -LogName $part.Step -Command 'pwsh.exe' -Arguments (@('-NoProfile', '-File', (Join-Path $RepoRoot "scripts/$($part.Script)")) + $part.Arguments + @('-RunId', $partId))
+            $resultFile = Join-Path $RepoRoot "artifacts/checks/$($part.Folder)/$partId/result.json"
+            $data = if (Test-Path -LiteralPath $resultFile) { Get-Content -LiteralPath $resultFile -Raw | ConvertFrom-Json -Depth 20 } else { $null }
+            $problems = [System.Collections.Generic.List[string]]::new()
+            if ($run.ExitCode -eq 4) { $problems.Add('BLOCKED: real model files missing (RAG_TEST_MODEL_DIR, RAG_TEST_RUNTIME_DIR, RAG_TEST_RERANKER_DIR)') }
+            elseif ($run.ExitCode -ne 0) { $problems.Add("$($part.Script) exited $($run.ExitCode)") }
+            if (-not $data -or $data.result -ne 'PASS' -or $data.total -lt $part.Least -or $data.passed -ne $data.total) { $problems.Add("no complete result of at least $($part.Least) checks") }
+            if ($data) { foreach ($check in $data.checks) { if ($check.status -ne 'PASS') { $problems.Add("$($check.name): $($check.detail)") } } }
+            $figures = if ($data) { "$($data.passed)/$($data.total) checks" } else { 'none' }
+            [pscustomobject]@{ Status = if ($problems.Count) { 'FAIL' } else { 'PASS' }; Checks = @("$($part.Says): $figures; $($part.Rest)"); Detail = @($problems) }
+        }
+    }
+}
+
 # ------------------------------------------------- verifier self-test (L01-T05)
 Invoke-Step 'verifier-self-test' {
     $checks = [System.Collections.Generic.List[string]]::new()
     $problems = [System.Collections.Generic.List[string]]::new()
 
     # 1. Unknown or not-yet-implemented gates are errors, never PASS.
-    foreach ($bad in 'L99', 'L14', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'l08', 'l09', 'l10', 'l11', 'l12', 'l13', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L08;whoami', 'L09;whoami', 'L10;whoami', 'L11;whoami', 'L12;whoami', 'L13;whoami', 'L00') {
+    foreach ($bad in 'L99', 'L15', 'E01', 'l01', 'l02', 'l03', 'l04', 'l05', 'l06', 'l07', 'l08', 'l09', 'l10', 'l11', 'l12', 'l13', 'l14', 'L01;whoami', 'L02;whoami', 'L03;whoami', 'L04;whoami', 'L05;whoami', 'L06;whoami', 'L07;whoami', 'L08;whoami', 'L09;whoami', 'L10;whoami', 'L11;whoami', 'L12;whoami', 'L13;whoami', 'L14;whoami', 'L00') {
         $global:LASTEXITCODE = -999
         $null = & pwsh.exe -NoProfile -File $PSCommandPath -Gate $bad 2>&1
         if ($LASTEXITCODE -ne 2) { $problems.Add("-Gate '$bad' exited $LASTEXITCODE, expected 2") }
