@@ -63,6 +63,8 @@ type ConflictReason = 'base_changed' | 'draft_etag' | 'draft_closed';
 const ERRORS: Readonly<Record<string, string>> = {
   ...KNOWLEDGE_ERRORS,
   [NETWORK]: 'Mất kết nối tới Hub. Nội dung chưa gửi vẫn còn trong trang này; hãy thử lại khi có kết nối.',
+  storage_full: 'Máy chủ Hub đã hết chỗ trống nên chưa lưu được. Nội dung vẫn còn trong trang này; đừng đóng trang và hãy báo người phụ trách Hub.',
+  unavailable: 'Hub đang gặp sự cố với kho nên chưa lưu được. Nội dung vẫn còn trong trang này; hãy thử lại sau ít phút hoặc báo người phụ trách Hub.',
   invalid_path: 'Đường dẫn không hợp lệ. Dùng dạng thu-muc/ten-file.md.',
   path_exists: 'Đường dẫn này đã có trong project.',
   document_too_large: 'Tài liệu vượt quá 512 KiB.',

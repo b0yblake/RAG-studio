@@ -199,6 +199,38 @@ describe('Editor', () => {
     expect(keys).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['storage_full', 'hết chỗ trống'],
+    ['unavailable', 'sự cố với kho'],
+  ])('keeps the text when the Hub cannot store it (%s) and saves it later', async (code, said) => {
+    const saveDraft = vi
+      .fn<LibraryClient['saveDraft']>()
+      .mockResolvedValueOnce(err(503, code))
+      .mockResolvedValueOnce(ok(draft({ id: 'dr1', etag: 'e-2' })));
+    const client = fakeClient({
+      open: () => Promise.resolve(ok({ document: doc(), content: V1 })),
+      openDraft: () => Promise.resolve(ok({ draft: draft({ id: 'dr1' }), content: V1 })),
+      saveDraft,
+    });
+    setup(client, row({ id: 'd1', path: 'business/payment.md', can_write: true, my_draft: { draft: draft({ id: 'dr1' }), job: null } }));
+    await waitFor(() => {
+      expect(textarea().value).toBe(V1);
+    });
+    fireEvent.change(textarea(), { target: { value: V2 } });
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+    await waitFor(() => {
+      expect(state()).toContain(said);
+    });
+    expect(state()).toContain('Nội dung vẫn còn trong trang này');
+    expect(textarea().value).toBe(V2);
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu nháp' }));
+    await waitFor(() => {
+      expect(state()).not.toContain(said);
+    });
+    expect(saveDraft).toHaveBeenCalledTimes(2);
+    expect(textarea().value).toBe(V2);
+  });
+
   it('shows who published first, compares and carries the text onto the new head', async () => {
     const heads = [
       { document: doc(), content: V1 },

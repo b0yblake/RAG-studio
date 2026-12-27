@@ -6,6 +6,8 @@ import { bothClocks } from './times.ts';
 
 export const KNOWLEDGE_ERRORS: Readonly<Record<string, string>> = {
   [NETWORK]: 'Mất kết nối tới Hub. Phần đang điền vẫn còn; hãy thử lại khi có kết nối.',
+  storage_full: 'Máy chủ Hub đã hết chỗ trống nên chưa lưu được. Phần đang điền vẫn còn; hãy báo người phụ trách Hub.',
+  unavailable: 'Hub đang gặp sự cố với kho nên chưa làm được. Phần đang điền vẫn còn; hãy thử lại sau ít phút hoặc báo người phụ trách Hub.',
   approval_pending: 'Có đề xuất hồ sơ đang chờ duyệt. Công bố được sau khi quản trị project duyệt hoặc từ chối.',
   approval_required: 'Tài liệu loại này cần hồ sơ được duyệt trước khi công bố. Mở mục “Hồ sơ” để đề xuất.',
   invalid_rule_key: 'Mã hoặc phạm vi không hợp lệ. Mã gồm 2–40 chữ cái không dấu, số, dấu chấm, gạch ngang; phạm vi không được trống.',
