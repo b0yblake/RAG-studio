@@ -569,6 +569,62 @@ def load():
         "Hub 先检查权限，然后让每人最多 2 个问题运行、6 个等待。等待超过 3 秒或运行超过 10 秒的问题会得到专门的错误代码，与找不到文档不同。Hub 会先估算重排序的时间；来不及的问题按 RRF 顺序返回，并附警告。")
 
 
+def recovery():
+    c = Canvas(960, 720)
+    c.zone(24, 24, 731, 140, t("Máy H · mọi người vẫn làm việc", "Machine H · people go on working", "机器 H · 大家照常工作"))
+    c.zone(268, 232, 668, 140, t("Máy thay thế · chưa ai đăng nhập được", "Replacement machine · nobody can sign in yet", "替换机器 · 此时还没有人能登录"))
+    n = lambda x, y, name, *subs, kind="solid", h=88: c.node(x, y, 148, h, name, subs, kind)
+    n(40, 60, t("Kho trên máy H", "Library on H", "H 上的知识库"), t("Tài liệu, phiên bản,", "Documents, versions,", "文档、版本、"), t("nháp và quyền", "drafts and rights", "草稿与权限"), kind="input")
+    n(223, 60, t("1 · Chép", "1 · Copy", "1 · 复制"), t("Một thời điểm, trong", "One moment, while", "同一时刻的内容，"), t("lúc Hub vẫn chạy", "the Hub keeps working", "Hub 照常运行"))
+    n(406, 60, t("2 · Kiểm", "2 · Check", "2 · 检查"), t("Từng trang, băm lại", "Every page, and the", "逐页检查，"), t("từng nội dung", "hash of every text", "逐项重新计算哈希"))
+    n(589, 60, t("3 · Niêm phong", "3 · Seal", "3 · 封装"), t("Khóa trên H chỉ đóng,", "The key on H closes,", "H 上的密钥只能封，"), t("không mở lại được", "but cannot open", "不能打开"))
+    n(772, 60, t("Nơi thứ hai", "A second place", "第二存放处"), t("Bản sao lưu mỗi ngày,", "Backup every day,", "每日一次备份，"), t("quyền vài phút/lần", "rights every few min", "每隔几分钟导出权限"), kind="store")
+    n(772, 268, t("4 · Mở và kiểm", "4 · Open, check", "4 · 打开并检查"), t("Bằng khóa khôi phục,", "With the other key,", "使用恢复密钥，"), t("kiểm lại tất cả", "everything once more", "全部重新检查"))
+    n(528, 268, t("5 · So quyền", "5 · Compare", "5 · 对照权限"), t("Quyền chỉ hẹp đi,", "Rights only shrink,", "权限只会变少，"), t("không rộng thêm", "never grow", "不会变多"), kind="focal")
+    n(284, 268, t("6 · Người duyệt", "6 · Confirm", "6 · 人工确认"), t("Trừ khi ổ đĩa cũ", "A person, unless the", "由人确认，"), t("còn để làm chứng", "old disk vouches", "除非有旧磁盘作证"))
+    n(40, 268, t("Hub mở lại", "The Hub opens", "Hub 重新开放"), t("Snapshot có mã mới,", "New snapshot ids,", "快照使用新编号，"), t("ai cũng đăng nhập lại", "everyone signs in", "所有人重新登录"), kind="input")
+    n(284, 436, t("Ổ đĩa của H cũ", "H's old disk", "H 的旧磁盘"), t("Quyền cả hai cùng có", "Rights in both hold", "两边都有的权限"), t("dùng được ngay", "at once", "立即有效"), kind="input", h=72)
+    n(528, 436, t("File quyền", "Rights file", "权限文件"), t("Quyền cả hai cùng có", "Rights in both wait", "两边都有的权限"), t("phải chờ duyệt", "for a person", "须经人工确认"), kind="store", h=72)
+    n(772, 436, t("Không còn gì", "Nothing left", "什么都没有"), t("Mọi quyền chờ duyệt,", "All rights wait, and", "所有权限待确认，"), t("đặt lại mật khẩu", "passwords are reset", "密码须重设"), kind="input", h=72)
+    for x in (188, 371, 554, 737):
+        c.arrow([(x, 104), (x + 35, 104)])
+    c.arrow([(846, 148), (846, 268)])
+    c.label(846, 212, t("khi mất máy H", "when H is lost", "H 丢失时"), side="left")
+    for x in (772, 528, 284):
+        c.arrow([(x, 312), (x - 96, 312)])
+    c.label(480, 312, t("chờ duyệt", "held", "待确认"), ground=ZONE)
+    c.arrow([(358, 436), (358, 404), (570, 404), (570, 356)], "link")
+    c.arrow([(602, 436), (602, 356)], "link")
+    c.arrow([(846, 436), (846, 404), (634, 404), (634, 356)], "link")
+    c.columns(24, 424, 228, 96, [
+        (t("Thu hồi sau bản sao lưu", "Revoked after the backup", "备份之后的撤销"),
+         [t("Còn ổ đĩa cũ: vẫn bị chặn hết.", "Old disk: all stay revoked.", "有旧磁盘：全部仍然有效。"),
+          t("File quyền: tới lần xuất cuối.", "Rights file: to the last export.", "有权限文件：截至最后一次导出。"),
+          t("Không còn gì: Hub không biết.", "Nothing: the Hub cannot know.", "什么都没有：Hub 无从得知。")]),
+    ])
+    c.columns(24, 548, 912, 104, [
+        (t("Hai khóa, hai nơi", "Two keys, two places", "两把密钥，两个地方"),
+         [t("Khóa trên H chỉ niêm phong. Khóa mở cất ở", "The key on H can only seal. The one that", "H 上的密钥只能封装。打开用的密钥"),
+          t("nơi khác, nên ai lấy được H cũng không", "opens is kept elsewhere, so whoever takes", "存放在别处，因此拿到 H 的人"),
+          t("đọc được các bản sao lưu cũ.", "H cannot read the old backups.", "也读不了旧备份。")]),
+        (t("Mọi thứ đang mở đều kết thúc", "Everything that was open ends", "所有未结束的都会失效"),
+         [t("Phiên, thiết bị, token và job dở hết hiệu", "Sessions, devices, tokens and jobs end.", "会话、设备、令牌和未完成的任务失效。"),
+          t("lực. Mọi người đăng nhập lại và ghép lại", "People sign in and pair their machines", "大家重新登录并重新配对机器，"),
+          t("máy. Client không dùng lại được bản cũ.", "again. No client can reuse old results.", "客户端无法再使用旧的结果。")]),
+        (t("Không làm được qua mạng", "Never over the network", "不能通过网络操作"),
+         [t("Chỉ chạy bằng lệnh trên chính máy đó.", "Only commands on the machine itself.", "只能在机器本身上执行命令。"),
+          t("Không trang Web hay API nào sao lưu,", "No page and no API can back up, restore", "没有任何网页或 API"),
+          t("khôi phục hoặc duyệt quyền.", "or confirm rights.", "可以备份、恢复或确认权限。")]),
+    ])
+    c.legend([("focal", t("Nơi quyết định quyền", "Decides the rights", "决定权限之处")),
+              ("store", t("Cất ngoài máy H", "Kept away from H", "存放在 H 之外")),
+              ("link", t("Nguồn đối chiếu quyền, chọn một", "Source of later rights, one of three", "后续权限的来源，三选一"))])
+    return c, t("Khi mất máy H", "When machine H is lost", "机器 H 丢失时"), t(
+        "Trong lúc mọi người vẫn làm việc, Hub chép kho của một thời điểm, kiểm từng trang và từng nội dung, rồi niêm phong bằng một khóa không mở lại được. Bản sao lưu và file quyền được cất ở nơi thứ hai. Khi mất máy H, máy thay thế mở bản sao lưu bằng khóa khôi phục và so quyền với một trong ba nguồn: ổ đĩa của H cũ, file quyền hoặc không còn gì. Quyền chỉ hẹp đi. Trừ khi còn ổ đĩa cũ, một người phải duyệt trước khi Hub mở lại.",
+        "While people go on working, the Hub copies its library as of one moment, checks every page and every text, and seals the copy with a key that cannot open it. The backup and a file of rights are kept at a second place. When machine H is lost, a replacement opens the backup with the restore key and compares rights with one of three sources: H's old disk, the rights file, or nothing. Rights only shrink. Unless the old disk is there, a person confirms them before the Hub opens.",
+        "大家照常工作时，Hub 复制同一时刻的知识库，检查每一页和每份内容，并用一把无法打开它的密钥封装。备份和权限文件存放在第二处。机器 H 丢失后，替换机器用恢复密钥打开备份，并与三种来源之一对照权限：H 的旧磁盘、权限文件，或什么都没有。权限只会变少。除非旧磁盘还在，否则须先由人确认，Hub 才重新开放。")
+
+
 def pairing():
     c = Canvas(960, 664)
     p, h, g, m = 116, 356, 604, 844
@@ -606,10 +662,10 @@ def pairing():
 
 
 def crates():
-    c = Canvas(960, 884)
-    c.zone(24, 24, 616, 628, t("Tiến trình Hub trên máy H", "Hub process on machine H", "机器 H 上的 Hub 进程"))
-    c.zone(680, 24, 256, 628, t("Client trên máy A và B", "Client on machines A and B", "机器 A 和 B 上的客户端"))
-    c.zone(24, 672, 912, 140, t("Dùng chung cho Hub và client", "Shared by Hub and client", "Hub 与客户端共用"))
+    c = Canvas(960, 984)
+    c.zone(24, 24, 616, 728, t("Tiến trình Hub trên máy H", "Hub process on machine H", "机器 H 上的 Hub 进程"))
+    c.zone(680, 24, 256, 728, t("Client trên máy A và B", "Client on machines A and B", "机器 A 和 B 上的客户端"))
+    c.zone(24, 772, 912, 140, t("Dùng chung cho Hub và client", "Shared by Hub and client", "Hub 与客户端共用"))
     n = lambda x, y, name, *subs, kind="solid", w=232, h=72: c.node(x, y, w, h, name, subs, kind)
     n(216, 100, "rag-hub", t("REST, TLS, trang React,", "REST, TLS, React pages,", "REST、TLS、React 页面、"), t("worker, Windows Service", "worker, Windows Service", "worker、Windows 服务"), kind="focal")
     n(40, 100, "rag-models", t("Embedding, reranker", "Embeddings, reranker", "嵌入、重排序"), "ONNX Runtime CPU", w=152)
@@ -619,14 +675,15 @@ def crates():
     n(56, 392, "rag-auth", t("Tài khoản, vai trò, phiên,", "Accounts, roles, sessions,", "账户、角色、会话、"), t("thiết bị, client OAuth, audit", "devices, OAuth clients, audit", "设备、OAuth 客户端、审计"))
     n(376, 392, "rag-index", t("Chia đoạn, bỏ dấu, khóa tìm,", "Chunks, folding, search keys,", "切分、去除声调、检索键、"), t("đợt lập chỉ mục, dọn dữ liệu", "index runs, clean-up", "索引批次、清理"))
     n(56, 532, "rag-store", "SQLite WAL, FTS5,", t("migration, một writer", "migrations, one writer", "迁移、单写入者"), kind="store")
+    n(316, 532, "rag-backup", t("Sao lưu niêm phong, khôi phục", "Sealed backups, and a restore", "封装备份、恢复，"), t("và đối chiếu quyền", "that compares the rights", "并对照权限"), w=240)
     n(696, 60, "rag-desktop", t("Cửa sổ, khay · tùy chọn", "Window, tray · optional", "窗口、托盘 · 可选"), w=196, h=56)
     n(696, 148, "rag-desktop-core", t("Hub tin cậy, nối thư mục", "Trusted Hubs, folders", "受信任的 Hub、文件夹"), w=196, h=56)
     n(696, 236, "rag-sync", t("Xem trước, theo dõi,", "Preview, watch and", "预览、监视并"), t("gửi nháp từ thư mục", "send drafts of a folder", "从文件夹发送草稿"), w=196)
     n(696, 340, "rag-bridge", t("Ghép máy, DPAPI,", "Pairing, DPAPI,", "配对、DPAPI、"), t("client HTTPS", "HTTPS client", "HTTPS 客户端"), w=196)
     n(696, 444, "rag-mcp", t("MCP stdio cho", "MCP stdio for", "MCP stdio，供"), "Claude Code", w=196)
-    n(56, 708, "rag-core", t("Đường API, mã lỗi, quy tắc", "API paths, error codes, rules", "API 路径、错误码、规则："), t("về đường dẫn file và khóa", "for file paths and keys", "文件路径与密钥"))
-    n(376, 708, "rag-parser", t("Symbol trong TypeScript,", "Symbols of TypeScript and", "TypeScript 与 JavaScript"), t("JavaScript · tree-sitter", "JavaScript · tree-sitter", "符号 · tree-sitter"))
-    n(696, 708, "rag-mcp-tools", t("Máy chủ của 3 công cụ,", "Server of the 3 tools,", "3 个工具的服务端、"), t("schema, giới hạn 64 KiB", "schema, 64 KiB limit", "schema、64 KiB 上限"), w=196)
+    n(56, 808, "rag-core", t("Đường API, mã lỗi, quy tắc", "API paths, error codes, rules", "API 路径、错误码、规则："), t("về đường dẫn file và khóa", "for file paths and keys", "文件路径与密钥"))
+    n(376, 808, "rag-parser", t("Symbol trong TypeScript,", "Symbols of TypeScript and", "TypeScript 与 JavaScript"), t("JavaScript · tree-sitter", "JavaScript · tree-sitter", "符号 · tree-sitter"))
+    n(696, 808, "rag-mcp-tools", t("Máy chủ của 3 công cụ,", "Server of the 3 tools,", "3 个工具的服务端、"), t("schema, giới hạn 64 KiB", "schema, 64 KiB limit", "schema、64 KiB 上限"), w=196)
     c.arrow([(216, 136), (192, 136)])
     c.arrow([(448, 136), (472, 136)])
     c.arrow([(292, 172), (292, 206), (172, 206), (172, 240)])
@@ -637,22 +694,25 @@ def crates():
     c.arrow([(412, 312), (412, 362), (200, 362), (200, 392)], hop=340)
     c.arrow([(136, 464), (136, 532)])
     c.arrow([(444, 464), (444, 498), (212, 498), (212, 532)])
-    c.arrow([(264, 604), (264, 708)])
-    c.arrow([(588, 464), (588, 708)])
+    c.arrow([(264, 604), (264, 808)])
+    c.arrow([(588, 464), (588, 808)], hop=568)
+    c.arrow([(432, 172), (432, 188), (628, 188), (628, 568), (556, 568)])
+    c.arrow([(316, 568), (288, 568)])
     c.arrow([(794, 116), (794, 148)])
     c.arrow([(794, 204), (794, 236)])
     c.arrow([(794, 308), (794, 340)])
     c.arrow([(794, 444), (794, 412)])
-    c.arrow([(892, 480), (908, 480), (908, 744), (892, 744)])
-    c.arrow([(892, 272), (924, 272), (924, 796), (172, 796), (172, 780)])
-    c.arrow([(492, 796), (492, 780)])
-    c.arrow([(624, 136), (652, 136), (652, 744), (696, 744)])
+    c.arrow([(892, 480), (908, 480), (908, 844), (892, 844)])
+    c.arrow([(892, 272), (924, 272), (924, 896), (172, 896), (172, 880)])
+    c.arrow([(492, 896), (492, 880)])
+    c.arrow([(624, 136), (652, 136), (652, 844), (696, 844)])
     c.arrow([(696, 376), (668, 376), (668, 72), (400, 72), (400, 100)], "link")
     c.label(544, 72, "HTTPS · REST", True, ground=ZONE)
-    for y, s in ((536, t("Còn gọi thẳng, không vẽ:", "Also direct, not drawn:", "另有直接依赖（未画出）：")),
-                 (552, "rag-hub → rag-auth, rag-index, rag-store,"), (568, "rag-core, rag-mcp-tools"),
-                 (584, "rag-documents → rag-store, rag-core"), (600, "rag-search → rag-store"),
-                 (616, "rag-models → rag-index, rag-store")):
+    for y, s in ((628, t("Còn gọi thẳng, không vẽ:", "Also direct, not drawn:", "另有直接依赖（未画出）：")),
+                 (643, "rag-hub → rag-auth, rag-index, rag-store,"), (658, "rag-core, rag-mcp-tools"),
+                 (674, "rag-backup → rag-auth, rag-documents,"), (689, "rag-core"),
+                 (705, "rag-documents → rag-store, rag-core"), (720, "rag-search → rag-store"),
+                 (736, "rag-models → rag-index, rag-store")):
         c.nodes.append(c.text(316, y, s, 10, anchor="start"))
     for y, s in ((540, t("Còn gọi thẳng, không vẽ:", "Also direct, not drawn:", "另有直接依赖（未画出）：")),
                  (556, "rag-desktop → rag-sync, rag-bridge"), (572, "rag-desktop-core → rag-bridge")):
@@ -663,13 +723,13 @@ def crates():
     c.legend([("flow", t("Phụ thuộc khi biên dịch", "Compile-time dependency", "编译期依赖")),
               ("link", t("Gọi qua mạng", "Network call", "网络调用")), ("store", t("Nơi mở cơ sở dữ liệu", "Opens the database", "打开数据库之处"))])
     return c, t("Các crate Rust", "Rust crates", "Rust crate 结构"), t(
-        "Hub gồm rag-hub, mcp-http, models, documents, search, auth, index và store. Client gồm rag-mcp, rag-bridge và ứng dụng tùy chọn (rag-desktop, rag-desktop-core, rag-sync), chỉ nối với Hub qua HTTPS. Hai bên dùng chung rag-core, rag-parser và rag-mcp-tools, máy chủ của ba công cụ.",
-        "The Hub is made of rag-hub, mcp-http, models, documents, search, auth, index and store. The client is rag-mcp, rag-bridge and the optional app (rag-desktop, rag-desktop-core, rag-sync), joined to the Hub only by HTTPS. Both sides share rag-core, rag-parser and rag-mcp-tools, the server of the three tools.",
-        "Hub 由 rag-hub、mcp-http、models、documents、search、auth、index 和 store 组成。客户端为 rag-mcp、rag-bridge 和可选应用（rag-desktop、rag-desktop-core、rag-sync），仅通过 HTTPS 连接 Hub。双方共用 rag-core、rag-parser 和 rag-mcp-tools，即三个工具的服务端。")
+        "Hub gồm rag-hub, mcp-http, models, documents, search, auth, index, backup và store. Client gồm rag-mcp, rag-bridge và ứng dụng tùy chọn (rag-desktop, rag-desktop-core, rag-sync), chỉ nối với Hub qua HTTPS. Hai bên dùng chung rag-core, rag-parser và rag-mcp-tools, máy chủ của ba công cụ.",
+        "The Hub is made of rag-hub, mcp-http, models, documents, search, auth, index, backup and store. The client is rag-mcp, rag-bridge and the optional app (rag-desktop, rag-desktop-core, rag-sync), joined to the Hub only by HTTPS. Both sides share rag-core, rag-parser and rag-mcp-tools, the server of the three tools.",
+        "Hub 由 rag-hub、mcp-http、models、documents、search、auth、index、backup 和 store 组成。客户端为 rag-mcp、rag-bridge 和可选应用（rag-desktop、rag-desktop-core、rag-sync），仅通过 HTTPS 连接 Hub。双方共用 rag-core、rag-parser 和 rag-mcp-tools，即三个工具的服务端。")
 
 
 def data():
-    c = Canvas(960, 580)
+    c = Canvas(960, 597)
     xs, w, h = (24, 264, 504, 744), 192, 120
     top, low = 32, 232
 
@@ -703,13 +763,13 @@ def data():
     c.label(480, 192, "1 : N", True)
     c.arrow([(xs[3] + 60, top + h), (xs[3] + 60, 192), (xs[2] + 132, 192), (xs[2] + 132, low)])
     c.label(720, 192, "1 : N", True)
-    c.columns(24, 392, 912, 116, [
+    c.columns(24, 392, 912, 133, [
         (t("Người và quyền", "People and access", "人员与权限"),
-         ["users · groups", "group_members", "memberships · grants", "sessions · audit"]),
+         ["users · groups", "group_members", "memberships · grants", "sessions · audit", "held_accounts · held_memberships"]),
         (t("Kết nối AI", "AI connections", "AI 连接"),
          ["pairings · bindings", "oauth_identities", "tokens", t("chỉ lưu hash của token", "only token hashes are kept", "仅保存令牌哈希")]),
         (t("Quy trình và quy định", "Process and rules", "流程与规则"),
-         ["drafts", "jobs · outbox · index_runs", "profiles · profile_links", "rule_versions · rule_requires"]),
+         ["drafts", "jobs · outbox · index_runs", "profiles · profile_links", "rule_versions · rule_requires", "library · restores"]),
         (t("Vector và model", "Vectors and models", "向量与模型"),
          ["embedding_models · rerankers", "embeddings", "chunk_embeddings", t("dùng lại khi đầu vào không đổi", "reused when input is unchanged", "输入不变则复用")]),
     ])
@@ -723,7 +783,7 @@ def data():
 
 
 DIAGRAMS = {"system": system, "ask": ask, "publish": publish, "rules": rules, "sync": sync, "retrieval": retrieval,
-            "load": load,
+            "load": load, "recovery": recovery,
             "pairing": pairing, "crates": crates, "data": data}
 
 PAGE = """<!DOCTYPE html>
