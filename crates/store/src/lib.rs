@@ -8,6 +8,7 @@
 //! * Reads open their own read-only connection (WAL lets them run beside
 //!   the writer).
 
+pub mod copy;
 mod lock;
 mod migrate;
 
